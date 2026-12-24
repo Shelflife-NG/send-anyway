@@ -5,7 +5,8 @@ import { useSearchParams } from "next/navigation";
 import { SiteNav, SiteFooter } from "../site";
 import { WalletPicker, useWallet, useMode, ModeTag, CIRCLE_USDC_ISSUER, short, money, signWithWallet, walletName } from "../wallet";
 import * as StellarSdk from "@stellar/stellar-sdk";
-import { FlowStatus, FlowSteps, type FlowStage } from "../feedback";
+import { FlowStatus, type FlowStage } from "../feedback";
+import { recordSendWithRetry, plainSendError } from "../send-record";
 import { useToast } from "../toast";
 import { recordActivity } from "../activity-client";
 
@@ -29,6 +30,7 @@ function SendInner() {
   const [error, setError] = useState("");
   const [stage, setStage] = useState<FlowStage>("idle");
   const [stageMessage, setStageMessage] = useState("");
+  const [sentKey, setSentKey] = useState("");
 
   async function refresh() {
     const res = await fetch(wallet ? `/api/sends?sender=${wallet}` : "/api/sends");
@@ -106,6 +108,11 @@ function SendInner() {
         } catch { ready = false; }
       }
       const source = await horizon.loadAccount(wallet);
+      const held = asset === "XLM"
+        ? source.balances.find((b: any) => b.asset_type === "native")
+        : source.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
+      if (asset === "USDC" && !held) throw new Error("This wallet cannot hold dollars yet. Make it ready to receive dollars first. Nothing was sent.");
+      if (!held || Number(held.balance) < Number(amount)) throw new Error(`Not enough ${asset} in this wallet. You have ${held?.balance || "0"} ${asset}. Nothing was sent.`);
       const builder = new StellarSdk.TransactionBuilder(source, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase });
       const expiresAt = new Date(Date.now() + Number(expiry) * 60000);
       if (ready) {
@@ -120,7 +127,7 @@ function SendInner() {
           ],
         }));
       }
-      const tx = builder.setTimeout(180).build();
+      const tx = builder.setTimeout(900).build();
       const signedXdr = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve ${amount} ${asset} in ${displayName}.` : next === "approved" ? "Approved. Sending now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
       setStage("sending"); setStageMessage("Your approval is in. Sending on Stellar.");
       const result: any = await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signedXdr, passphrase));
@@ -138,14 +145,18 @@ function SendInner() {
       const packed = btoa(JSON.stringify(send)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
       const claimToken = claimKeys ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : "";
       const claimLink = claimKeys ? `/claim/${send.id}#${claimToken}.${packed}` : `/claim/${send.id}#.${packed}`;
-      const recorded = await fetch("/api/sends", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ record: send, claimLink, escrowSecret: claimKeys?.secret(), claimToken }) }).then((res) => res.json()).catch(() => null);
-      setStage("done"); setStageMessage(ready ? "Money landed in their wallet." : "Money is waiting safely for them to claim.");
-      toast(ready ? "Money landed." : "Money is waiting safely.", "ok");
+      const recorded = await recordSendWithRetry({ record: send, claimLink, escrowSecret: claimKeys?.secret(), claimToken });
+      setSentKey(`${asset}|${amount}|${contact}`);
+      setStage("done");
+      setStageMessage(ready
+        ? "Sent. Money landed in their wallet."
+        : recorded?.send?.emailStatus === "sent"
+          ? `Sent. Claim email is on its way to ${contact}.`
+          : "Sent on Stellar, but the claim email did not go through. Copy the claim link below and share it yourself. Do not send again.");
       setResult({ send: recorded?.send || send, reason: ready ? "Landed." : "Waiting safely.", claimLink, emailConfigured: recorded?.emailConfigured });
       await refresh();
     } catch (e: any) {
-      setStage("failed"); setStageMessage(e?.message || "Send failed.");
-      setError(e?.message || "Send failed. Check your wallet is set to the same Test or Live mode, then try again.");
+      setStage("failed"); setStageMessage(plainSendError(e, asset));
     }
     setBusy("");
   }
@@ -234,7 +245,6 @@ function SendInner() {
                   <b>{displayName} · {short(wallet)}</b>
                   <button className="btn-link" onClick={disconnect}>Disconnect</button>
                 </div>
-                <FlowSteps stage={stage} />
                 <FlowStatus stage={stage} message={stageMessage} />
                 <div className="form">
                   <label>Money</label>
@@ -262,19 +272,14 @@ function SendInner() {
                     <option value="43200">30 days</option>
                   </select>
                   {check && <div className="note-box"><b>{check.route === "direct" ? "Ready." : "Not ready."}</b> {check.reason}</div>}
-                  {result && (
-                    <div className="note-box">
-                      <b>{result.send.status === "landed" ? "Landed." : "Waiting safely."}</b> {result.reason}
-                      <div className="result-links">
-                        {result.send.status === "waiting" && <span>{result.send.emailStatus === "sent" ? `Claim email sent to ${result.send.contact}. Reminder ${result.send.reminderAt ? "scheduled before expiry" : "not needed"}.` : result.send.emailStatus === "failed" ? "Claim email failed. Copy the link and share it yourself." : "Email is not set up yet. Copy the claim link and share it yourself."}</span>}
-                        {result.send.status === "waiting" && <span><a href={result.claimLink}><b>Open claim page</b></a> · <button type="button" className="btn-link" onClick={() => navigator.clipboard?.writeText(`${window.location.origin}${result.claimLink}`)}>Copy claim link</button></span>}
-                        <span className="mono">{result.send.createTx}</span>
-                      </div>
+                  {result?.send?.status === "waiting" && (
+                    <div className="result-links">
+                      <span><a href={result.claimLink}><b>Open claim page</b></a> · <button type="button" className="btn-link" onClick={() => navigator.clipboard?.writeText(`${window.location.origin}${result.claimLink}`)}>Copy claim link</button></span>
                     </div>
                   )}
                   {error && <p className="err">{error}</p>}
                   <div className="row">
-                    <button className="btn grow" onClick={walletSend} disabled={busy !== "" || !contact || (contact.includes("@") && confirmContact.trim().toLowerCase() !== contact.trim().toLowerCase())}>{busy === "send" ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Sending..." : "Preparing..." : live ? "Send anyway · real money" : "Send anyway"}</button>
+                    <button className="btn grow" onClick={walletSend} disabled={busy !== "" || !contact || sentKey === `${asset}|${amount}|${contact}` || (contact.includes("@") && confirmContact.trim().toLowerCase() !== contact.trim().toLowerCase())}>{busy === "send" ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Sending..." : "Preparing..." : sentKey === `${asset}|${amount}|${contact}` ? "Sent" : live ? "Send anyway · real money" : "Send anyway"}</button>
                     <button className="btn-ghost" onClick={doCheck} disabled={busy !== "" || !contact.startsWith("G")}>{busy === "check" ? "Checking..." : "Check receiver"}</button>
                   </div>
                   {live && <p className="muted small">You approve in your wallet. Check the receiver before approving.</p>}
