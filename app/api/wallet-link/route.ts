@@ -1,0 +1,159 @@
+import { NextRequest, NextResponse } from "next/server";
+import { loadStore } from "@/lib/stellar";
+import { hashValue, maskContact } from "@/lib/vault";
+import { rateLimited, clientKey } from "@/lib/rate-limit";
+import { sendSigninCodeEmail } from "@/lib/email";
+import {
+  normalizeEmail, isEmailAddress, isWalletAddress,
+  linkWalletEmail, walletLinkForEmail, walletLinkForKey,
+  createSigninCode, verifySigninCode,
+  saveEncryptedBackup, encryptedBackupForEmail, encryptedBackupStatus,
+} from "@/lib/wallet-link";
+import { upsertUser } from "@/lib/users";
+import { Keypair } from "@stellar/stellar-sdk";
+import { recordActivity } from "@/lib/activity";
+
+// Email sign-in for Anyway Wallet. Confirming an email links it to a wallet
+// address so the person is recognised and backup can wait until settings.
+// The only key material stored is the PIN-encrypted backup ciphertext,
+// which the server cannot open. Restore needs the email code plus the PIN.
+export async function POST(req: NextRequest) {
+  if (rateLimited(clientKey(req, "wallet-link"), 30)) {
+    return NextResponse.json({ error: "Too many tries. Wait a minute." }, { status: 429 });
+  }
+  const body = await req.json().catch(() => ({}));
+  const action = String(body.action || "");
+
+  if (action === "status") {
+    const link = await walletLinkForKey(String(body.publicKey || ""));
+    return NextResponse.json({ linked: Boolean(link), email: link ? maskContact(link.email) : "" });
+  }
+
+  // Claim flow: email already confirmed with the claim code, wallet just
+  // created on the receiver device. Link them, claim straight away, and
+  // leave backup for More > Private key later.
+  if (action === "link-claim") {
+    const publicKey = String(body.publicKey || "");
+    if (!isWalletAddress(publicKey)) {
+      return NextResponse.json({ error: "Choose a valid wallet first." }, { status: 400 });
+    }
+    const store = await loadStore();
+    const send: any = store.sends.find((row) => row.id === String(body.id || ""));
+    const token = String(body.token || "");
+    if (!send || !send.claimTokenHash || hashValue(token) !== send.claimTokenHash) {
+      return NextResponse.json({ error: "This claim link is no longer valid." }, { status: 400 });
+    }
+    const email = normalizeEmail(send.contact);
+    if (!isEmailAddress(email)) {
+      return NextResponse.json({ error: "This payment was not sent to an email." }, { status: 400 });
+    }
+    if (!send.otpVerifiedAt) {
+      return NextResponse.json({ error: "Confirm your email with the code first, then we link your wallet." }, { status: 403 });
+    }
+    const link = await linkWalletEmail(email, publicKey);
+    if (!link) return NextResponse.json({ error: "Could not link this email yet." }, { status: 400 });
+    const consentPromo = typeof body.consentPromo === "boolean" ? body.consentPromo : undefined;
+    await upsertUser({ email, publicKey, emailVerified: true, consentPromo, consentSource: "claim-create" }).catch(() => null);
+    let backupSaved = false;
+    if (body.backup?.ciphertext) {
+      try {
+        await saveEncryptedBackup({ email, publicKey, ciphertext: String(body.backup.ciphertext), salt: String(body.backup.salt || ""), iv: String(body.backup.iv || ""), iterations: Number(body.backup.iterations) || 600000 });
+        backupSaved = true;
+      } catch {}
+    }
+    await recordActivity({
+      wallet: publicKey, kind: "wallet", title: "Email linked",
+      detail: "Email sign-in linked to this wallet", network: send.network,
+    });
+    return NextResponse.json({ ok: true, email, publicKey, backupSaved });
+  }
+
+  if (action === "code-send") {
+    const email = normalizeEmail(body.email);
+    if (!isEmailAddress(email)) {
+      return NextResponse.json({ error: "Enter a valid email address." }, { status: 400 });
+    }
+    if (rateLimited(clientKey(req, `signin:${email}`), 5)) {
+      return NextResponse.json({ error: "Too many codes for this email. Wait a minute." }, { status: 429 });
+    }
+    const pendingPublicKey = isWalletAddress(body.publicKey) ? String(body.publicKey) : "";
+    const existing = await walletLinkForEmail(email);
+    // Sign-in lookup with no wallet to link: answer the same either way so
+    // nobody can probe which emails have wallets. Only send when it helps:
+    // a linked wallet exists, or this device is linking its own wallet.
+    if (!existing && !pendingPublicKey) {
+      return NextResponse.json({ ok: true, note: "If this email has an Anyway wallet, a code is on its way." });
+    }
+    try {
+      const code = await createSigninCode(email, pendingPublicKey);
+      await sendSigninCodeEmail(email, code);
+    } catch (e: any) {
+      return NextResponse.json({ error: e?.message || "Code email failed." }, { status: 502 });
+    }
+    return NextResponse.json({ ok: true, note: `Code sent to ${email}. It expires in 10 minutes.` });
+  }
+
+  if (action === "code-verify") {
+    const email = normalizeEmail(body.email);
+    if (!isEmailAddress(email)) {
+      return NextResponse.json({ error: "Enter a valid email address." }, { status: 400 });
+    }
+    if (rateLimited(clientKey(req, `signin-verify:${email}`), 10)) {
+      return NextResponse.json({ error: "Too many code tries. Ask for a new code." }, { status: 429 });
+    }
+    const result = await verifySigninCode(email, String(body.code || ""));
+    if (!result.ok) return NextResponse.json({ error: result.error }, { status: 400 });
+    if (result.link) {
+      await recordActivity({
+        wallet: result.link.publicKey, kind: "wallet", title: "Email sign-in",
+        detail: "Email confirmed for this wallet", network: "testnet",
+      });
+    }
+    await upsertUser({ email, publicKey: result.link?.publicKey || "", emailVerified: true }).catch(() => null);
+    const backup = await encryptedBackupForEmail(email).catch(() => null);
+    return NextResponse.json({
+      ok: true,
+      email,
+      linked: Boolean(result.link),
+      publicKey: result.link?.publicKey || "",
+      backup: backup ? { ciphertext: backup.ciphertext, salt: backup.salt, iv: backup.iv, iterations: backup.iterations, publicKey: backup.publicKey } : null,
+    });
+  }
+
+  if (action === "backup-status") {
+    const publicKey = String(body.publicKey || "");
+    if (!isWalletAddress(publicKey)) return NextResponse.json({ hasBackup: false, email: "" });
+    return NextResponse.json(await encryptedBackupStatus(publicKey));
+  }
+
+  // Settings save: the wallet itself signs the request after the passkey/PIN
+  // gate, and the email must already be linked to that wallet.
+  if (action === "backup-save") {
+    const email = normalizeEmail(body.email);
+    const publicKey = String(body.publicKey || "");
+    const issuedAt = Number(body.issuedAt) || 0;
+    if (!isEmailAddress(email) || !isWalletAddress(publicKey) || !body.backup?.ciphertext) {
+      return NextResponse.json({ error: "Backup data is missing." }, { status: 400 });
+    }
+    if (Math.abs(Date.now() - issuedAt) > 5 * 60 * 1000) {
+      return NextResponse.json({ error: "That approval expired. Try again." }, { status: 400 });
+    }
+    const link = await walletLinkForEmail(email);
+    if (!link || link.publicKey !== publicKey) {
+      return NextResponse.json({ error: "Link this email to this wallet first." }, { status: 403 });
+    }
+    const message = `Anyway encrypted backup for ${email} at ${issuedAt}`;
+    let signed = false;
+    try {
+      signed = Keypair.fromPublicKey(publicKey).verify(
+        Buffer.from(message), Buffer.from(String(body.signature || ""), "base64"),
+      );
+    } catch {}
+    if (!signed) return NextResponse.json({ error: "Wallet approval did not check out." }, { status: 403 });
+    await saveEncryptedBackup({ email, publicKey, ciphertext: String(body.backup.ciphertext), salt: String(body.backup.salt || ""), iv: String(body.backup.iv || ""), iterations: Number(body.backup.iterations) || 600000 });
+    await recordActivity({ wallet: publicKey, kind: "wallet", title: "Encrypted backup saved", detail: "Email code plus PIN can restore this wallet", network: "testnet" });
+    return NextResponse.json({ ok: true });
+  }
+
+  return NextResponse.json({ error: "Unknown action" }, { status: 400 });
+}

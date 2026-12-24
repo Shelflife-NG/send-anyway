@@ -130,6 +130,21 @@ export async function emailCredsFor(send: any): Promise<EmailCreds | null> {
   return productEmailCreds();
 }
 
+function codeHtml(code: string, kind: "claim" | "sign-in") {
+  const base = (process.env.NEXT_PUBLIC_BASE_URL || "https://sendanyway.treshtech.dev").replace(/\/$/, "");
+  const spaced = code.split("").join(" ");
+  return `<!doctype html><html><body style="margin:0;background:#fdda24;font-family:Arial,sans-serif;color:#171400">
+  <div style="max-width:560px;margin:0 auto;padding:36px 20px">
+    <div style="background:#fff;border-radius:24px;padding:36px">
+      <p style="margin:0 0 22px"><img src="${base}/anyway-logo.png?v=bceef7cc" width="54" height="54" alt="Anyway" style="display:block;border-radius:13px" /></p>
+      <p style="margin:0 0 14px;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase">Anyway ${kind} code</p>
+      <h1 style="margin:0 0 14px;font-size:34px;line-height:1.05">Your code is ${escapeHtml(code)}.</h1>
+      <p style="margin:24px 0;background:#fdda24;border-radius:16px;padding:18px;text-align:center;font-size:34px;font-weight:800;letter-spacing:.18em">${escapeHtml(spaced)}</p>
+      <p style="color:#454745;line-height:1.6">It expires in 10 minutes. ${kind === "sign-in" ? "This code only confirms your email. It cannot move money. " : ""}If you did not ask for this, ignore this email and do not share the code with anyone.</p>
+    </div>
+  </div></body></html>`;
+}
+
 export async function sendOtpEmail(send: Send, code: string, creds: EmailCreds) {
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
@@ -138,6 +153,7 @@ export async function sendOtpEmail(send: Send, code: string, creds: EmailCreds) 
       from: creds.emailFrom,
       to: [send.contact],
       subject: `${code} is your Anyway claim code`,
+      html: codeHtml(code, "claim"),
       text: `Your claim code is ${code}. It expires in 10 minutes. If you did not ask for this, ignore this email and do not share the code.`,
     }),
     signal: AbortSignal.timeout(10000),
@@ -145,5 +161,26 @@ export async function sendOtpEmail(send: Send, code: string, creds: EmailCreds) 
   if (!res.ok) {
     const data: any = await res.json().catch(() => ({}));
     throw new Error(`Resend rejected the code email (${res.status}): ${data.message || "check the API key and that the EMAIL_FROM domain is verified in Resend"}`);
+  }
+}
+
+export async function sendSigninCodeEmail(email: string, code: string) {
+  const creds = productEmailCreds();
+  if (!creds) throw new Error("Email sign-in is not switched on yet. The Resend domain still needs verifying, so codes cannot send.");
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${creds.resendKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      from: creds.emailFrom,
+      to: [email],
+      subject: `${code} is your Anyway sign-in code`,
+      html: codeHtml(code, "sign-in"),
+      text: `Your Anyway sign-in code is ${code}. It expires in 10 minutes. This code only confirms your email. It cannot move money. If you did not ask for this, ignore this email and do not share the code.`,
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) {
+    const data: any = await res.json().catch(() => ({}));
+    throw new Error(`Resend rejected the sign-in code email (${res.status}): ${data.message || "check the API key and that the EMAIL_FROM domain is verified in Resend"}`);
   }
 }

@@ -5,7 +5,9 @@ import { useParams } from "next/navigation";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { Logo } from "../../site";
 import { WalletPicker, useWallet, signWithWallet, short } from "../../wallet";
-import { createBrowserWallet, savedBrowserWallet, unlockBrowserWallet } from "@/lib/browser-wallet";
+import { createBrowserWallet, savedBrowserWallet, unlockBrowserWallet, setBrowserWalletEmail, approveBrowserWallet, setBrowserWalletPin } from "@/lib/browser-wallet";
+import { encryptBackup } from "@/lib/encrypted-backup";
+import { askWalletPin } from "../../approval-gate";
 import { recordActivity } from "../../activity-client";
 
 const when = (iso: string) =>
@@ -27,12 +29,13 @@ export default function ClaimPage() {
   const [paste, setPaste] = useState("");
   const [created, setCreated] = useState<any>(null);
   const [savedWallet, setSavedWallet] = useState<any>(null);
-  const [backupSaved, setBackupSaved] = useState(false);
-  const [showBackup, setShowBackup] = useState(false);
+  const [linkedEmail, setLinkedEmail] = useState("");
   const [claimedTo, setClaimedTo] = useState("");
   const [otp, setOtp] = useState("");
   const [otpState, setOtpState] = useState("idle");
   const [otpNote, setOtpNote] = useState("");
+  const [promo, setPromo] = useState(false);
+  const [backupSaved, setBackupSaved] = useState(false);
 
   useEffect(() => {
     savedBrowserWallet().then(setSavedWallet).catch(() => {});
@@ -103,7 +106,29 @@ export default function ClaimPage() {
     try {
       const made = await createBrowserWallet(send?.contact || "");
       setCreated(made);
-      setSavedWallet({ publicKey: made.publicKey, passkey: made.passkey });
+      setSavedWallet({ publicKey: made.publicKey, passkey: made.passkey, email: send?.contact || "" });
+      // Email code + PIN encrypted backup: set a PIN now, encrypt the key
+      // on this device, server stores ciphertext only. Cancelling the PIN
+      // does not block the claim; backup can be saved later in settings.
+      let backup: any = null;
+      try {
+        const pin = await askWalletPin({
+          title: "Set your PIN",
+          detail: "This PIN approves sends on this device and locks your encrypted backup. On a new phone, your email code plus this PIN brings your wallet back. We never see the PIN.",
+          mode: "set",
+        });
+        await setBrowserWalletPin(pin);
+        backup = await encryptBackup(made.secret, pin);
+      } catch {}
+      if (String(send?.contact || "").includes("@") && otpState === "verified") {
+        const token = window.location.hash.slice(1).split(".")[0];
+        const linked = await fetch("/api/wallet-link", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "link-claim", id, token, publicKey: made.publicKey, consentPromo: promo, backup }),
+        }).then((r) => r.json()).catch(() => null);
+        if (linked?.ok) { setLinkedEmail(linked.email); setBackupSaved(Boolean(linked.backupSaved)); await setBrowserWalletEmail(linked.email); }
+      }
+      localStorage.setItem("anyway-onboarding-pending", "1");
       connect(made.publicKey, "browser");
       recordActivity({ wallet: made.publicKey, kind: "wallet", title: "Wallet created", detail: "Created to claim money", network: send?.network });
       setState("ready");
@@ -116,9 +141,11 @@ export default function ClaimPage() {
   async function claim() {
     setState("claiming"); setMessage("Getting your wallet ready...");
     try {
-      const secret = window.location.hash.slice(1).split(".")[0];
-      if (!secret) throw new Error("This claim link is missing its key. Ask the sender for the full link.");
-      const escrow = StellarSdk.Keypair.fromSecret(secret);
+      const fragment0 = window.location.hash.slice(1).split(".")[0];
+      if (!fragment0 && !send.balanceId) throw new Error("This claim link is missing its key. Ask the sender for the full link.");
+      // New links carry a 43-character claim token, not a Stellar secret.
+      // Only old links carry the escrow secret itself. Parsing the token as
+      // a secret was the "expected 56, got 43" failure.
 
       let destination = "";
       let sign: ((xdr: string) => Promise<string>) | null = null;
@@ -127,6 +154,11 @@ export default function ClaimPage() {
         destination = keys.publicKey();
         sign = async (xdr: string) => {
           const tx = StellarSdk.TransactionBuilder.fromXDR(xdr, passphrase) as StellarSdk.Transaction;
+          await approveBrowserWallet({
+            title: "Approve wallet setup",
+            detail: "Make this wallet ready to receive your money. We cover the Stellar reserve, you buy no XLM.",
+            challenge: new Uint8Array(tx.hash()),
+          });
           tx.sign(keys);
           return tx.toXDR();
         };
@@ -180,6 +212,7 @@ export default function ClaimPage() {
         return;
       }
 
+      const escrow = StellarSdk.Keypair.fromSecret(fragment);
       setMessage("Wallet ready. Claiming your money into it...");
       await sponsorSetup(escrow.publicKey(), async (xdr: string) => {
         const tx = StellarSdk.TransactionBuilder.fromXDR(xdr, passphrase) as StellarSdk.Transaction;
@@ -236,7 +269,7 @@ export default function ClaimPage() {
   const canClaim =
     choice === "paste" ? /^G[A-Z2-7]{55}$/.test(paste.trim()) :
     choice === "connect" ? Boolean(wallet) :
-    Boolean(created ? backupSaved : savedWallet);
+    Boolean(created || savedWallet);
 
   return (
     <div className="claim-wrap">
@@ -266,7 +299,7 @@ export default function ClaimPage() {
                   {savedWallet ? "Your Anyway wallet is saved on this device. Open the app to see it and send from it." : "This is your receipt."}
                 </p>
                 <p className="mono" style={{ marginTop: 14 }}>{tx || send.claimTx}</p>
-                <a className="btn claim-btn" href="/send">Open my wallet</a>
+                <a className="btn claim-btn" href="/wallet">Open my wallet</a>
               </div>
             ) : send.status === "returned" ? (
               <div className="claim-done">
@@ -311,36 +344,25 @@ export default function ClaimPage() {
                   <div className="claim-panel">
                     {!created && !savedWallet && (
                       <>
-                        <p>We create a Stellar wallet right here on your device, protected by your passkey where your device supports it. We set it up so it can receive {send.asset}. You buy no XLM.</p>
+                        <p>We create a Stellar wallet right here on your device, protected by your passkey where your device supports it. You set a PIN, and your backup is encrypted with it. We set the wallet up so it can receive {send.asset}. You buy no XLM.</p>
+                        <label className="consent-row">
+                          <input type="checkbox" checked={promo} onChange={(e) => setPromo(e.target.checked)} />
+                          <span>Email me Anyway product updates and offers. Optional, off unless you tick it.</span>
+                        </label>
                         <button className="btn claim-btn" onClick={makeWallet} disabled={state === "creating"}>
                           {state === "creating" ? "Creating your wallet..." : "Create my wallet"}
                         </button>
                       </>
                     )}
                     {!created && savedWallet && (
-                      <p>Your wallet on this device: <b className="mono">{short(savedWallet.publicKey)}</b>{savedWallet.passkey ? " · passkey protected" : ""}. Money will land there.</p>
+                      <p>Your wallet on this device: <b className="mono">{short(savedWallet.publicKey)}</b>{savedWallet.passkey ? " · passkey protected" : ""}{savedWallet.email ? ` · linked to ${savedWallet.email}` : ""}. Money will land there.</p>
                     )}
                     {created && (
                       <>
                         <p>Wallet created: <b className="mono">{short(created.publicKey)}</b>{created.passkey ? " · passkey protected on this device" : " · saved encrypted on this device"}.</p>
                         <div className="backup-box">
-                          <b>Save your backup key</b>
-                          <p>This is the only way back in if you lose this device. Never share it. We cannot recover it for you.</p>
-                          {showBackup
-                            ? <p className="mono backup-key">{created.secret}</p>
-                            : <button type="button" className="btn-link" onClick={() => setShowBackup(true)}>Show backup key</button>}
-                          <div className="row">
-                            <button type="button" className="btn-ghost" onClick={() => navigator.clipboard?.writeText(created.secret)}>Copy backup key</button>
-                            <a
-                              className="btn-ghost"
-                              href={`data:text/plain;charset=utf-8,${encodeURIComponent(`Anyway wallet backup\nAddress: ${created.publicKey}\nBackup key: ${created.secret}\nKeep this private.`)}`}
-                              download="anyway-wallet-backup.txt"
-                            >Download backup</a>
-                          </div>
-                          <label className="backup-check">
-                            <input type="checkbox" checked={backupSaved} onChange={(e) => setBackupSaved(e.target.checked)} />
-                            I saved my backup key somewhere safe.
-                          </label>
+                          <b>{linkedEmail ? `Linked to ${linkedEmail}` : "Your email is your sign-in"}</b>
+                          <p>{backupSaved ? "Encrypted backup saved. On a new phone, sign in with your email code, enter your PIN, and your wallet comes back. " : "Claim now. You can save your encrypted backup later in wallet settings. "}Your confirmed email is linked to this wallet. Email alone cannot move money; your PIN or passkey approves every send.</p>
                         </div>
                       </>
                     )}

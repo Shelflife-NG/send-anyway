@@ -3,7 +3,7 @@
 ## Anyway Wallet private key
 
 - Browser wallet key is encrypted on the device before storage. Anyway servers do not receive the private key.
-- Reveal needs the warning tick, then passkey where one exists, or the reveal password the user set.
+- Reveal needs the warning tick, then passkey approval where one exists, or the 6-digit wallet PIN. The old reveal password is gone.
 - After reveal: copy, download backup, or hide. It auto-hides after 1 minute.
 - Anyone with the private key can take the money. Never paste it into a website, chat, or form. Anyway will never ask for it.
 - Screenshots, clipboard history, malware, and a stolen unlocked device can leak the key. Keep backup offline.
@@ -48,4 +48,37 @@ Cash out is inactive and marked Coming soon. Plan: Owllet Pay Nigeria and wider 
 - LOBSTR is mainnet-only, so it is blocked in Test at connect and signing with a plain reason.
 - Developer pages never pop a signing request on page open. Approval happens only from a tapped button.
 - Claim page sets Test/Live from the claim itself before connecting a wallet, so a live claim cannot sign on testnet by mistake.
-- Wallet access is the account: a wallet signature proves ownership, sends are recorded against that wallet address, and no email signup is needed. Email stays optional later for recovery, alerts, billing and support.
+- Wallet access is the account: a wallet signature proves ownership and sends are recorded against that wallet address.
+- Email sign-in links a confirmed email to a wallet address (Neon `wallet_email_links`) so the person is recognised and backup can wait until More > Private key after claim. No secret key is stored server-side for this. An email code alone can never approve a transaction, move money, or restore a lost device wallet. On a new phone it only shows which wallet the email belongs to; the person still needs the backup key or that wallet app.
+- Anyway browser-wallet approvals (send, swap, claim setup, cancel/edit/resend/return proofs, developer approvals, private-key reveal) pass a gate: passkey with WebAuthn user verification required and the challenge bound to the transaction hash, or a 6-digit PIN set on first approval / in More > Transaction approval. PIN is stored only as a PBKDF2-SHA256 digest (210,000 iterations, per-wallet salt) on the device, with 5-try lockout for 5 minutes. Cancelling the gate signs nothing.
+- Honest limit: this is a device gate on a classic G-account whose encrypted key and non-exportable device key live in the browser. It stops casual use of an unlocked phone/browser, but malware or a stolen unlocked device with the PIN/passkey can still approve. It is not a Soroban smart-contract wallet and has no guardian recovery, spending limits, or session keys yet.
+
+## Passkey smart wallet research (24 Dec 2026)
+
+Options checked before choosing the current gate; none installed, because each changes custody or needs audit/relayer work first:
+
+- Stellar Smart Account Kit (github.com/stellar/smart-account-kit): SDF SDK for OpenZeppelin smart-account contracts, context rules, thresholds, spending limits, passkey/Ed25519/policy signers. Best long-term ZKsync-SSO-like route: C-address account, passkey signer, guardian/recovery signer, session limits. Needs contract deployment, relayer/fee sponsorship, indexer for credential-to-account lookup, and migration from G-accounts. Source: https://developers.stellar.org/docs/build/guides/contract-accounts/smart-wallets
+- Stellar Passkey Kit (github.com/stellar/passkey-kit): own smart-wallet contract, flat signer map. Its repo states contract and SDKs are not independently audited. Do not guard real value with it yet. Same source as above.
+- SoroPass (@soropass/core): passkey smart accounts layer, deployer pays deploy fee, indexer resolves credential to account. Newer, smaller track record; vet author, code, relayer and indexer trust before any install. Source: https://docs.soropass.dev/docs/quickstart
+- Stellar Disbursement Platform embedded wallets: passkey smart-contract wallet per receiver, invitation by email/SMS, OTP identity check. Limits in Stellar docs: one passkey, lose it and access is lost, cannot send directly to exchanges, no built-in off-ramp. Built for disbursements, not a general wallet. Source: https://legacydocs.stellar.org/docs/platforms/stellar-disbursement-platform/admin-guide/embedded-wallets
+- Blux: email/social/passkey login creates a classic G-account that Blux manages; its FAQ says those accounts are currently Blux-managed custodial accounts with encrypted key material in Blux backend. Fast onboarding, custody trade-off, provider dependency. Source: https://blux.cc/faq
+- Privy: email/social/passkey embedded wallets including Stellar, key shares/enclave model, export possible. Provider dependency and login-method loss still means no recovery if every method is lost. Sources: https://docs.privy.io/recipes/user-help-center and https://docs.privy.io/user-management/users/managing-users/supporting-your-users
+- ZKsync SSO pattern worth copying later: passkey smart account, session keys with limits, guardian recovery with timelock, OIDC/Google recovery validator. On Stellar that maps to Smart Account Kit context rules plus a recovery signer/guardian policy, not email-code custody.
+
+Decision now: keep self-custody G-account, email link for recognition, passkey/PIN approval gate, deferred backup in settings. Roadmap: Smart Account Kit pilot on testnet with recovery signer and spending-limit policy before any mainnet migration.
+
+## Email code + PIN encrypted backup (chosen flow)
+
+- Claim create and wallet create set a 6-digit PIN. The private key is
+  encrypted on the device with a PIN-derived key (PBKDF2-SHA256, 600,000
+  iterations, AES-GCM) and only ciphertext is stored server-side in
+  `wallet_backups`, keyed by the confirmed email.
+- Restore on a new phone: email code proves the inbox, the server returns
+  the ciphertext, the PIN decrypts it on the device. Neither the email code
+  alone nor the server alone can open the wallet.
+- Saving from settings requires the wallet itself to sign the request after
+  the passkey/PIN approval gate, and the email must already be linked.
+- Promo email is opt-in only: `users.consent_promo` stores the exact
+  checkbox state with time and source (claim-create, wallet-create,
+  onboarding-survey). Undefined never overwrites an earlier choice.
+- OTP emails (claim and sign-in) use the branded yellow Anyway template.

@@ -9,7 +9,11 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 import { WalletPicker, useWallet, useMode, ModePill, ModeToggle, signWithWallet, short, money, walletName, CIRCLE_USDC_ISSUER } from "../wallet";
 import { LogoMark } from "../site";
 import { House, PaperPlaneTilt, QrCode, ClockCounterClockwise, DotsThree, Copy, CheckCircle, ArrowDownLeft, ArrowUpRight, ArrowsLeftRight, Gear, Code, Bank } from "@phosphor-icons/react";
-import { createBrowserWallet, importBrowserWallet, savedBrowserWallet, exportBrowserWalletSecret } from "@/lib/browser-wallet";
+import { createBrowserWallet, importBrowserWallet, savedBrowserWallet, exportBrowserWalletSecret, setBrowserWalletEmail, setBrowserWalletPin, checkBrowserWalletPin, signBrowserWalletMessage } from "@/lib/browser-wallet";
+import { encryptBackup, decryptBackup } from "@/lib/encrypted-backup";
+import { askWalletPin } from "../approval-gate";
+import { OnboardingSurvey } from "../onboarding";
+import { downloadTextFile } from "../download";
 import { useSends, SendsTable, useActivity } from "../dashboard/data";
 import { recordActivity } from "../activity-client";
 
@@ -24,7 +28,6 @@ export default function WalletApp() {
   const toast = useToast();
   const setMessage = (text: string) => { if (text) toast(text, /fail|error|not valid|could not|wrong/i.test(text) ? "err" : "info"); };
   const [importSecret, setImportSecret] = useState("");
-  const [backup, setBackup] = useState("");
   const [saved, setSaved] = useState<any>(null);
   const [amount, setAmount] = useState("10");
   const [asset, setAsset] = useState("USDC");
@@ -40,16 +43,34 @@ export default function WalletApp() {
   const [lastClaimLink, setLastClaimLink] = useState("");
   const [actionsOpen, setActionsOpen] = useState(false);
   const [revealedSecret, setRevealedSecret] = useState("");
-  const [revealPassword, setRevealPassword] = useState("");
-  const [revealPasswordAgain, setRevealPasswordAgain] = useState("");
   const [revealUnderstood, setRevealUnderstood] = useState(false);
-  const [hasRevealPassword, setHasRevealPassword] = useState(false);
+  const [signinEmail, setSigninEmail] = useState("");
+  const [signinCode, setSigninCode] = useState("");
+  const [signinState, setSigninState] = useState("idle");
+  const [signinNote, setSigninNote] = useState("");
+  const [linkedEmail, setLinkedEmail] = useState("");
+  const [backupDone, setBackupDone] = useState(false);
+  const [pinCurrent, setPinCurrent] = useState("");
+  const [pinNext, setPinNext] = useState("");
+  const [pinAgain, setPinAgain] = useState("");
+  const [showSurvey, setShowSurvey] = useState(false);
+  const [createEmail, setCreateEmail] = useState("");
+  const [createPromo, setCreatePromo] = useState(false);
+  const [backupStatus, setBackupStatus] = useState<any>(null);
   const [swapFrom, setSwapFrom] = useState("USDC");
   const [swapAmount, setSwapAmount] = useState("10");
   const [swapQuote, setSwapQuote] = useState<any>(null);
   const [slippage, setSlippage] = useState(1);
   const swapTo = swapFrom === "USDC" ? "XLM" : "USDC";
-  useEffect(() => { setHasRevealPassword(Boolean(localStorage.getItem("anyway-reveal-password"))); }, []);
+  useEffect(() => {
+    setLinkedEmail(localStorage.getItem("sa-wallet-email") || "");
+    setSigninEmail(localStorage.getItem("sa-wallet-email") || "");
+  }, []);
+  useEffect(() => { setBackupDone(Boolean(wallet && localStorage.getItem(`anyway-backup-done:${wallet}`))); }, [wallet]);
+  useEffect(() => {
+    if (wallet && localStorage.getItem("anyway-onboarding-pending") && !localStorage.getItem("anyway-onboarding-done")) setShowSurvey(true);
+    if (wallet) fetch("/api/wallet-link", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "backup-status", publicKey: wallet }) }).then((r) => r.json()).then(setBackupStatus).catch(() => {});
+  }, [wallet]);
   useEffect(() => { const t = new URLSearchParams(window.location.search).get("tab"); if (t && ["home","send","receive","swap","activity","more"].includes(t)) setTab(t); }, []);
   useEffect(() => {
     const onReturn = () => {
@@ -99,12 +120,24 @@ export default function WalletApp() {
   async function createWallet() {
     setBusy(true); setMessage("");
     try {
-      const made = await createBrowserWallet("");
+      const email = createEmail.trim().toLowerCase();
+      const made = await createBrowserWallet(email);
       rememberEntry("create");
       connect(made.publicKey, "browser");
       recordActivity({ wallet: made.publicKey, kind: "wallet", title: "Wallet created", detail: "Anyway wallet created on this device", network: live ? "mainnet" : "testnet" });
-      setBackup(made.secret);
-      setMessage("Wallet created on this device. Save the backup key below now. We cannot recover it.");
+      try {
+        const pin = await askWalletPin({ title: "Set your PIN", detail: "This PIN approves sends on this device and locks your encrypted backup. With your email code, it brings your wallet back on a new phone. We never see the PIN.", mode: "set" });
+        await setBrowserWalletPin(pin);
+        const backup = await encryptBackup(made.secret, pin);
+        localStorage.setItem("anyway-pending-backup", JSON.stringify({ email, publicKey: made.publicKey, backup }));
+      } catch {}
+      if (email.includes("@")) {
+        setLinkedEmail(email); setSigninEmail(email);
+        fetch("/api/users", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, publicKey: made.publicKey, consentPromo: createPromo, consentSource: "wallet-create", survey: {} }) }).catch(() => {});
+      }
+      localStorage.setItem("anyway-onboarding-pending", "1");
+      setShowSurvey(true);
+      setMessage(email.includes("@") ? "Wallet created. Confirm your email in More to save your encrypted backup." : "Wallet created on this device. Link your email in More to save your encrypted backup.");
     } catch (e: any) { setMessage(e?.message || "Could not create wallet."); }
     setBusy(false);
   }
@@ -276,31 +309,12 @@ export default function WalletApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, wallet, swapFrom, swapAmount, mode]);
 
-  async function passwordHash(password: string, salt: string) {
-    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${salt}:${password}`));
-    return btoa(String.fromCharCode(...new Uint8Array(digest)));
-  }
-
   async function revealPrivateKey() {
     if (!revealUnderstood) { setMessage("Tick the warning first so you know what revealing this key means."); return; }
     setBusy(true); setMessage("");
     try {
-      if (!saved?.passkey) {
-        if (revealPassword.length < 8) throw new Error("Use a password with at least 8 characters.");
-        const stored = localStorage.getItem("anyway-reveal-password");
-        if (!stored) {
-          if (revealPassword !== revealPasswordAgain) throw new Error("Passwords do not match.");
-          const salt = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
-          localStorage.setItem("anyway-reveal-password", JSON.stringify({ salt, hash: await passwordHash(revealPassword, salt) }));
-          setHasRevealPassword(true);
-        } else {
-          const parsed = JSON.parse(stored);
-          if (await passwordHash(revealPassword, parsed.salt) !== parsed.hash) throw new Error("That password is wrong.");
-        }
-      }
       const secret = await exportBrowserWalletSecret();
       setRevealedSecret(secret);
-      setRevealPassword(""); setRevealPasswordAgain("");
       recordActivity({ wallet, kind: "security", title: "Private key revealed", detail: "Revealed in wallet settings on this device", network: live ? "mainnet" : "testnet" });
       toast("Private key revealed. Hide it when you are done.", "info");
       window.setTimeout(() => setRevealedSecret(""), 60000);
@@ -308,14 +322,122 @@ export default function WalletApp() {
     setBusy(false);
   }
 
-  function downloadBackup() {
+  async function savePin() {
+    if (pinNext !== pinAgain) { setMessage("PINs do not match."); return; }
+    setBusy(true); setMessage("");
+    try {
+      await setBrowserWalletPin(pinNext, pinCurrent);
+      setPinCurrent(""); setPinNext(""); setPinAgain("");
+      await refresh();
+      toast(saved?.pinSet ? "PIN changed." : "PIN set. It will approve sends, swaps and private-key reveal.", "ok");
+    } catch (e: any) { setMessage(e?.message || "Could not save PIN."); }
+    setBusy(false);
+  }
+
+  async function downloadBackup() {
     if (!revealedSecret || !wallet) return;
     const text = `Anyway wallet backup\n\nWallet address:\n${wallet}\n\nPrivate key:\n${revealedSecret}\n\nAnyone with this private key can take the money. Keep it offline and never share it.\n`;
-    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-    const link = document.createElement("a");
-    link.href = url; link.download = "anyway-wallet-backup.txt"; link.click();
-    recordActivity({ wallet, kind: "security", title: "Backup downloaded", detail: "Wallet backup file downloaded", network: live ? "mainnet" : "testnet" });
-    URL.revokeObjectURL(url);
+    try {
+      const how = await downloadTextFile("anyway-wallet-backup.txt", text);
+      localStorage.setItem(`anyway-backup-done:${wallet}`, "yes");
+      setBackupDone(true);
+      recordActivity({ wallet, kind: "security", title: "Backup downloaded", detail: "Wallet backup file downloaded", network: live ? "mainnet" : "testnet" });
+      toast(how === "shared" ? "Choose where to save your backup." : "Backup downloading. Keep it offline.", "ok");
+    } catch {
+      toast("Download was cancelled. Copy the key to a safe offline place instead.", "info");
+    }
+  }
+
+  async function sendSigninCode() {
+    const email = signinEmail.trim().toLowerCase();
+    if (!email.includes("@")) { setSigninNote("Enter a valid email address."); return; }
+    setSigninState("sending"); setSigninNote("");
+    const res = await fetch("/api/wallet-link", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "code-send", email, publicKey: kind === "browser" && saved?.publicKey === wallet ? wallet : "" }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { setSigninState("idle"); setSigninNote(data.error || "Code could not send."); return; }
+    setSigninState("sent");
+    setSigninNote(data.note || `Code sent to ${email}. It expires in 10 minutes.`);
+  }
+
+  async function verifySigninCode() {
+    const email = signinEmail.trim().toLowerCase();
+    setSigninState("verifying");
+    const res = await fetch("/api/wallet-link", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "code-verify", email, code: signinCode }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { setSigninState("sent"); setSigninNote(data.error || "Code not right."); return; }
+    setSigninState("verified"); setSigninCode("");
+    if (data.backup && saved?.publicKey !== data.backup.publicKey) {
+      try {
+        const pin = await askWalletPin({ title: "Enter your PIN", detail: "Your email code checked out. Enter the PIN you set when you created this wallet to open the encrypted backup on this device.", mode: "enter" });
+        const secret = await decryptBackup(data.backup, pin);
+        const made = await importBrowserWallet(secret, email);
+        await setBrowserWalletPin(pin).catch(() => {});
+        await setBrowserWalletEmail(email);
+        setLinkedEmail(email);
+        connect(made.publicKey, "browser");
+        recordActivity({ wallet: made.publicKey, kind: "wallet", title: "Wallet restored", detail: "Restored with email code and PIN", network: live ? "mainnet" : "testnet" });
+        setSigninNote(`Wallet restored for ${email}. Your money is here.`);
+        return;
+      } catch (e: any) {
+        setSigninNote(e?.message || "Backup did not open. Check your PIN and ask for a new code.");
+        return;
+      }
+    }
+    if (data.linked && data.publicKey) {
+      setLinkedEmail(email);
+      await setBrowserWalletEmail(email);
+      if (saved?.publicKey === data.publicKey) {
+        connect(data.publicKey, "browser");
+        setSigninNote(`Signed in as ${email}. This device wallet is linked to your email.`);
+      } else if (wallet === data.publicKey) {
+        setSigninNote(`Email linked to this wallet: ${email}.`);
+      } else {
+        setSigninNote(`This email is linked to wallet ${short(data.publicKey)}. No encrypted backup was found for it, so import your backup key or connect that wallet to use the money.`);
+      }
+    } else {
+      setSigninNote("No wallet is linked to this email yet. Create a wallet here, then link this email in More.");
+    }
+  }
+
+  async function saveEncryptedBackupNow() {
+    const email = (linkedEmail || saved?.email || signinEmail).trim().toLowerCase();
+    if (!email.includes("@") || !wallet) { setSigninNote("Link your email first, then save the encrypted backup."); return; }
+    setBusy(true);
+    try {
+      let pending: any = null;
+      try { pending = JSON.parse(localStorage.getItem("anyway-pending-backup") || "null"); } catch {}
+      let backup = pending?.publicKey === wallet && pending?.email === email ? pending.backup : null;
+      if (!backup) {
+        const pin = await askWalletPin({
+          title: saved?.pinSet ? "Enter your PIN" : "Set your PIN",
+          detail: "This PIN locks your encrypted backup. On a new phone, your email code plus this PIN brings your wallet back. We never see the PIN.",
+          mode: saved?.pinSet ? "enter" : "set",
+        });
+        if (saved?.pinSet) await checkBrowserWalletPin(pin); else await setBrowserWalletPin(pin);
+        const secret = revealedSecret || await exportBrowserWalletSecret();
+        backup = await encryptBackup(secret, pin);
+      }
+      const issuedAt = Date.now();
+      const proof = await signBrowserWalletMessage(`Anyway encrypted backup for ${email} at ${issuedAt}`, "Approve saving your encrypted backup. The server stores ciphertext only and cannot open it.");
+      const res = await fetch("/api/wallet-link", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "backup-save", email, publicKey: wallet, backup, issuedAt, signature: proof.signature }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Backup could not save.");
+      localStorage.removeItem("anyway-pending-backup");
+      localStorage.setItem(`anyway-backup-done:${wallet}`, "yes");
+      setBackupDone(true);
+      setBackupStatus({ hasBackup: true, email, updatedAt: new Date().toISOString() });
+      toast("Encrypted backup saved. Email code plus PIN restores this wallet.", "ok");
+    } catch (e: any) { setSigninNote(e?.message || "Backup could not save."); }
+    setBusy(false);
   }
 
   const history = sends.filter((send: any) => wallet && (send.sender === wallet || send.destination === wallet));
@@ -361,8 +483,24 @@ export default function WalletApp() {
             <LogoMark />
             <h1>Your money,<br />ready when they are.</h1>
             <p>Create a wallet here in seconds, or connect one you already have.</p>
+            <input className="input" type="email" value={createEmail} onChange={(e) => setCreateEmail(e.target.value)} placeholder="Email for sign-in and backup" autoComplete="email" />
+            <label className="consent-row">
+              <input type="checkbox" checked={createPromo} onChange={(e) => setCreatePromo(e.target.checked)} />
+              <span>Email me Anyway product updates and offers. Optional.</span>
+            </label>
             <button className="btn wallet-big-btn" onClick={createWallet} disabled={busy}>{busy ? "Creating..." : "Create my wallet"}</button>
-            {backup && <div className="backup-box"><b>Backup key. Save it offline, never share.</b><p className="mono backup-key">{backup}</p><button className="btn-ghost" onClick={() => navigator.clipboard?.writeText(backup)}>Copy backup key</button></div>}
+            <details className="wallet-import"><summary>Restore with email and PIN</summary>
+              <input className="input" type="email" value={signinEmail} onChange={(e) => setSigninEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
+              {signinState === "sent" || signinState === "verifying" ? (
+                <div className="row">
+                  <input className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" />
+                  <button type="button" className="btn" onClick={verifySigninCode} disabled={signinState === "verifying" || signinCode.trim().length < 6}>Restore</button>
+                </div>
+              ) : (
+                <button type="button" className="btn-ghost" onClick={sendSigninCode} disabled={signinState === "sending"}>{signinState === "sending" ? "Sending code..." : "Email me a code"}</button>
+              )}
+              {signinNote && <p className="muted small">{signinNote}</p>}
+            </details>
             <div className="wallet-or"><span>or connect</span></div>
             <WalletPicker onConnect={connectPrevious} compact />
             <details className="wallet-import"><summary>I have a backup key</summary>
@@ -492,21 +630,51 @@ export default function WalletApp() {
               <div><b>Appearance</b><span>Follow your phone, or choose light or dark.</span><ThemeToggle /></div>
               {wallet && <div><b>Wallet address</b><span>{displayName} · {short(wallet)}</span><button type="button" onClick={async () => { await navigator.clipboard?.writeText(wallet); toast("Wallet address copied.", "ok"); }}>Copy</button></div>}
               {wallet && <div><b>Connected wallet</b><span>{displayName}</span><button type="button" onClick={disconnectWallet}>Disconnect</button></div>}
+              <div className="private-key-box">
+                <b>Email sign-in</b>
+                <span>{linkedEmail || saved?.email ? `Linked email: ${linkedEmail || saved.email}. ` : "Link your email so we recognise this wallet. "}Confirming an email never moves money. With your encrypted backup saved, email code plus PIN brings this wallet back on a new phone.</span>
+                <input className="input" type="email" value={signinEmail} onChange={(e) => setSigninEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
+                {signinState !== "sent" && signinState !== "verifying" && (
+                  <button type="button" className="btn-ghost reveal-btn" onClick={sendSigninCode} disabled={busy || signinState === "sending" || !signinEmail.includes("@")}>{signinState === "sending" ? "Sending code..." : linkedEmail ? "Confirm email again" : "Email me a code"}</button>
+                )}
+                {(signinState === "sent" || signinState === "verifying") && (
+                  <div className="row">
+                    <input className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
+                    <button type="button" className="btn" onClick={verifySigninCode} disabled={signinState === "verifying" || signinCode.trim().length < 6}>Confirm</button>
+                  </div>
+                )}
+                {signinNote && <span>{signinNote}</span>}
+              </div>
+              {wallet && kind === "browser" && saved?.publicKey === wallet && (
+                <div className="private-key-box">
+                  <b>Encrypted backup</b>
+                  <span>{backupStatus?.hasBackup ? `Saved for ${backupStatus.email}. On a new phone, email code plus your PIN restores this wallet. We store ciphertext only and cannot open it.` : "Not saved yet. Link your email above, then save a backup locked with your PIN. On a new phone, email code plus PIN restores this wallet. We store ciphertext only and cannot open it."}</span>
+                  <button type="button" className="btn-ghost reveal-btn" onClick={saveEncryptedBackupNow} disabled={busy}>{busy ? "Saving..." : backupStatus?.hasBackup ? "Save encrypted backup again" : "Save encrypted backup"}</button>
+                </div>
+              )}
+              {wallet && kind === "browser" && saved?.publicKey === wallet && (
+                <div className="private-key-box">
+                  <b>Transaction approval</b>
+                  <span>{saved.passkey ? "Passkey approves sends, swaps and private-key reveal with biometrics or device PIN. Set a wallet PIN too as fallback." : saved.pinSet ? "Your 6-digit PIN approves sends, swaps and private-key reveal on this device." : "No passkey on this wallet yet. Set a 6-digit PIN now, or set it at your first approval."} Email sign-in never approves money.</span>
+                  {saved.pinSet && <input className="input" type="password" inputMode="numeric" maxLength={6} value={pinCurrent} onChange={(e) => setPinCurrent(e.target.value.replace(/\D/g, ""))} placeholder="Current PIN" autoComplete="off" />}
+                  <div className="row">
+                    <input className="input" type="password" inputMode="numeric" maxLength={6} value={pinNext} onChange={(e) => setPinNext(e.target.value.replace(/\D/g, ""))} placeholder={saved.pinSet ? "New 6-digit PIN" : "6-digit PIN"} autoComplete="off" />
+                    <input className="input" type="password" inputMode="numeric" maxLength={6} value={pinAgain} onChange={(e) => setPinAgain(e.target.value.replace(/\D/g, ""))} placeholder="Type PIN again" autoComplete="off" />
+                  </div>
+                  <button type="button" className="btn-ghost reveal-btn" onClick={savePin} disabled={busy || pinNext.length !== 6 || pinAgain.length !== 6}>{saved.pinSet ? "Change PIN" : "Set PIN"}</button>
+                </div>
+              )}
               {wallet && kind === "browser" && saved?.publicKey === wallet ? (
                 <div className="private-key-box">
                   <b>Private key</b>
                   <span>Only this Anyway wallet on this device can reveal it. Anyone with it can take your money. Never paste it into a website, chat, or form. Anyway will never ask for it. Screenshots and copied text can leak, so copy or download only to a safe offline place, then hide it.</span>
                   {!revealedSecret ? <>
                     <label className="reveal-check"><input type="checkbox" checked={revealUnderstood} onChange={(e) => setRevealUnderstood(e.target.checked)} /> I understand. Never share this key.</label>
-                    {!saved.passkey && <>
-                      <input className="input" type="password" value={revealPassword} onChange={(e) => setRevealPassword(e.target.value)} placeholder={hasRevealPassword ? "Enter reveal password" : "Create reveal password"} autoComplete={hasRevealPassword ? "current-password" : "new-password"} />
-                      {!hasRevealPassword && <input className="input" type="password" value={revealPasswordAgain} onChange={(e) => setRevealPasswordAgain(e.target.value)} placeholder="Type password again" autoComplete="new-password" />}
-                    </>}
-                    <button type="button" className="btn-ghost reveal-btn" onClick={revealPrivateKey} disabled={busy || !revealUnderstood}>{busy ? "Confirming..." : saved.passkey ? "Confirm with passkey and reveal" : hasRevealPassword ? "Confirm password and reveal" : "Set password and reveal"}</button>
+                    <button type="button" className="btn-ghost reveal-btn" onClick={revealPrivateKey} disabled={busy || !revealUnderstood}>{busy ? "Confirming..." : saved.passkey ? "Confirm with passkey and reveal" : saved.pinSet ? "Enter PIN and reveal" : "Set PIN and reveal"}</button>
                   </> : <>
                     <p className="mono backup-key">{revealedSecret}</p>
                     <div className="success-actions">
-                      <button type="button" className="btn-ghost" onClick={async () => { await navigator.clipboard?.writeText(revealedSecret); toast("Private key copied.", "ok"); }}>Copy private key</button>
+                      <button type="button" className="btn-ghost" onClick={async () => { await navigator.clipboard?.writeText(revealedSecret); localStorage.setItem(`anyway-backup-done:${wallet}`, "yes"); setBackupDone(true); toast("Private key copied. Save it offline, then clear your clipboard.", "ok"); }}>Copy private key</button>
                       <button type="button" className="btn-ghost" onClick={downloadBackup}>Download backup</button>
                       <button type="button" className="btn-ghost" onClick={() => setRevealedSecret("")}>Hide</button>
                     </div>
@@ -518,12 +686,12 @@ export default function WalletApp() {
               ) : null}
               <Link href="/developers" onClick={() => rememberEntry("developer")}><b>Anyway Send</b><span>Developer API keys and webhooks live separately.</span><strong>Open</strong></Link>
             </div>
-            {backup && <div className="backup-box"><b>Backup key. Save it offline, never share.</b><p className="mono backup-key">{backup}</p><button className="btn-ghost" onClick={() => navigator.clipboard?.writeText(backup)}>Copy backup key</button></div>}
-            <p className="muted small wallet-security">Your Anyway wallet is locked on this device. Lose this device and your backup key and nobody can recover it, including us. For large real-money amounts, use a separate wallet app.</p>
+            <p className="muted small wallet-security">Your Anyway wallet is locked on this device. Email code plus PIN restores it only if your encrypted backup is saved. Lose your PIN and backup key and nobody can recover it, including us. For large real-money amounts, use a separate wallet app.</p>
           </section>
         )}
       </main>
 
+      {showSurvey && wallet && <OnboardingSurvey email={linkedEmail || saved?.email || createEmail} publicKey={wallet} onDone={() => setShowSurvey(false)} />}
       {actionsOpen && <>
         <button type="button" className="actions-scrim" aria-label="Close actions" onClick={() => setActionsOpen(false)} />
         <section className="wallet-actions-popup" aria-label="Wallet actions">

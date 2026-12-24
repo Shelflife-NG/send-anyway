@@ -63,6 +63,7 @@ export async function createBrowserWallet(contact: string) {
   const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, deviceKey, new TextEncoder().encode(keys.secret()));
   await idbSet("current", {
     publicKey: keys.publicKey(),
+    email: contact.includes("@") ? contact.trim().toLowerCase() : "",
     passkeyId,
     deviceKey,
     iv: b64(iv),
@@ -71,31 +72,117 @@ export async function createBrowserWallet(contact: string) {
   });
   localStorage.setItem("sa-wallet", keys.publicKey());
   localStorage.setItem("sa-wallet-kind", "browser");
+  if (contact.includes("@")) localStorage.setItem("sa-wallet-email", contact.trim().toLowerCase());
   return { publicKey: keys.publicKey(), secret: keys.secret(), passkey: Boolean(passkeyId) };
 }
 
 export async function savedBrowserWallet() {
   try {
     const saved = await idbGet("current");
-    return saved?.publicKey ? { publicKey: saved.publicKey as string, passkey: Boolean(saved.passkeyId) } : null;
+    return saved?.publicKey ? { publicKey: saved.publicKey as string, passkey: Boolean(saved.passkeyId), pinSet: Boolean(saved.pinHash), email: (saved.email as string) || localStorage.getItem("sa-wallet-email") || "" } : null;
   } catch {
     return null;
   }
 }
 
-export async function unlockBrowserWallet() {
+async function pinDigest(pin: string, saltB64: string) {
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: unb64(saltB64), iterations: 210000 },
+    material, 256,
+  );
+  return b64(bits);
+}
+
+export async function setBrowserWalletPin(pin: string, currentPin = "") {
+  if (!/^\d{6}$/.test(pin) || /^(\d)\1{5}$|^012345$|^123456$|^654321$/.test(pin)) {
+    throw new Error("Use a 6-number PIN that is not easy to guess.");
+  }
+  const saved = await idbGet("current");
+  if (!saved) throw new Error("No wallet saved on this device.");
+  if (saved.pinHash) {
+    if (!currentPin || await pinDigest(currentPin, saved.pinSalt) !== saved.pinHash) {
+      throw new Error("Current PIN is not right.");
+    }
+  }
+  const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+  await idbSet("current", {
+    ...saved, pinSalt: salt, pinHash: await pinDigest(pin, salt),
+    pinAttempts: 0, pinLockedUntil: 0,
+  });
+}
+
+async function verifyBrowserWalletPin(pin: string) {
+  const saved = await idbGet("current");
+  if (!saved?.pinHash) throw new Error("No PIN is set for this wallet yet.");
+  if (saved.pinLockedUntil && Date.now() < saved.pinLockedUntil) {
+    const minutes = Math.ceil((saved.pinLockedUntil - Date.now()) / 60000);
+    throw new Error(`Too many wrong PINs. Wait ${minutes} minute${minutes === 1 ? "" : "s"}, then try again. Nothing was sent.`);
+  }
+  if (await pinDigest(pin, saved.pinSalt) !== saved.pinHash) {
+    const attempts = (saved.pinAttempts || 0) + 1;
+    const lockedUntil = attempts >= 5 ? Date.now() + 5 * 60000 : 0;
+    await idbSet("current", { ...saved, pinAttempts: lockedUntil ? 0 : attempts, pinLockedUntil: lockedUntil });
+    throw new Error(lockedUntil
+      ? "Too many wrong PINs. Approvals are locked for 5 minutes. Nothing was sent."
+      : "PIN is not right. Nothing was sent.");
+  }
+  if (saved.pinAttempts || saved.pinLockedUntil) {
+    await idbSet("current", { ...saved, pinAttempts: 0, pinLockedUntil: 0 });
+  }
+}
+
+// Approval gate for every Anyway browser-wallet signature and private-key
+// reveal. Passkey wallets approve with biometrics/device PIN (WebAuthn user
+// verification, challenge bound to the transaction hash when signing).
+// Wallets without a passkey approve with a 6-digit PIN set on first use.
+// This is a device gate, not a smart-contract wallet: email sign-in links
+// identity only and can never approve or restore spending by itself.
+export async function approveBrowserWallet(options: {
+  title: string;
+  detail: string;
+  challenge?: Uint8Array;
+}) {
   const saved = await idbGet("current");
   if (!saved) throw new Error("No wallet saved on this device. Create one here or connect another wallet.");
   if (saved.passkeyId && navigator.credentials?.get) {
-    await navigator.credentials.get({
-      publicKey: {
-        challenge: crypto.getRandomValues(new Uint8Array(32)),
-        allowCredentials: [{ type: "public-key", id: unb64(saved.passkeyId.replace(/-/g, "+").replace(/_/g, "/")) }],
-        userVerification: "preferred",
-        timeout: 60000,
-      },
-    });
+    try {
+      await navigator.credentials.get({
+        publicKey: {
+          challenge: options.challenge ? new Uint8Array(options.challenge) : crypto.getRandomValues(new Uint8Array(32)),
+          allowCredentials: [{ type: "public-key", id: unb64(saved.passkeyId.replace(/-/g, "+").replace(/_/g, "/")) }],
+          userVerification: "required",
+          timeout: 60000,
+        },
+      });
+      return "passkey" as const;
+    } catch {
+      if (!saved.pinHash) throw new Error("Passkey approval was cancelled or failed. Nothing was sent.");
+      // PIN fallback only when the person set one before.
+    }
   }
+  const { askWalletPin } = await import("@/app/approval-gate");
+  if (!saved.pinHash) {
+    const pin = await askWalletPin({
+      title: "Set a PIN to approve",
+      detail: `${options.detail} No passkey is set on this wallet, so create a PIN first. You will use it to approve sends, swaps and private-key reveal on this device.`,
+      mode: "set",
+    });
+    await setBrowserWalletPin(pin);
+    return "pin" as const;
+  }
+  const pin = await askWalletPin({ title: options.title, detail: options.detail, mode: "enter" });
+  await verifyBrowserWalletPin(pin);
+  return "pin" as const;
+}
+
+export async function unlockBrowserWallet(options?: { title: string; detail: string; challenge?: Uint8Array }) {
+  const saved = await idbGet("current");
+  if (!saved) throw new Error("No wallet saved on this device. Create one here or connect another wallet.");
+  await approveBrowserWallet(options || {
+    title: "Approve with your wallet",
+    detail: "Confirm it is you before this wallet signs.",
+  });
   const plain = await crypto.subtle.decrypt(
     { name: "AES-GCM", iv: unb64(saved.iv) },
     saved.deviceKey,
@@ -132,6 +219,32 @@ export async function importBrowserWallet(secret: string, contact: string) {
 }
 
 export async function exportBrowserWalletSecret() {
-  const keys = await unlockBrowserWallet();
+  const keys = await unlockBrowserWallet({
+    title: "Reveal private key?",
+    detail: "Anyone with this key can take the money. Confirm it is you first.",
+  });
   return keys.secret();
+}
+
+export async function setBrowserWalletEmail(email: string) {
+  const clean = email.trim().toLowerCase();
+  if (!clean.includes("@")) return;
+  localStorage.setItem("sa-wallet-email", clean);
+  try {
+    const saved = await idbGet("current");
+    if (saved?.publicKey) await idbSet("current", { ...saved, email: clean });
+  } catch {}
+}
+
+export async function checkBrowserWalletPin(pin: string) {
+  await verifyBrowserWalletPin(pin);
+  return true;
+}
+
+// Signs a plain message after the passkey/PIN gate. Used to prove wallet
+// ownership when saving the encrypted backup from settings.
+export async function signBrowserWalletMessage(message: string, detail: string) {
+  const keys = await unlockBrowserWallet({ title: "Approve backup save", detail });
+  const signature = keys.sign(Buffer.from(message));
+  return { publicKey: keys.publicKey(), signature: b64(new Uint8Array(signature)) };
 }

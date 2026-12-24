@@ -1,0 +1,60 @@
+// PIN approval sheet for the Anyway browser wallet when no passkey is set.
+// Passkey wallets approve with biometrics/device PIN through WebAuthn
+// instead. This sheet only collects the PIN; verification (PBKDF2, lockout)
+// lives in lib/browser-wallet.ts. Nothing is signed if the sheet is closed.
+export function askWalletPin(options: {
+  title: string;
+  detail: string;
+  mode: "set" | "enter";
+}): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const scrim = document.createElement("div");
+    scrim.className = "approval-scrim";
+    scrim.innerHTML = `
+      <section class="approval-sheet" role="dialog" aria-modal="true" aria-label="${options.title}">
+        <h2></h2>
+        <p class="approval-detail"></p>
+        <label>${options.mode === "set" ? "Create a 6-digit PIN" : "Enter your 6-digit PIN"}</label>
+        <input class="input approval-pin" type="password" inputmode="numeric" autocomplete="off"
+          maxlength="6" pattern="[0-9]*" placeholder="••••••" aria-label="Wallet PIN" />
+        ${options.mode === "set" ? `<label>Type it again</label>
+        <input class="input approval-pin-again" type="password" inputmode="numeric" autocomplete="off"
+          maxlength="6" pattern="[0-9]*" placeholder="••••••" aria-label="Wallet PIN again" />` : ""}
+        <p class="approval-error" role="alert"></p>
+        <div class="row">
+          <button type="button" class="btn-ghost approval-cancel">Cancel</button>
+          <button type="button" class="btn approval-ok">${options.mode === "set" ? "Set PIN and approve" : "Approve"}</button>
+        </div>
+        <small>This PIN protects approvals on this device. Anyway never sees it. Forget it and this device wallet cannot approve until you import your backup key.</small>
+      </section>`;
+    scrim.querySelector("h2")!.textContent = options.title;
+    scrim.querySelector(".approval-detail")!.textContent = options.detail;
+    document.body.appendChild(scrim);
+    const pin = scrim.querySelector<HTMLInputElement>(".approval-pin")!;
+    const again = scrim.querySelector<HTMLInputElement>(".approval-pin-again");
+    const error = scrim.querySelector<HTMLElement>(".approval-error")!;
+    const close = () => scrim.remove();
+    const fail = (message: string) => { error.textContent = message; pin.focus(); };
+    for (const input of [pin, again]) {
+      input?.addEventListener("input", () => { input.value = input.value.replace(/\D/g, "").slice(0, 6); error.textContent = ""; });
+      input?.addEventListener("keydown", (event) => { if (event.key === "Enter") submit(); });
+    }
+    const submit = () => {
+      if (!/^\d{6}$/.test(pin.value)) return fail("Use exactly 6 numbers.");
+      if (/^(\d)\1{5}$|^012345$|^123456$|^654321$/.test(pin.value)) return fail("That PIN is too easy to guess. Pick another.");
+      if (again && again.value !== pin.value) return fail("PINs do not match.");
+      const value = pin.value;
+      close();
+      resolve(value);
+    };
+    scrim.querySelector(".approval-ok")!.addEventListener("click", submit);
+    scrim.querySelector(".approval-cancel")!.addEventListener("click", () => {
+      close();
+      reject(new Error("Approval cancelled. Nothing was sent."));
+    });
+    scrim.addEventListener("click", (event) => {
+      if (event.target === scrim) { close(); reject(new Error("Approval cancelled. Nothing was sent.")); }
+    });
+    setTimeout(() => pin.focus(), 50);
+  });
+}

@@ -44,7 +44,11 @@ Scopuly send and swap approval popup, approve and return. Reject any old pending
 - Tomiwa UI screenshot fixes and final design approval.
 - Cash out stays Coming soon. Owllet Pay Nigeria and wider Africa off-ramp research first: Stellar USDC support, KYC, fees, limits, settlement, refunds, support. Then compare other free API off-ramp routes.
 - Any Stellar issued asset later, with exact issuer allowlist checks.
-- Passkey smart-contract wallet later if the product grows.
+- Claim token bug fixed: new 43-character claim tokens are no longer parsed as Stellar secrets ("expected 56, got 43"). Only legacy links carry an escrow secret.
+- Backup no longer blocks claim. Confirmed email links to the new wallet, claim straight away, backup later in More > Private key. Backup download uses file share on touch devices or a real blob download, not a data link.
+- Email sign-in in More: code confirms email, links it to the device wallet, or shows which wallet an email belongs to on a new phone. Email alone cannot move money or restore a lost phone.
+- Passkey/PIN approval gate on every Anyway browser-wallet signature and private-key reveal. PIN set in More > Transaction approval or at first approval, PBKDF2 digest on device, lockout after 5 wrong tries.
+- Smart wallet roadmap: pilot Stellar Smart Account Kit (OpenZeppelin context rules, recovery signer, spending limits) on testnet. Passkey Kit is unaudited, SDP embedded wallets lose access with the one passkey, Blux email accounts are custodial today, Privy adds provider dependency. Research in SECURITY.md.
 
 ## Submission
 
@@ -53,3 +57,11 @@ Scopuly send and swap approval popup, approve and return. Reject any old pending
 - Product video recorded and uploaded.
 - Exact DoraHacks text approved by Tomiwa before registering or submitting.
 - Deadline: 29 Dec 2026, 9:00pm WAT. Target well before.
+
+- Email code + PIN encrypted backup implemented locally: claim create sets
+  PIN and saves ciphertext, wallet More > Encrypted backup saves/re-saves,
+  onboard Restore with email and PIN decrypts on device. Needs live phone
+  test after deploy, including wrong-PIN and new-device restore.
+- Users tracking (`users` table): email, wallet, verified flag, promo
+  consent with time/source, onboarding survey answers, last seen.
+  Onboarding survey is one question per screen after wallet/claim create.

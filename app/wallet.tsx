@@ -246,7 +246,24 @@ async function signWithWalletInner(
   if (kind === "browser") {
     const { unlockBrowserWallet } = await import("@/lib/browser-wallet");
     const StellarSdk = await import("@stellar/stellar-sdk");
-    const keys = await unlockBrowserWallet();
+    const parsed: any = StellarSdk.TransactionBuilder.fromXDR(xdr, passphrase);
+    const inner = parsed.innerTransaction || parsed;
+    const lines = (inner.operations || []).map((op: any) => {
+      const asset = op.asset?.isNative?.() ? "XLM" : op.asset?.code || op.sendAsset?.code || op.destAsset?.code || "";
+      if (op.type === "payment") return `Send ${op.amount} ${asset} to ${short(op.destination)}`;
+      if (op.type === "createClaimableBalance") return `Send ${op.amount} ${asset}, waiting to be claimed`;
+      if (op.type === "pathPaymentStrictSend") return `Swap ${op.sendAmount} ${op.sendAsset?.isNative?.() ? "XLM" : op.sendAsset?.code} for at least ${op.destMin} ${op.destAsset?.isNative?.() ? "XLM" : op.destAsset?.code}`;
+      if (op.type === "changeTrust") return "Make this wallet ready to receive dollars";
+      if (op.type === "claimClaimableBalance") return "Claim money into this wallet";
+      if (op.type === "manageData") return "Confirm this action in your wallet";
+      return "Approve this Stellar transaction";
+    });
+    onStage?.("waiting");
+    const keys = await unlockBrowserWallet({
+      title: mode === "live" ? "Approve real-money transaction" : "Approve practice transaction",
+      detail: lines.join(". ") || "Confirm it is you before this wallet signs.",
+      challenge: new Uint8Array(inner.hash()),
+    });
     if (keys.publicKey() !== address) throw new Error("Saved wallet does not match this address.");
     const tx = StellarSdk.TransactionBuilder.fromXDR(xdr, passphrase) as any;
     tx.sign(keys);

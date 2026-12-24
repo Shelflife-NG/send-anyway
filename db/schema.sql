@@ -96,3 +96,46 @@ create table if not exists wallet_activity (
 
 create index if not exists wallet_activity_wallet_idx on wallet_activity (wallet, created_at desc);
 create unique index if not exists wallet_activity_tx_idx on wallet_activity (wallet, kind, tx_hash) where tx_hash <> '';
+
+create table if not exists wallet_email_links (
+  email text primary key,
+  public_key text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists wallet_email_links_key_idx on wallet_email_links (public_key);
+
+create table if not exists wallet_signin_codes (
+  email text primary key,
+  code_hash text not null,
+  pending_public_key text not null default '',
+  expires_at timestamptz not null,
+  attempts integer not null default 0
+);
+
+create table if not exists wallet_backups (
+  email text primary key,
+  public_key text not null,
+  ciphertext text not null,
+  salt text not null,
+  iv text not null,
+  iterations integer not null default 600000,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists users (
+  email text primary key,
+  public_key text not null default '',
+  email_verified boolean not null default false,
+  consent_promo boolean not null default false,
+  consent_at timestamptz,
+  consent_source text not null default '',
+  survey jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  last_seen_at timestamptz not null default now()
+);
+create index if not exists users_public_key_idx on users (public_key);
+create index if not exists users_consent_idx on users (consent_promo) where consent_promo;

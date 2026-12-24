@@ -103,7 +103,7 @@ r=await post(`/api/sends/${s3.record.id}`,{action:"cancel",proofXdr:await proof(
 assert(r.data.send?.status==="cancelled","cancel proof refund "+JSON.stringify(r.data).slice(0,200));
 // webhook receiver HMAC
 const payload=JSON.stringify({event:"send.claimed",sendId:"x"});
-const sig=crypto.createHmac("sha256",process.env.WEBHOOK_SECRET||"e2e-secret").update(payload).digest("hex");
+const sig=crypto.createHmac("sha256",process.env.WEBHOOK_SECRET||"send-anyway-local-webhook-secret").update(payload).digest("hex");
 let wr=await fetch(BASE+"/api/webhook-receiver",{method:"POST",headers:{"content-type":"application/json","x-anyway-signature":"bad"},body:payload});
 assert(wr.status===401,"webhook bad sig 401");
 wr=await fetch(BASE+"/api/webhook-receiver",{method:"POST",headers:{"content-type":"application/json","x-anyway-signature":sig},body:payload});
