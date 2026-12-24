@@ -56,7 +56,7 @@ function claimHtml(send: Send, claimUrl: string, reminder: boolean) {
       <h1 style="margin:0 0 14px;font-size:34px;line-height:1.05">${reminder ? "Money is still waiting." : "Money is waiting for you."}</h1>
       <p style="font-size:20px;margin:0 0 8px"><b>${escapeHtml(send.amount)} ${escapeHtml(asset)}</b> is waiting behind a private claim link.</p>
       ${note}
-      <p style="color:#454745">Claim before ${escapeHtml(new Date(send.expiresAt).toUTCString())}. After that, it returns to the sender.</p>
+      <p style="color:#454745">Claim before ${escapeHtml(new Date(send.expiresAt).toUTCString())}. After that, the sender can reclaim it.</p>
       <p style="margin:28px 0"><a href="${escapeHtml(claimUrl)}" style="display:inline-block;background:#171400;color:#fff;text-decoration:none;font-weight:700;border-radius:999px;padding:15px 28px">Claim money</a></p>
       <p style="color:#6a6c6a;font-size:14px;line-height:1.6">Keep this link private. Anyone with the full link can claim. If you already claimed it, ignore this email.</p>
     </div>

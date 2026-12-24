@@ -24,6 +24,7 @@ export function useWallet() {
   const [kind, setKind] = useState<WalletKind>("varial");
   const [displayName, setDisplayName] = useState("");
   useEffect(() => {
+    const sync = () => {
     const savedWallet = localStorage.getItem("sa-wallet") || "";
     const savedRaw = localStorage.getItem("sa-wallet-kind");
     const savedKind = (savedRaw === "freighter" ? "varial" : savedRaw) as WalletKind | null;
@@ -31,11 +32,17 @@ export function useWallet() {
       localStorage.removeItem("sa-wallet");
       localStorage.removeItem("sa-wallet-kind");
       localStorage.removeItem("sa-wc-topic");
+      setWallet(""); setDisplayName("");
       return;
     }
     setWallet(savedWallet);
     setKind(savedKind);
     setDisplayName(savedKind === "walletconnect" ? cleanWalletName(localStorage.getItem("sa-wc-wallet-name")) : walletName[savedKind]);
+    };
+    sync();
+    window.addEventListener("sa-wallet", sync);
+    window.addEventListener("storage", sync);
+    return () => { window.removeEventListener("sa-wallet", sync); window.removeEventListener("storage", sync); };
   }, []);
   function connect(value: string, nextKind: WalletKind = "varial") {
     setWallet(value);
@@ -43,6 +50,7 @@ export function useWallet() {
     localStorage.setItem("sa-wallet", value);
     localStorage.setItem("sa-wallet-kind", nextKind);
     setDisplayName(nextKind === "walletconnect" ? cleanWalletName(localStorage.getItem("sa-wc-wallet-name")) : walletName[nextKind]);
+    window.dispatchEvent(new Event("sa-wallet"));
   }
   function disconnect() {
     setWallet("");
@@ -54,6 +62,7 @@ export function useWallet() {
     localStorage.removeItem("sa-wc-universal");
     localStorage.removeItem("WALLETCONNECT_DEEPLINK_CHOICE");
     setDisplayName("");
+    window.dispatchEvent(new Event("sa-wallet"));
   }
   return { wallet, kind, displayName: displayName || walletName[kind], connect, disconnect };
 }
@@ -905,7 +914,7 @@ export function ModeToggle() {
   );
 }
 
-export function ModePill() {
+export function ModePill({ disabled = false }: { disabled?: boolean } = {}) {
   const { mode, setMode } = useMode();
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -920,8 +929,8 @@ export function ModePill() {
   ];
   return (
     <div className="mode-pill-wrap">
-      <button type="button" className={`mode-pill${mode === "live" ? " live" : ""}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {mode === "live" ? "Live" : "Test"}<span aria-hidden="true">▾</span>
+      <button type="button" className={`mode-pill${mode === "live" ? " live" : ""}`} disabled={disabled} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {mode === "live" ? "Live · Real money" : "Test · Practice money"}<span aria-hidden="true">▾</span>
       </button>
       {open && <>
         <button type="button" className="mode-pill-scrim" aria-label="Close network menu" onClick={() => setOpen(false)} />

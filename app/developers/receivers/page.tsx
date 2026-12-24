@@ -1,35 +1,29 @@
 "use client";
 import Link from "next/link";
 import { useSends, money, short } from "../../dashboard/data";
+import { receiverTotals } from "../../../lib/transfer-rules.mjs";
 
 export default function ReceiversPage() {
-  const { sends } = useSends();
-  const people = new Map<string, any>();
-  for (const send of sends) {
-    const current = people.get(send.contact) || { contact: send.contact, count: 0, total: 0, last: send.createdAt, waiting: 0 };
-    current.count += 1;
-    current.total += Number(send.amount || 0);
-    if (send.status === "waiting") current.waiting += 1;
-    people.set(send.contact, current);
-  }
-  const rows = [...people.values()];
+  const { sends, state, refresh } = useSends();
+  const rows = receiverTotals(sends);
   return (
     <>
-      <header className="topbar"><h1>Receivers</h1><div className="top-actions"><Link href="/wallet?tab=send" className="btn">Send</Link></div></header>
-      <section className="tx">
+      <header className="topbar"><h1>Receivers</h1><div className="top-actions"><Link href="/wallet?tab=send" className="btn">New transfer</Link></div></header>
+      {state === "loading" && <div className="skeleton skeleton-row" role="status" aria-label="Loading receivers" />}
+      {state === "error" && <p role="status">Receivers unavailable. <button className="btn-link" onClick={refresh}>Retry</button></p>}
+      <section className="tx table-scroll">
         <table className="sends receivers-table">
-          <thead><tr><th>Receiver</th><th>Sends</th><th>Waiting</th><th>Last send</th><th className="r">Total sent</th></tr></thead>
+          <thead><tr><th>Receiver</th><th>Transfers</th><th>Waiting</th><th>Last send</th><th className="r">Total by asset</th></tr></thead>
           <tbody>
             {rows.map((person) => (
-              <tr key={person.contact}>
+              <tr key={person.key}>
                 <td><div className="who">{person.contact.startsWith("G") ? short(person.contact) : person.contact}</div></td>
-                <td className="num">{person.count}</td>
-                <td className="num">{person.waiting}</td>
+                <td className="num">{person.count}</td><td className="num">{person.waiting}</td>
                 <td className="muted num">{new Date(person.last).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}</td>
-                <td className="r amt num">{money(person.total)}</td>
+                <td className="r amt num">{Object.entries(person.totals).map(([asset, total]) => <div key={asset}>{money(Number(total))} {asset}</div>)}</td>
               </tr>
             ))}
-            {rows.length === 0 && <tr><td colSpan={5} className="empty">No receivers yet.</td></tr>}
+            {rows.length === 0 && state === "ready" && <tr><td colSpan={5} className="empty">No receivers in this network.</td></tr>}
           </tbody>
         </table>
       </section>

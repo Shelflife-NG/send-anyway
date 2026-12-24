@@ -8,19 +8,21 @@ import { ownerHeaders } from "../owner-session";
 
 export default function DevelopersOverview() {
   const { wallet, displayName } = useWallet();
-  const { sends, webhooks } = useSends();
+  const { sends, webhooks, state, refresh } = useSends();
   const [keyCount, setKeyCount] = useState<number | null>(null);
   const [config, setConfig] = useState<any>(null);
 
   useEffect(() => {
-    if (!wallet) { setKeyCount(null); setConfig(null); return; }
-    fetch("/api/keys", { headers: ownerHeaders(wallet) }).then((r) => r.json())
-      .then((d) => setKeyCount((d.keys || []).filter((k: any) => !k.revokedAt).length)).catch(() => setKeyCount(0));
+    let active = true; setKeyCount(null); setConfig(null);
+    if (!wallet) return;
+    fetch("/api/keys", { headers: ownerHeaders(wallet) }).then((r) => { if (!r.ok) throw new Error(); return r.json(); })
+      .then((d) => { if (active && Array.isArray(d.keys)) setKeyCount(d.keys.filter((k: any) => !k.revokedAt).length); }).catch(() => {});
     fetch("/api/dev-config", { headers: ownerHeaders(wallet) }).then((r) => r.json())
-      .then((d) => setConfig(d.config)).catch(() => setConfig(null));
+      .then((d) => { if (active) setConfig(d.config); }).catch(() => {});
+    return () => { active = false; };
   }, [wallet]);
 
-  const mine = wallet ? sends.filter((s: any) => s.sender === wallet) : [];
+  const mine = wallet ? sends : [];
   const waiting = mine.filter((s: any) => s.status === "waiting").length;
   const landed = mine.filter((s: any) => s.status === "landed" || s.status === "claimed").length;
   const emailReady = Boolean(config?.hasResendKey && config?.emailFrom);
@@ -34,22 +36,16 @@ export default function DevelopersOverview() {
 
   return (
     <>
-      <div className="page-head dev-head">
-        <div>
-          <p className="eyebrow">Anyway Send</p>
-          <h1>Overview</h1>
-          
-        </div>
-        <Link href="/docs" className="btn-ghost"><BookOpen size={18} weight="bold" /> Anyway Send docs</Link>
-      </div>
-
+      <header className="topbar"><h1>Overview</h1><div className="top-actions"><Link href="/wallet?tab=send" className="btn">New transfer</Link></div></header>
+      {!wallet ? <section className="wallet-card-box"><h2>Connect a wallet to get started</h2><Link href="/wallet" className="btn">Open wallet</Link></section> : <>
+      {state === "loading" && <div role="status" aria-label="Loading metrics" className="skeleton skeleton-row" />}
+      {state === "error" && <p role="status">Metrics unavailable. <button className="btn-link" onClick={refresh}>Retry</button></p>}
       <div className="dev-stats">
-        <section><span>Waiting</span><b className="num">{waiting}</b></section>
-        <section><span>Landed</span><b className="num">{landed}</b></section>
+        <section><span>Waiting</span><b className="num">{state === "ready" ? waiting : "—"}</b></section>
+        <section><span>Delivered</span><b className="num">{state === "ready" ? landed : "—"}</b></section>
         <section><span>Active API keys</span><b className="num">{keyCount ?? "—"}</b></section>
-        <section><span>Webhook events</span><b className="num">{webhooks.length}</b></section>
-      </div>
-
+        <section><span>Webhook events</span><b className="num">{state === "ready" ? webhooks.length : "—"}</b></section>
+      </div></>}
       <div className="wallet-grid dev-grid">
         <section className="wallet-card-box">
           <h3>Setup</h3>

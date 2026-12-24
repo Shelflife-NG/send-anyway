@@ -8,6 +8,8 @@ export function askWalletPin(options: {
   mode: "set" | "enter";
 }): Promise<string> {
   return new Promise((resolve, reject) => {
+    if (document.querySelector(".approval-scrim")) { reject(new Error("Another approval is already open.")); return; }
+    const previous = document.activeElement as HTMLElement | null;
     const scrim = document.createElement("div");
     scrim.className = "approval-scrim";
     scrim.innerHTML = `
@@ -33,7 +35,16 @@ export function askWalletPin(options: {
     const pin = scrim.querySelector<HTMLInputElement>(".approval-pin")!;
     const again = scrim.querySelector<HTMLInputElement>(".approval-pin-again");
     const error = scrim.querySelector<HTMLElement>(".approval-error")!;
-    const close = () => scrim.remove();
+    const cancel = () => { close(); reject(new Error("Approval cancelled. Nothing was sent.")); };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); cancel(); return; }
+      if (event.key !== "Tab") return;
+      const controls = [...scrim.querySelectorAll<HTMLElement>("input, button")];
+      if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls.at(-1)?.focus(); }
+      else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0].focus(); }
+    };
+    const close = () => { scrim.remove(); document.removeEventListener("keydown", key); if (previous?.isConnected) previous.focus(); };
+    document.addEventListener("keydown", key);
     const fail = (message: string) => { error.textContent = message; pin.focus(); };
     for (const input of [pin, again]) {
       input?.addEventListener("input", () => { input.value = input.value.replace(/\D/g, "").slice(0, 6); error.textContent = ""; });
@@ -49,11 +60,10 @@ export function askWalletPin(options: {
     };
     scrim.querySelector(".approval-ok")!.addEventListener("click", submit);
     scrim.querySelector(".approval-cancel")!.addEventListener("click", () => {
-      close();
-      reject(new Error("Approval cancelled. Nothing was sent."));
+      cancel();
     });
     scrim.addEventListener("click", (event) => {
-      if (event.target === scrim) { close(); reject(new Error("Approval cancelled. Nothing was sent.")); }
+      if (event.target === scrim) cancel();
     });
     setTimeout(() => pin.focus(), 50);
   });

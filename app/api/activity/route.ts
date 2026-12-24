@@ -12,7 +12,9 @@ export async function GET(req: NextRequest) {
   if (!/^G[A-Z2-7]{55}$/.test(wallet)) {
     return NextResponse.json({ activity: [] });
   }
-  return NextResponse.json({ activity: await listActivity(wallet) });
+  const network = req.nextUrl.searchParams.get("network");
+  const activity = await listActivity(wallet);
+  return NextResponse.json({ activity: network ? activity.filter(row => row.network === network) : activity });
 }
 
 async function txInvolvesWallet(wallet: string, hash: string, network: string) {

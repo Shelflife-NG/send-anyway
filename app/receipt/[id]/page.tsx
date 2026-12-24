@@ -2,6 +2,7 @@
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
 import { Logo } from "../../site";
+import { useToast } from "../../toast";
 import { ReceiptActions } from "../../receipt-actions";
 
 // Minimal fintech receipt. One amount, one status, few rows, share link.
@@ -11,17 +12,19 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
   const [receipt, setReceipt] = useState<any>(null);
   const [state, setState] = useState("loading");
   const [copied, setCopied] = useState(false);
+  const toast = useToast();
 
   useEffect(() => {
     const network = new URLSearchParams(window.location.search).get("n");
     fetch(`/api/receipt/${encodeURIComponent(id)}${network ? `?n=${network}` : ""}`, { cache: "no-store" })
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || !data.receipt) throw new Error(data.error || "Receipt not found");
+        if (res.status === 404) { setState("missing"); return; }
+        if (!res.ok || !data.receipt) throw new Error(data.error || "Receipt unavailable");
         setReceipt(data.receipt);
         setState("done");
       })
-      .catch(() => setState("missing"));
+      .catch(() => setState("error"));
   }, [id]);
 
   const live = receipt?.network === "mainnet";
@@ -38,7 +41,7 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
         <Logo />
         {receipt && (live
           ? <span className="live-tag">Live</span>
-          : <span className="testnet-tag">Test</span>)}
+          : <span className="testnet-tag">Test · Practice money</span>)}
       </header>
       <main className="claim-card receipt-card">
         {state === "loading" && <p className="muted">Loading receipt...</p>}
@@ -49,15 +52,15 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
             <Link className="btn claim-btn" href="/wallet">Open wallet</Link>
           </>
         )}
+        {state === "error" && <><h1>Receipt unavailable</h1><p>Check your connection and try again.</p><button className="btn" onClick={() => window.location.reload()}>Try again</button></>}
         {state === "done" && receipt && (
           <>
-            <p className="receipt-title">{receipt.title}</p>
+            <h1 className="receipt-title">{receipt.title}</h1>
             {receipt.amount
               ? <div className="claim-amount num">{Number(receipt.amount).toLocaleString()} <small>{receipt.asset}</small></div>
-              : <div className="claim-amount num">Done</div>}
+              : null}
             {receipt.detail && <p className="muted receipt-detail">{receipt.detail}</p>}
             <dl className="kv receipt-kv">
-              <dt>Status</dt><dd>{receipt.title}</dd>
               {receipt.from && <><dt>From</dt><dd className="mono">{receipt.from}</dd></>}
               {receipt.to && <><dt>To</dt><dd>{receipt.to}</dd></>}
               {when && <><dt>Date</dt><dd className="num">{when}</dd></>}
@@ -69,7 +72,7 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
                   <dd>
                     <span className="mono">{receipt.txHash.slice(0, 8)}…{receipt.txHash.slice(-6)}</span>
                     <button type="button" className="copy-btn" onClick={async () => {
-                      await navigator.clipboard?.writeText(receipt.txHash);
+                      try { await navigator.clipboard.writeText(receipt.txHash); } catch { toast("Could not copy the transaction ID.", "err"); return; }
                       setCopied(true);
                       setTimeout(() => setCopied(false), 1600);
                     }}>{copied ? "Copied" : "Copy"}</button>
@@ -77,7 +80,7 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
                 </>
               )}
             </dl>
-            <ReceiptActions id={id} label="Open receipt" />
+            <ReceiptActions id={`${id}${live ? "?n=mainnet" : ""}`} showView={false} />
             {explorer && <a className="btn-ghost receipt-explorer" href={explorer} target="_blank" rel="noreferrer">View on Stellar explorer</a>}
             <Link className="btn claim-btn" href="/wallet">Open wallet</Link>
           </>

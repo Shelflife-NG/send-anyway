@@ -12,6 +12,9 @@ import { recordActivity } from "../activity-client";
 import { AmountHint } from "../amount-hint";
 import { ClaimShareActions } from "../claim-share";
 import { ReceiptActions } from "../receipt-actions";
+import { prepareTransfer, transferKey, type PreparedTransfer } from "../transfer-review";
+import { TransferReviewCard } from "../transfer-review-card";
+import { validTransferAmount, validRecipient } from "../../lib/transfer-rules.mjs";
 
 function SendInner() {
   const params = useSearchParams();
@@ -19,7 +22,7 @@ function SendInner() {
   const toast = useToast();
   const { mode } = useMode();
   const live = mode === "live";
-  const [amount, setAmount] = useState("40");
+  const [amount, setAmount] = useState("");
   const [asset, setAsset] = useState("USDC");
   const [contact, setContact] = useState("");
   const [confirmContact, setConfirmContact] = useState("");
@@ -34,11 +37,15 @@ function SendInner() {
   const [stage, setStage] = useState<FlowStage>("idle");
   const [stageMessage, setStageMessage] = useState("");
   const [sentKey, setSentKey] = useState("");
+  const [review, setReview] = useState<PreparedTransfer | null>(null);
+  const transferInput = {wallet, mode, asset, amount, contact, confirmation: confirmContact, expiry, note};
+  const draftKey = transferKey(transferInput);
+  useEffect(() => setReview(null), [draftKey]);
 
   async function refresh() {
-    const res = await fetch(wallet ? `/api/sends?sender=${wallet}` : "/api/sends");
+    const res = await fetch(wallet ? "/api/sends?sender=" + wallet + "&network=" + (live ? "mainnet" : "testnet") : "/api/sends");
     const data = await res.json();
-    setHistory((data.sends || []).slice(0, 5));
+    setHistory((data.sends || []).filter((row: any) => row.network === (live ? "mainnet" : "testnet")).slice(0, 5));
     if (!wallet) { setBalances(null); return; }
     if (live) {
       try {
@@ -55,7 +62,7 @@ function SendInner() {
     const checkRes = await fetch("/api/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ destination: wallet, asset: "USDC" }) });
     if (checkRes.ok) setBalances(await checkRes.json());
   }
-  useEffect(() => { refresh(); }, [wallet, live]);
+  useEffect(() => { setBalances(null); setHistory([]); refresh().catch(() => setError("Could not load wallet data.")); }, [wallet, live]);
   useEffect(() => {
     const receiver = params.get("receiver") || "";
     const nextAsset = params.get("asset");
@@ -84,65 +91,24 @@ function SendInner() {
     setBusy("");
   }
 
+  async function reviewSend() {
+    if (!wallet || busy) return;
+    setBusy("send"); setError(""); setResult(null); setStage("checking"); setStageMessage("Checking recipient, balance and fees.");
+    try { setReview(await prepareTransfer(transferInput)); setStage("idle"); setStageMessage(""); }
+    catch (e: any) { setStage("failed"); setStageMessage(e?.message || "Could not prepare transfer."); }
+    finally { setBusy(""); }
+  }
   async function walletSend() {
-    if (!wallet.startsWith("G")) {
-      setError("Connect Varial, xBull, LOBSTR, or a mobile wallet to sign this send.");
-      return;
-    }
-    setBusy("send"); setError(""); setResult(null); setStage("checking"); setStageMessage("Checking the receiver and your balance.");
+    if (!review || review.key !== draftKey || busy) return;
+    if (Date.now() - review.preparedAt > 120000) { setReview(null); setStage("failed"); setStageMessage("Review expired. Review the transfer again."); return; }
+    const { passphrase, horizon, issuer, destination, claimKeys, ready, sponsorCover, expiresAt, tx, amount: sendAmount } = review;
+    let submitted = false;
+    setBusy("send"); setError(""); setStage("opening"); setStageMessage("Approve the reviewed transfer.");
     try {
-      const horizonUrl = live ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org";
-      const passphrase = live ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
-      const horizon = new StellarSdk.Horizon.Server(horizonUrl);
-      let issuer = CIRCLE_USDC_ISSUER;
-      if (!live && asset === "USDC") {
-        const data = await fetch("/api/sends").then((res) => res.json());
-        issuer = data.issuer;
-      }
-      const assetObj = asset === "XLM" ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", issuer);
-      const isAddress = /^G[A-Z2-7]{55}$/.test(contact);
-      const claimKeys = isAddress ? null : StellarSdk.Keypair.random();
-      const destination = isAddress ? contact : claimKeys!.publicKey();
-      let ready = false;
-      if (isAddress) {
-        try {
-          const account: any = await horizon.loadAccount(destination);
-          ready = asset === "XLM" || account.balances.some((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
-        } catch { ready = false; }
-      }
-      const source = await horizon.loadAccount(wallet);
-      const held = asset === "XLM"
-        ? source.balances.find((b: any) => b.asset_type === "native")
-        : source.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
-      if (asset === "USDC" && !held) throw new Error("This wallet cannot hold dollars yet. Make it ready to receive dollars first. Nothing was sent.");
-      if (!held || Number(held.balance) < Number(amount)) throw new Error(`Not enough ${asset} in this wallet. You have ${held?.balance || "0"} ${asset}. Nothing was sent.`);
-      // Sponsor cover pays the waiting-money reserve and fee in XLM,
-      // even when sending USDC.
-      let sponsorCover: string | null = null;
-      if (!ready) {
-        const status = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "status", network: live ? "mainnet" : "testnet" }) }).then((r) => r.json()).catch(() => null);
-        if (status?.available && status?.sponsor) sponsorCover = status.sponsor;
-      }
-      const builder = new StellarSdk.TransactionBuilder(source, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase });
-      const expiresAt = new Date(Date.now() + Number(expiry) * 60000);
-      if (ready) {
-        builder.addOperation(StellarSdk.Operation.payment({ destination, asset: assetObj, amount }));
-      } else {
-        const expirySec = Math.floor(expiresAt.getTime() / 1000).toString();
-        if (sponsorCover) builder.addOperation(StellarSdk.Operation.beginSponsoringFutureReserves({ sponsoredId: wallet, source: sponsorCover }));
-        builder.addOperation(StellarSdk.Operation.createClaimableBalance({
-          asset: assetObj, amount,
-          claimants: [
-            new StellarSdk.Claimant(destination, StellarSdk.Claimant.predicateBeforeAbsoluteTime(expirySec)),
-            new StellarSdk.Claimant(wallet, StellarSdk.Claimant.predicateNot(StellarSdk.Claimant.predicateBeforeAbsoluteTime(expirySec))),
-          ],
-        }));
-        if (sponsorCover) builder.addOperation(StellarSdk.Operation.endSponsoringFutureReserves({ source: wallet }));
-      }
-      const tx = builder.setTimeout(900).build();
       const signedXdr = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve ${amount} ${asset} in ${displayName}.` : next === "approved" ? "Approved. Sending now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
       setStage("sending"); setStageMessage("Your approval is in. Sending on Stellar.");
       let result: any;
+      submitted = true;
       if (sponsorCover) {
         const covered = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit-sponsored", xdr: signedXdr, network: live ? "mainnet" : "testnet" }) });
         const coveredData = await covered.json();
@@ -156,17 +122,17 @@ function SendInner() {
         try { balanceId = StellarSdk.getClaimableBalanceIdFromResult(StellarSdk.xdr.TransactionResult.fromXdr(result.result_xdr, "base64"), sponsorCover ? 1 : 0); } catch {}
       }
       const send = {
-        id: Math.random().toString(36).slice(2, 10), amount, asset: asset === "XLM" ? "XLM" : "USDC",
+        id: Math.random().toString(36).slice(2, 10), amount: sendAmount, asset: asset === "XLM" ? "XLM" : "USDC",
         issuer: asset === "XLM" ? "native" : issuer, destination, contact, note,
         route: ready ? "direct" : "claimable", status: ready ? "landed" : "waiting",
         createdAt: new Date().toISOString(), expiresAt: expiresAt.toISOString(), createTx: result.hash, balanceId,
         network: live ? "mainnet" : "testnet", sender: wallet,
       };
-      const packed = btoa(JSON.stringify(send)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const packed = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(send)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
       const claimToken = claimKeys ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : "";
       const claimLink = claimKeys ? `/claim/${send.id}#${claimToken}.${packed}` : `/claim/${send.id}#.${packed}`;
       const recorded = await recordSendWithRetry({ record: send, claimLink, escrowSecret: claimKeys?.secret(), claimToken });
-      setSentKey(`${asset}|${amount}|${contact}`);
+      setSentKey(draftKey); setReview(null);
       setStage("done");
       setStageMessage(ready
         ? "Sent. Money landed in their wallet."
@@ -178,7 +144,9 @@ function SendInner() {
       setResult({ send: recorded?.send || send, reason: ready ? "Landed." : "Waiting safely.", claimLink, emailConfigured: recorded?.emailConfigured });
       await refresh();
     } catch (e: any) {
-      setStage("failed"); setStageMessage(plainSendError(e, asset));
+      setReview(null); setStage("failed");
+      if (submitted && !e?.response?.data?.extras?.result_codes) { setSentKey(draftKey); setStageMessage("Submission status is uncertain. Check Activity and your wallet before sending again."); }
+      else setStageMessage(plainSendError(e, asset));
     }
     setBusy("");
   }
@@ -232,7 +200,6 @@ function SendInner() {
       <main className="wrap app-main">
         <div className="app-head">
           <div>
-            <p className="eyebrow">Anyway Send</p>
             <h1>Send money</h1>
             </div>
           <ModeTag />
@@ -267,11 +234,11 @@ function SendInner() {
                 <div className="form">
                   <label>Money</label>
                   <div className="seg">
-                    <button type="button" className={asset === "USDC" ? "on" : ""} onClick={() => setAsset("USDC")}>{live ? "Dollars (USDC)" : "Practice dollars"}</button>
-                    <button type="button" className={asset === "XLM" ? "on" : ""} onClick={() => setAsset("XLM")}>XLM</button>
+                    <button type="button" className={asset === "USDC" ? "on" : ""} disabled={Boolean(busy || review)} onClick={() => setAsset("USDC")}>{live ? "Dollars (USDC)" : "Practice dollars"}</button>
+                    <button type="button" className={asset === "XLM" ? "on" : ""} disabled={Boolean(busy || review)} onClick={() => setAsset("XLM")}>XLM</button>
                   </div>
-                  <label>Amount</label>
-                  <input className="input amount-input num" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
+                  <label htmlFor="standalone-amount">Amount</label>
+                  <input id="standalone-amount" className="input amount-input num" placeholder="0.00" value={amount} disabled={Boolean(busy || review)} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
                   <AmountHint
                     balance={balances ? Number(asset === "USDC" ? balances.usdcBalance || 0 : balances.xlmBalance || 0) : null}
                     maxValue={balances ? (asset === "USDC" ? Number(balances.usdcBalance || 0) : Math.max(0, Number(balances.xlmBalance || 0) - Number(balances.reserveXlm || 1.5) - 0.01)) : null}
@@ -279,20 +246,20 @@ function SendInner() {
                     value={amount}
                     onMax={setAmount}
                   />
-                  <label>Who are you sending to?</label>
-                  <input className="input" value={contact} onChange={(e) => { setContact(e.target.value); setCheck(null); }} placeholder="Email or wallet address" />
+                  <label htmlFor="standalone-recipient">Recipient</label>
+                  <input id="standalone-recipient" className="input" value={contact} disabled={Boolean(busy || review)} onChange={(e) => { setContact(e.target.value); setCheck(null); }} placeholder="Email or wallet address" />
                   {contact.includes("@") && (
                     <>
                       <p className="muted small">Check this email twice. The wrong inbox can claim.</p>
-                      <label>Type the email again</label>
-                      <input className="input" value={confirmContact} onChange={(e) => setConfirmContact(e.target.value)} placeholder="ada@example.com" />
+                      <label htmlFor="standalone-confirm">Confirm recipient email</label>
+                      <input id="standalone-confirm" type="email" className="input" disabled={Boolean(busy || review)} value={confirmContact} onChange={(e) => setConfirmContact(e.target.value)} placeholder="ada@example.com" />
                     </>
                   )}
                   <details className="disclose"><summary>More options</summary><div className="disclose-body">
-                    <label>Note</label>
-                    <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="What is this payment for" />
-                    <label>If unclaimed, money returns after</label>
-                    <select className="input" value={expiry} onChange={(e) => setExpiry(e.target.value)}>
+                    <label htmlFor="standalone-note">Note</label>
+                    <input id="standalone-note" maxLength={300} className="input" disabled={Boolean(busy || review)} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What is this payment for" />
+                    <label htmlFor="standalone-expiry">Claim window</label>
+                    <select id="standalone-expiry" className="input" disabled={Boolean(busy || review)} value={expiry} onChange={(e) => setExpiry(e.target.value)}>
                       <option value="2880">48 hours</option>
                       <option value="10080">7 days</option>
                       <option value="43200">30 days</option>
@@ -305,9 +272,11 @@ function SendInner() {
                   )}
                   {error && <p className="err">{error}</p>}
                   <div className="row">
-                    <button className="btn grow" onClick={walletSend} disabled={busy !== "" || !contact || sentKey === `${asset}|${amount}|${contact}` || (contact.includes("@") && confirmContact.trim().toLowerCase() !== contact.trim().toLowerCase())}>{busy === "send" ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Sending..." : "Preparing..." : sentKey === `${asset}|${amount}|${contact}` ? "Sent" : live ? "Send anyway · real money" : "Send anyway"}</button>
-                    <button className="btn-ghost" onClick={doCheck} disabled={busy !== "" || !contact.startsWith("G")}>{busy === "check" ? "Checking..." : "Check receiver"}</button>
+                    <button className="btn grow" onClick={reviewSend} disabled={Boolean(busy || review) || !validTransferAmount(amount) || !validRecipient(contact, confirmContact) || sentKey === draftKey}>{busy === "send" ? "Checking transfer…" : sentKey === draftKey ? "Transfer submitted" : "Review transfer"}</button>
+                    <button className="btn-ghost" onClick={doCheck} disabled={Boolean(busy || review) || !contact.startsWith("G")}>{busy === "check" ? "Checking…" : "Check receiver"}</button>
+
                   </div>
+                  {review && <TransferReviewCard review={review} busy={Boolean(busy)} onEdit={() => setReview(null)} onConfirm={walletSend} />}
                   <FlowStatus stage={stage} message={stageMessage} />
                                   </div>
               </>
@@ -338,7 +307,7 @@ function SendInner() {
               {history.map((send) => (
                 <div key={send.id} className="history-row">
                   <div><b>{send.contact.startsWith("G") ? short(send.contact) : send.contact}</b><span>{send.route === "direct" ? "Direct" : "Claim link"}</span></div>
-                  <div className="history-amt"><b className="num">{money(Number(send.amount))}</b><span className={`badge b-${send.status}`}>{send.status}</span></div>
+                  <div className="history-amt"><b className="num">{money(Number(send.amount))} {send.asset}</b><span className={`badge b-${send.status}`}>{send.status}</span></div>
                 </div>
               ))}
               <Link href="/wallet?tab=activity" className="btn-link">See all</Link>

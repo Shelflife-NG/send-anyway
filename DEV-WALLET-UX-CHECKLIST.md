@@ -1,5 +1,7 @@
 # Anyway dev/wallet UX fix checklist (2026-12-24)
 
+Historical pre-refresh checklist, not evidence of the refresh passing QA. The approved refresh supersedes the developer gate, demo/cash-out UI and landing copy. See UI-REFRESH-QA.md for current status.
+
 - [x] 1. Developer gate: first entry asks "Are you a developer?" Yes enters dev area, No goes to wallet. Return-to-wallet link inside dev area.
 - [x] 2. Developers overview redesign: professional dashboard, stats and setup steps first, no API key form on first page.
 - [x] 3. API keys live in their own section/page only.

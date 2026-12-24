@@ -3,8 +3,10 @@ import { pageMeta } from "../seo";
 import Link from "next/link";
 import { SiteNav, SiteFooter } from "../site";
 import { DocsNav } from "./docs-nav";
+import { CodeExample } from "./code-example";
 
-const code = `import { Anyway } from "@anyway/sdk";
+const code = `// Use the SDK source from lib/sdk.ts in the project repository.
+import { Anyway } from "./sdk";
 
 const pay = new Anyway(process.env.ANYWAY_KEY);
 // Key from Anyway Send, API keys. Sent as x-api-key.
@@ -49,11 +51,11 @@ export default function Docs() {
           <div className="docs-body">
             <h1 id="overview">Anyway Send docs</h1>
             <p>
-              Anyway Send is the sending infrastructure for apps. Check the destination, route direct or claimable, make the receiver ready at claim, refund on expiry.
+              Anyway Send is the sending infrastructure for apps. Check the destination, route direct or claimable, make the receiver ready at claim, and let the sender reclaim after expiry.
             </p>
 
             <h2 id="quickstart">Quickstart</h2>
-            <pre className="code">{code}</pre>
+            <CodeExample code={code} />
 
             <h2 id="routing">How routing works</h2>
             <p>
@@ -63,8 +65,7 @@ export default function Docs() {
               makes the account ready, then the money lands.
             </p>
             <p>
-              In production the sender app sponsors the reserves, about
-              1.5 XLM locked per new receiver. Receiver email is not a
+              When the sponsor is funded, it can cover account and trustline reserves. Reserves are locked XLM, separate from network fees. Receiver email is not a
               public directory; the claim token travels only in the link fragment and the escrow key is encrypted server-side.
             </p>
 
@@ -96,9 +97,9 @@ export default function Docs() {
 
             <h2 id="wallet">Anyway Wallet and claim onboarding</h2>
             <p>Anyway Wallet is separate from Anyway Send: create one on the device (passkey gate where supported, key encrypted on device, backup key shown once), import a backup key, or connect Varial, xBull, LOBSTR or a mobile wallet. Balances, send, receive QR, history and sponsored USDC setup live there. API keys and webhooks live in Anyway Send.</p>
-            <p>Claim links land in the receiver&apos;s own wallet. The receiver confirms the email with a 6-digit code when email delivery is configured, then creates a wallet here, connects an existing wallet, or pastes an address. Account and trustline reserves are sponsored, so a new receiver buys no XLM. Live sponsoring needs a funded mainnet sponsor account.</p>
+            <p>Claim links land in the receiver&apos;s own wallet. The receiver confirms the email with a 6-digit code when email delivery is configured, then creates a wallet here, connects an existing wallet, or pastes an address. When sponsorship is available, it can cover account and trustline reserves. Live sponsoring requires a funded mainnet sponsor account.</p>
             <h2 id="mistakes">Wrong email, cancel, resend</h2>
-            <p>Before claim, the sender can fix the receiver email, resend a fresh claim link, or cancel and take the money back from Transactions. The sender signs the change with their wallet. Every change rotates the claim token so the old link dies, and writes to the audit log on the send. Unclaimed money still returns after expiry.</p>
+            <p>Before claim, the sender can fix the receiver email, resend a fresh claim link, or cancel and take the money back from Transactions. The sender signs the change with their wallet. Every change rotates the claim token so the old link dies, and writes to the audit log on the send. After expiry, the sender can reclaim the balance.</p>
             <div className="endpoint"><span className="method">POST</span><code>/api/claim</code><span>email code, verify, execute claim to receiver wallet</span></div>
             <div className="endpoint"><span className="method">POST</span><code>/api/sponsor</code><span>sponsored account and trustline setup, fee bump</span></div>
             <div className="endpoint"><span className="method">POST</span><code>/api/sends/:id</code><span>edit-email, resend, cancel with sender signature</span></div>
@@ -111,7 +112,7 @@ export default function Docs() {
               x-anyway-signature. Verify the signature over the exact raw
               body before trusting the status. Failed deliveries retry.
             </p>
-            <pre className="code">{hook}</pre>
+            <CodeExample code={hook} />
           </div>
         </div>
       </main>
