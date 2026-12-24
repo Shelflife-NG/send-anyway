@@ -521,7 +521,7 @@ export default function WalletApp() {
                   <small>We email you a code. Your PIN opens your backup.</small>
                   {signinState === "sent" || signinState === "verifying" ? (
                     <div className="row">
-                      <input className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
+                      <input className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
                       <button type="button" className="btn" onClick={verifySigninCode} disabled={signinState === "verifying" || signinCode.trim().length < 6}>{signinState === "verifying" ? "Checking..." : "Sign in"}</button>
                     </div>
                   ) : (
@@ -783,7 +783,7 @@ export default function WalletApp() {
                 )}
                 {(signinState === "sent" || signinState === "verifying") && (
                   <div className="row">
-                    <input className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
+                    <input className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
                     <button type="button" className="btn" onClick={verifySigninCode} disabled={signinState === "verifying" || signinCode.trim().length < 6}>Confirm</button>
                   </div>
                 )}

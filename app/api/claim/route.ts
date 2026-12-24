@@ -73,7 +73,7 @@ export async function POST(req: NextRequest) {
     if (!send.otpHash || !send.otpExpiresAt || Date.now() > new Date(send.otpExpiresAt).getTime()) {
       return NextResponse.json({ error: "Code expired. Ask for a new code." }, { status: 400 });
     }
-    if (hashValue(`${send.id}:${String(body.code || "").trim()}`) !== send.otpHash) {
+    if (hashValue(`${send.id}:${String(body.code || "").replace(/\D/g, "")}`) !== send.otpHash) {
       return NextResponse.json({ error: "That code is not right. Check the email and try again." }, { status: 400 });
     }
     send.otpVerifiedAt = new Date().toISOString();

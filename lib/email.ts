@@ -1,7 +1,7 @@
 import type { Send } from "./stellar";
 import { baseUrl } from "./site-url";
 // @ts-ignore
-import { isEmail, escapeHtml, reminderTime, claimEmailText, claimEmailKeys, sendPulsePayload, plainEmailError } from "./email-core.mjs";
+import { isEmail, escapeHtml, reminderTime, claimEmailText, claimEmailKeys, sendPulsePayload, plainEmailError, codeEmail } from "./email-core.mjs";
 
 // Resend is the main sender. SendPulse is the fallback for Anyway product
 // email only, used when Resend hits its daily/monthly limit or is down.
@@ -70,6 +70,7 @@ type Mail = {
   text: string;
   scheduledAt?: string;
   tags?: string[];
+  headers?: Record<string, string>;
   idempotencyKey: string;
 };
 
@@ -99,6 +100,7 @@ async function sendViaResend(creds: EmailCreds, mail: Mail) {
         html: mail.html,
         text: mail.text,
         ...(mail.scheduledAt ? { scheduled_at: mail.scheduledAt } : {}),
+        ...(mail.headers ? { headers: mail.headers } : {}),
         ...(mail.tags?.length
           ? { tags: mail.tags.map((tag) => {
               const [name, ...rest] = tag.split("-");
@@ -330,19 +332,12 @@ export async function emailCredsFor(send: any): Promise<EmailCreds | null> {
   return productEmailCreds();
 }
 
-function codeHtml(code: string, kind: "claim" | "sign-in") {
-  const base = baseUrl();
-  const spaced = code.split("").join(" ");
-  return `<!doctype html><html><body style="margin:0;background:#fdda24;font-family:Arial,sans-serif;color:#171400">
-  <div style="max-width:560px;margin:0 auto;padding:36px 20px">
-    <div style="background:#fff;border-radius:24px;padding:36px">
-      <p style="margin:0 0 22px"><img src="${base}/anyway-logo.png?v=bceef7cc" width="54" height="54" alt="Anyway" style="display:block;border-radius:13px" /></p>
-      <p style="margin:0 0 14px;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase">Anyway ${kind} code</p>
-      <h1 style="margin:0 0 14px;font-size:34px;line-height:1.05">Your code is ${escapeHtml(code)}.</h1>
-      <p style="margin:24px 0;background:#fdda24;border-radius:16px;padding:18px;text-align:center;font-size:34px;font-weight:800;letter-spacing:.18em">${escapeHtml(spaced)}</p>
-      <p style="color:#454745;line-height:1.6">It expires in 10 minutes. ${kind === "sign-in" ? "This code only confirms your email. It cannot move money. " : ""}If you did not ask for this, ignore this email and do not share the code with anyone.</p>
-    </div>
-  </div></body></html>`;
+// Machine-readable code for mail clients that read it (IETF OTP-Token
+// draft). Resend passes custom headers through; SendPulse's API has no
+// documented custom-header field, so its payload simply leaves it out and
+// the plain code line in the body is what Gmail extraction reads there.
+function otpHeaders(code: string) {
+  return { "OTP-Token": `"${code}"; origin="${new URL(baseUrl()).origin}"` };
 }
 
 async function sendCodeEmail(creds: EmailCreds, mail: Mail) {
@@ -361,9 +356,8 @@ async function sendCodeEmail(creds: EmailCreds, mail: Mail) {
 export async function sendOtpEmail(send: Send, code: string, creds: EmailCreds) {
   return sendCodeEmail(creds, {
     to: send.contact,
-    subject: `${code} is your Anyway claim code`,
-    html: codeHtml(code, "claim"),
-    text: `Your claim code is ${code}. It expires in 10 minutes. If you did not ask for this, ignore this email and do not share the code.`,
+    ...codeEmail(code, "claim", baseUrl()),
+    headers: otpHeaders(code),
     tags: [`send_id-${send.id}`, "kind-otp"],
     idempotencyKey: `otp-${send.id}-${code}`,
   });
@@ -374,9 +368,8 @@ export async function sendSigninCodeEmail(email: string, code: string) {
   if (!creds) throw new Error("Email sign-in is not switched on yet. Email sending still needs setting up, so codes cannot send.");
   return sendCodeEmail(creds, {
     to: email,
-    subject: `${code} is your Anyway sign-in code`,
-    html: codeHtml(code, "sign-in"),
-    text: `Your Anyway sign-in code is ${code}. It expires in 10 minutes. This code only confirms your email. It cannot move money. If you did not ask for this, ignore this email and do not share the code.`,
+    ...codeEmail(code, "sign-in", baseUrl()),
+    headers: otpHeaders(code),
     tags: ["kind-signin"],
     idempotencyKey: `signin-${email}-${code}`,
   });

@@ -160,7 +160,7 @@ export async function createSigninCode(emailInput: string, pendingPublicKey = ""
 
 export async function verifySigninCode(emailInput: string, codeInput: string) {
   const email = normalizeEmail(emailInput);
-  const code = String(codeInput || "").trim();
+  const code = String(codeInput || "").replace(/\D/g, "");
   const sql = db();
   let row: CodeRow | null = null;
   if (sql) {

@@ -342,7 +342,7 @@ export default function ClaimPage() {
                     )}
                     {(otpState === "sent" || otpState === "verifying") && (
                       <div className="row">
-                        <input className="input" value={otp} onChange={(e) => setOtp(e.target.value)} placeholder="6-digit code" inputMode="numeric" />
+                        <input className="input" value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
                         <button type="button" className="btn" onClick={verifyOtp} disabled={otpState === "verifying" || otp.trim().length < 6}>Confirm</button>
                       </div>
                     )}
