@@ -31,8 +31,8 @@ export default function Landing() {
               <h1>Send money.<br />Even if they are not ready.</h1>
               <p className="hero-sub">Send to an email or wallet address. If they can receive it, the money lands. If they cannot yet, it waits safely behind a claim link. If they never claim it, it comes back to you.</p>
               <div className="hero-cta">
-                <Link href="/wallet" className="btn btn-dark">Open Anyway Wallet</Link>
-                <Link href="/developers" className="btn-ghost">Anyway Send for developers</Link>
+                <Link href="/wallet" className="btn btn-dark">Open wallet</Link>
+                <Link href="/developers" className="btn-ghost">Developers</Link>
               </div>
             </div>
             <HeroPanel />
@@ -92,7 +92,7 @@ export default function Landing() {
           <h2>Pay people before they understand trustlines.</h2>
           <div className="hero-cta">
             <Link href="/wallet" className="btn btn-dark">Start free</Link>
-            <Link href="/wallet" className="btn-ghost">Open Anyway Wallet</Link>
+            <Link href="/wallet" className="btn-ghost">Open wallet</Link>
           </div>
         </section>
       </main>

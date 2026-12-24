@@ -1,4 +1,5 @@
 import { CheckCircle, LinkSimple, Wallet } from "@phosphor-icons/react/dist/ssr";
+import Link from "next/link";
 import { LogoMark } from "./site";
 
 export default function HeroPanel() {
@@ -37,13 +38,9 @@ export default function HeroPanel() {
           <div><span>If unclaimed</span><b>Returns to you</b></div>
         </div>
 
-        <span className="btn send-btn product-button">Send anyway</span>
+        <Link href="/send" className="btn send-btn product-button">Send anyway</Link>
       </div>
 
-      <div className="claim-toast" aria-hidden="true">
-        <CheckCircle size={24} weight="fill" />
-        <span><b>Claim link sent</b><small>Ada can claim when she is ready</small></span>
-      </div>
     </div>
   );
 }

@@ -272,7 +272,7 @@ function SendInner() {
                   )}
                   {error && <p className="err">{error}</p>}
                   <div className="row">
-                    <button className="btn grow" onClick={walletSend} disabled={busy !== "" || !contact || (contact.includes("@") && confirmContact.trim().toLowerCase() !== contact.trim().toLowerCase())}>{busy === "send" ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Sending..." : "Preparing..." : live ? "Review and send real money" : "Review and send"}</button>
+                    <button className="btn grow" onClick={walletSend} disabled={busy !== "" || !contact || (contact.includes("@") && confirmContact.trim().toLowerCase() !== contact.trim().toLowerCase())}>{busy === "send" ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Sending..." : "Preparing..." : live ? "Send anyway · real money" : "Send anyway"}</button>
                     <button className="btn-ghost" onClick={doCheck} disabled={busy !== "" || !contact.startsWith("G")}>{busy === "check" ? "Checking..." : "Check receiver"}</button>
                   </div>
                   {live && <p className="muted small">You approve in your wallet. Check the receiver before approving.</p>}

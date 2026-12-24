@@ -52,6 +52,7 @@ export function useWallet() {
     localStorage.removeItem("sa-wc-wallet-name");
     localStorage.removeItem("sa-wc-native");
     localStorage.removeItem("sa-wc-universal");
+    localStorage.removeItem("WALLETCONNECT_DEEPLINK_CHOICE");
     setDisplayName("");
   }
   return { wallet, kind, displayName: displayName || walletName[kind], connect, disconnect };
@@ -113,7 +114,7 @@ async function walletConnectClient() {
       description: "Send money on Stellar, even if they are not ready.",
       url: "https://sendanyway.treshtech.dev",
       icons: ["https://sendanyway.treshtech.dev/anyway-logo.png?v=bceef7cc"],
-      redirect: { universal: "https://sendanyway.treshtech.dev" },
+      redirect: { universal: `${window.location.origin}${window.location.pathname}` },
     },
   });
   return wcClient;
@@ -204,14 +205,10 @@ export function walletDeepLink(native: string, uri: string) {
 
 export type SignStage = "opening" | "waiting" | "approved";
 
-function walletAppLink() {
-  const native = localStorage.getItem("sa-wc-native") || "";
-  const universal = localStorage.getItem("sa-wc-universal") || "";
-  if (native) {
-    const scheme = native.match(/^[a-z][a-z0-9+.-]*:\/\//i)?.[0];
-    if (scheme) return scheme;
-  }
-  return universal;
+function rememberWalletDeepLink(native = "", universal = "") {
+  const href = (native || universal).replace(/\/wc\/?$/, "");
+  if (href) localStorage.setItem("WALLETCONNECT_DEEPLINK_CHOICE", JSON.stringify({ href }));
+  else localStorage.removeItem("WALLETCONNECT_DEEPLINK_CHOICE");
 }
 
 export async function signWithWallet(
@@ -286,25 +283,33 @@ export async function signWithWallet(
     if (!accounts.includes(`${chain}:${address}`)) {
       throw new Error(`Your wallet is connected for ${mode === "live" ? "practice money" : "real money"}, but Anyway is set to ${mode === "live" ? "Live" : "Test"}. Reconnect the wallet in this mode.`);
     }
+    const methods: string[] = session.namespaces?.stellar?.methods || [];
+    if (!methods.includes("stellar_signXDR")) {
+      throw new Error("This wallet connection cannot approve sends. Disconnect it in More, then connect again.");
+    }
+    // SignClient opens the chosen wallet itself with requestId + sessionTopic.
+    // Opening only the app scheme here races it, steals focus, and Scopuly
+    // lands on its home screen with no approval popup.
+    rememberWalletDeepLink(
+      localStorage.getItem("sa-wc-native") || session.peer?.metadata?.redirect?.native || "",
+      localStorage.getItem("sa-wc-universal") || session.peer?.metadata?.redirect?.universal || "",
+    );
     sessionStorage.setItem("anyway-pending-approval", JSON.stringify({ at: Date.now(), wallet: cleanWalletName(localStorage.getItem("sa-wc-wallet-name")) }));
     onStage?.("waiting");
     const request = client.request({
       topic,
       chainId: chain,
+      expiry: 180,
       request: {
         method: "stellar_signXDR",
-        params: { xdr },
+        params: { xdr, chain, account: `${chain}:${address}` },
       },
     });
-    const appLink = walletAppLink();
-    if (appLink && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
-      setTimeout(() => { window.location.href = appLink; }, 450);
-    }
     let result: any;
     try {
       result = await Promise.race([
         request,
-        new Promise((_, reject) => setTimeout(() => reject(new Error("Wallet approval timed out")), 120000)),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("Wallet approval timed out. Nothing was sent. Open the wallet to check for a pending request, then try again.")), 175000)),
       ]);
     } catch (error) {
       throw new Error(walletConnectError(error, localStorage.getItem("sa-wc-wallet-name") || "Your wallet", mode));
@@ -476,6 +481,7 @@ export function WalletPicker({
     if (wallet.native) localStorage.setItem("sa-wc-native", wallet.native); else localStorage.removeItem("sa-wc-native");
     if (wallet.universal) localStorage.setItem("sa-wc-universal", wallet.universal); else localStorage.removeItem("sa-wc-universal");
     localStorage.removeItem("sa-wc-scheme");
+    rememberWalletDeepLink(wallet.native, wallet.universal);
     localStorage.setItem("sa-wc-wallet-name", wallet.name);
     await run("walletconnect", () => connectWalletConnect(mode, async (value) => {
       setUri(value);
