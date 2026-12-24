@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { House, Key, WebhooksLogo, ListBullets, Users, Gear, BookOpen, Wallet, List, X, ArrowSquareOut, Code } from "@phosphor-icons/react";
+import { House, Key, WebhooksLogo, ListBullets, Users, Gear, BookOpen, Wallet, DotsThree, X, ArrowSquareOut, Code } from "@phosphor-icons/react";
 import { LogoMark } from "../site";
 import { ModePill, ModeToggle, useWallet, short } from "../wallet";
 
@@ -84,9 +84,7 @@ export function DeveloperShell({ children }: { children: React.ReactNode }) {
       <div className="dev-body">
         <main className="main dev-main">
         <header className="dev-mini-top">
-          <button type="button" className="wallet-menu-btn" aria-label="Open developer menu" aria-expanded={menu} onClick={() => setMenu(true)}>
-            <List size={22} weight="bold" />
-          </button>
+          <span className="dev-top-spacer" aria-hidden="true" />
           <ModePill />
           <Link href="/wallet" className="dev-profile" aria-label="Open wallet profile">
             <span className="dev-profile-text">{wallet ? `${displayName} · ${short(wallet)}` : "No wallet connected"}</span>
@@ -96,6 +94,20 @@ export function DeveloperShell({ children }: { children: React.ReactNode }) {
         {children}
         </main>
       </div>
+      <nav className="dev-bottom-nav" aria-label="Developers">
+        {links.slice(0, 4).map((link) => {
+          const Icon = link.icon;
+          const name = link.name === "API keys" ? "Keys" : link.name === "Transactions" ? "Sends" : link.name;
+          return (
+            <Link key={link.href} href={link.href} className={path === link.href ? "on" : ""}>
+              <Icon size={22} weight={path === link.href ? "fill" : "duotone"} /><span>{name}</span>
+            </Link>
+          );
+        })}
+        <button type="button" className={path === "/developers/receivers" || path === "/developers/settings" ? "on" : ""} aria-label="Open developer menu" aria-expanded={menu} onClick={() => setMenu(true)}>
+          <DotsThree size={22} weight="bold" /><span>More</span>
+        </button>
+      </nav>
       {menu && (
         <>
           <button type="button" className="drawer-scrim" aria-label="Close menu" onClick={() => setMenu(false)} />
