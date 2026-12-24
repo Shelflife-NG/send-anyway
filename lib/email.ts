@@ -79,7 +79,7 @@ function mailError(message: string, flags: { emailLimit?: boolean; providerDown?
   return err;
 }
 
-const LIMIT_MESSAGE = "Email limit reached for today. The claim link still works; copy it and send it to the receiver yourself, or wait for the daily reset.";
+const LIMIT_MESSAGE = "We could not send the email. The claim link still works; copy it and send it to the receiver yourself.";
 
 async function sendViaResend(creds: EmailCreds, mail: Mail) {
   let res: Response;
@@ -353,7 +353,7 @@ async function sendCodeEmail(creds: EmailCreds, mail: Mail) {
     return await sendMail(creds, mail, true);
   } catch (e: any) {
     console.error(`[Anyway email] code send failed both providers: ${e?.message || e}`);
-    if (e?.emailLimit) throw new Error("Email limit reached today on both senders. Wait for the daily reset, then ask for a new code.");
+    if (e?.emailLimit) throw new Error("We could not send the code. Try again later, then ask for a new code.");
     throw new Error(plainEmailError(e?.message, "Then ask for a new code."));
   }
 }

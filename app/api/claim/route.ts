@@ -40,8 +40,8 @@ export async function POST(req: NextRequest) {
     if (!creds) {
       return NextResponse.json({
         error: send.viaApi
-          ? "Email is not switched on for this app yet. The sender app needs its Resend key and verified email-from in Anyway Send settings. Until then the private link is the proof."
-          : "Email is not switched on yet. The Resend domain still needs verifying, so codes cannot send. Until then the private link is the proof.",
+          ? "Email is not switched on for this app yet. The sender app needs to finish email setup in Anyway Send settings. Until then the private link is the proof."
+          : "Email is not switched on yet, so codes cannot send. Until then the private link is the proof.",
         emailConfigured: false,
       }, { status: 501 });
     }
@@ -63,7 +63,7 @@ export async function POST(req: NextRequest) {
     console.info(`[Anyway email] claim OTP sent send=${send.id} provider=${sent.provider} fallback=${sent.fallback}`);
     audit(send, "otp-sent", "receiver");
     await saveStore(store);
-    return NextResponse.json({ ok: true, emailConfigured: true, provider: sent.provider, fallback: sent.fallback });
+    return NextResponse.json({ ok: true, emailConfigured: true });
   }
 
   if (body.action === "otp-verify") {

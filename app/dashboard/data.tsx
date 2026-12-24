@@ -4,6 +4,7 @@ import { money, short, signWithWallet, useMode, useWallet } from "../wallet";
 import { cachedOwnerToken } from "../owner-session";
 import { useToast } from "../toast";
 import * as StellarSdk from "@stellar/stellar-sdk";
+import { ClaimShareActions } from "../claim-share";
 
 export { money, short };
 export const label: Record<string, string> = { waiting: "Waiting", claimed: "Claimed", landed: "Landed", returned: "Returned", cancelled: "Cancelled", expired: "Expired", failed: "Failed" };
@@ -90,7 +91,7 @@ export function useActivity(sends: any[]) {
     if (row.network && row.network !== network && row.kind !== "developer" && row.kind !== "wallet") continue;
     items.push({
       id: `act-${row.id}`, kind: row.kind, title: row.title,
-      detail: row.detail || "",
+      detail: String(row.detail || "").replace(/ through (SendPulse|Resend)( fallback)?/gi, "").replace(/Email limit reached[^.]*\./gi, "We could not email the receiver."),
       amountText: row.amount ? `${money(Number(row.amount))} ${row.asset}`.trim() : "",
       status: row.status || "done", at: row.createdAt, txHash: row.txHash || "",
       network: row.network || network,
@@ -201,9 +202,8 @@ export function SendsTable({ rows, activity }: { rows: any[]; activity?: Activit
       setSel(data.send);
       if (data.claimLink) setFreshClaimLink(`${window.location.origin}${data.claimLink}`);
       setActionNote(action === "cancel" ? "Cancelled. Money is back in your wallet and the old claim link is dead."
-        : data.send.emailStatus === "limit" ? `Email limit reached today, so we could not email ${data.send.contact}. Copy the fresh claim link below and send it to them yourself. The old link is dead.`
-        : data.send.emailStatus === "sent" ? data.send.emailFallback ? `Fresh claim link emailed to ${data.send.contact} through SendPulse fallback. The old link is dead. You can also copy it below.` : `Fresh claim link emailed to ${data.send.contact}. The old link is dead. You can also copy it below and send it yourself.`
-        : `Fresh claim link created. ${data.send.emailError || "The email did not go through."} Copy it below and send it to ${data.send.contact} yourself. The old link is dead.`);
+        : data.send.emailStatus === "sent" ? `Sent. Fresh claim email sent to ${data.send.contact}. The old link is dead.`
+        : `Sent. We could not email ${data.send.contact}. Copy the fresh claim link below and send it to them yourself. The old link is dead.`);
     } catch (e: any) { setActionNote(e?.message || "Action failed."); }
     setActing("");
   }
@@ -294,7 +294,7 @@ export function SendsTable({ rows, activity }: { rows: any[]; activity?: Activit
               <dt>Note</dt><dd>{sel.note || "No note"}</dd>
               <dt>Sent</dt><dd className="num">{when(sel.createdAt)}</dd>
               <dt>Expires</dt><dd className="num">{when(sel.expiresAt)}</dd>
-              <dt>Email</dt><dd>{sel.emailStatus === "sent" ? `Claim email sent${sel.emailFallback ? " through SendPulse fallback" : sel.emailProvider ? ` through ${sel.emailProvider === "sendpulse" ? "SendPulse" : "Resend"}` : ""}${sel.emailSentAt ? ` at ${when(sel.emailSentAt)}` : ""}${sel.reminderAt ? `, reminder ${when(sel.reminderAt)}` : ""}` : sel.emailStatus === "limit" ? "Email limit reached today on both senders. Copy a fresh claim link below and send it to the receiver yourself" : sel.emailStatus === "failed" ? sel.emailError || "Claim email failed, share the link yourself" : sel.emailStatus === "not-configured" ? "Email not set up, share the link yourself" : "No claim email needed"}</dd>
+              <dt>Email</dt><dd>{sel.emailStatus === "sent" ? `Claim email sent${sel.emailSentAt ? ` at ${when(sel.emailSentAt)}` : ""}${sel.reminderAt ? `, reminder ${when(sel.reminderAt)}` : ""}` : sel.emailStatus === "limit" || sel.emailStatus === "failed" || sel.emailStatus === "not-configured" ? "We could not email the receiver. Create a fresh claim link below and send it to them yourself" : "No claim email needed"}</dd>
               <dt>Send tx</dt><dd><span className="mono">{short(sel.createTx || "")}</span><button className="copy-btn" onClick={() => copy(sel.createTx)}>{copied === sel.createTx ? "Copied" : "Copy"}</button></dd>
               {sel.claimTx && <><dt>{sel.status === "returned" ? "Return tx" : "Claim tx"}</dt><dd><span className="mono">{short(sel.claimTx)}</span><button className="copy-btn" onClick={() => copy(sel.claimTx)}>{copied === sel.claimTx ? "Copied" : "Copy"}</button></dd></>}
             </dl>
@@ -306,17 +306,17 @@ export function SendsTable({ rows, activity }: { rows: any[]; activity?: Activit
             </ul>
             {sel.status === "waiting" && (
               <div className="claim-panel">
-                <h3>{sel.emailStatus === "limit" ? "Email limit reached" : "Wrong email or need to stop it?"}</h3>
-                <p className="muted">{sel.emailStatus === "limit" ? "We could not email the receiver today. Sign once to create a fresh claim link, then copy it and send it to them yourself. Creating it kills the old link." : "Before claim, the sender can fix the receiver email, resend a fresh link, or cancel and get the money back. Every change kills the old link and is written to the audit log. Sign with the sender wallet to prove it is you."}</p>
+                <h3>{sel.emailStatus === "limit" || sel.emailStatus === "failed" ? "Email failed" : "Wrong email or need to stop it?"}</h3>
+                <p className="muted">{sel.emailStatus === "limit" || sel.emailStatus === "failed" ? "We could not email the receiver. Sign once to create a fresh claim link, then copy it and send it to them yourself. Creating it kills the old link." : "Before claim, the sender can fix the receiver email, resend a fresh link, or cancel and get the money back. Every change kills the old link and is written to the audit log. Sign with the sender wallet to prove it is you."}</p>
                 <label>New receiver email</label>
                 <input className="input" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="correct@example.com" />
                 <div className="row">
                   <button type="button" className="btn-ghost" onClick={() => senderAction("edit-email")} disabled={acting !== "" || !editEmail.includes("@")}>{acting === "edit-email" ? "Signing..." : "Fix email and resend"}</button>
-                  <button type="button" className="btn-ghost" onClick={() => senderAction("resend")} disabled={acting !== ""}>{acting === "resend" ? "Signing..." : sel.emailStatus === "limit" ? "Create link to copy" : "Resend fresh link"}</button>
+                  <button type="button" className="btn-ghost" onClick={() => senderAction("resend")} disabled={acting !== ""}>{acting === "resend" ? "Signing..." : sel.emailStatus === "limit" || sel.emailStatus === "failed" ? "Create link to copy" : "Resend fresh link"}</button>
                 </div>
                 <button type="button" className="btn wide" onClick={() => senderAction("cancel")} disabled={acting !== ""}>{acting === "cancel" ? "Cancelling..." : "Cancel send, money back to me"}</button>
                 {actionNote && <p className="note-box">{actionNote}</p>}
-                {freshClaimLink && <div className="row"><button type="button" className="btn-ghost" onClick={() => copy(freshClaimLink)}>{copied === freshClaimLink ? "Claim link copied" : "Copy claim link"}</button>{typeof navigator !== "undefined" && "share" in navigator && <button type="button" className="btn-ghost" onClick={() => navigator.share({ title: "Money waiting for you", text: "Open this private link to claim your money.", url: freshClaimLink }).catch(() => {})}>Share claim link</button>}</div>}
+                {freshClaimLink && <ClaimShareActions link={freshClaimLink} email={sel.contact} amount={sel.amount} asset={sel.asset} />}
                 {sel.audit && <><h3>Audit</h3><ul className="timeline">{JSON.parse(sel.audit).map((row: any, i: number) => <li key={i} className="done"><b>{row.action}</b><span className="num">{when(row.at)}</span></li>)}</ul></>}
               </div>
             )}

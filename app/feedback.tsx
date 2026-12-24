@@ -25,14 +25,14 @@ export function FlowStatus({ stage, message, label }: { stage: FlowStage; messag
   }, [stage, message]);
   if (stage === "idle" && !message) return null;
   const active = stage === "checking" || stage === "opening" || stage === "waiting" || stage === "sending";
-  const warning = stage === "done" && /email|limit|failed|could not|copy the claim/i.test(message || "");
+  const warning = stage === "done" && /could not email|copy the claim/i.test(message || "");
   return (
     <div ref={ref} className={`flow-status flow-${warning ? "warning" : stage}`} role="status" aria-live="polite">
       <span className="flow-status-icon" aria-hidden="true">
         {active ? <CircleNotch size={21} weight="bold" className="spin" /> : warning ? <WarningCircle size={21} weight="fill" /> : stage === "done" ? <CheckCircle size={21} weight="fill" /> : <WarningCircle size={21} weight="fill" />}
       </span>
       <span>
-        <b>{label || (warning ? "Sent. One thing needs you" : stage === "idle" ? "Update" : labels[stage])}</b>
+        <b>{label || (warning ? "Sent" : stage === "idle" ? "Update" : labels[stage])}</b>
         {message && <small>{message}</small>}
         {stage === "waiting" && <small>Approve there, then come back to this page. Keep this page open.</small>}
       </span>

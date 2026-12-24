@@ -18,6 +18,7 @@ import { downloadTextFile } from "../download";
 import { useSends, SendsTable, useActivity } from "../dashboard/data";
 import { recordActivity } from "../activity-client";
 import { AmountHint } from "../amount-hint";
+import { ClaimShareActions } from "../claim-share";
 
 export default function WalletApp() {
   const { wallet, kind, displayName, connect, disconnect } = useWallet();
@@ -43,6 +44,7 @@ export default function WalletApp() {
   const [stage, setStage] = useState<FlowStage>("idle");
   const [stageMessage, setStageMessage] = useState("");
   const [lastClaimLink, setLastClaimLink] = useState("");
+  const [lastClaim, setLastClaim] = useState<any>(null);
   const [sentKey, setSentKey] = useState("");
   const [actionsOpen, setActionsOpen] = useState(false);
   const [revealedSecret, setRevealedSecret] = useState("");
@@ -277,14 +279,14 @@ export default function WalletApp() {
       const recorded = await recordSendWithRetry({ record: send, claimLink, escrowSecret: claimKeys?.secret(), claimToken });
       setSentKey(`${asset}|${amount}|${contact}|${coverCashOut}|${cashOutCover}`);
       setStage("done");
-      if (!ready) setLastClaimLink(`${window.location.origin}${claimLink}`);
+      if (!ready) { setLastClaimLink(`${window.location.origin}${claimLink}`); setLastClaim({ email: contact, amount: sendAmount, asset }); }
       setStageMessage(ready
         ? "Sent. Money landed in their wallet."
         : recorded?.send?.emailStatus === "sent"
-          ? recorded?.send?.emailFallback ? `Sent. Resend could not send, so the claim email went through SendPulse fallback to ${contact}.` : `Sent. Claim email is on its way to ${contact}.`
-          : recorded?.send?.emailStatus === "limit"
-            ? `Sent. Email limit reached today, so we could not email ${contact}. Copy the claim link below and send it to them yourself. Do not send the money again.`
-            : `Sent on Stellar. ${recorded?.send?.emailError || "Claim email did not go through. Copy the claim link below and send it to them yourself."} Do not send the money again.`);
+          ? `Sent. Claim email sent to ${contact}.`
+          : contact.includes("@")
+            ? `Sent. We could not email ${contact}. Copy the claim link below and send it to them yourself. Do not send the money again.`
+            : "Sent. Copy the claim link below and send it to them yourself. Do not send the money again.");
       if (ready) { setContact(""); setConfirmContact(""); }
       await refresh(); refreshSends(); refreshActivity();
     } catch (e: any) { setStage("failed"); setStageMessage(plainSendError(e, asset)); }
@@ -700,7 +702,7 @@ export default function WalletApp() {
             </div></details>
             <button className="btn wallet-big-btn" onClick={sendMoney} disabled={busy || !contact || sentKey === `${asset}|${amount}|${contact}|${coverCashOut}|${cashOutCover}` || (contact.includes("@") && confirmContact.trim().toLowerCase() !== contact.trim().toLowerCase())}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Sending..." : "Preparing..." : sentKey === `${asset}|${amount}|${contact}|${coverCashOut}|${cashOutCover}` ? "Sent" : "Send anyway"}</button>
             <FlowStatus stage={stage} message={stageMessage} />
-            {lastClaimLink && <div className="success-actions"><button type="button" className="btn-ghost" onClick={async () => { await navigator.clipboard?.writeText(lastClaimLink); toast("Claim link copied.", "ok"); }}>Copy claim link</button>{typeof navigator !== "undefined" && "share" in navigator && <button type="button" className="btn-ghost" onClick={() => navigator.share({ title: "Money waiting for you", text: "Open this private link to claim your money.", url: lastClaimLink }).catch(() => {})}>Share claim link</button>}</div>}
+            {lastClaimLink && <ClaimShareActions link={lastClaimLink} email={lastClaim?.email} amount={lastClaim?.amount} asset={lastClaim?.asset} onCopied={() => toast("Claim link copied.", "ok")} />}
             <p className="muted small">If they do not claim it, money returns to you after 7 days.</p>
           </section>
         ) : tab === "swap" ? (

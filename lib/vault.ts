@@ -71,7 +71,7 @@ export function verifySenderProof(
 
 export function publicSend(send: any) {
   if (!send) return send;
-  const { escrowSecretEnc, claimTokenHash, otpHash, ...rest } = send;
+  const { escrowSecretEnc, claimTokenHash, otpHash, emailProvider, emailFallback, emailError, ...rest } = send;
   return rest;
 }
 

@@ -10,6 +10,7 @@ import { recordSendWithRetry, plainSendError } from "../send-record";
 import { useToast } from "../toast";
 import { recordActivity } from "../activity-client";
 import { AmountHint } from "../amount-hint";
+import { ClaimShareActions } from "../claim-share";
 
 function SendInner() {
   const params = useSearchParams();
@@ -152,10 +153,10 @@ function SendInner() {
       setStageMessage(ready
         ? "Sent. Money landed in their wallet."
         : recorded?.send?.emailStatus === "sent"
-          ? recorded?.send?.emailFallback ? `Sent. Resend could not send, so the claim email went through SendPulse fallback to ${contact}.` : `Sent. Claim email is on its way to ${contact}.`
-          : recorded?.send?.emailStatus === "limit"
-            ? `Sent. Email limit reached today, so we could not email ${contact}. Copy the claim link below and send it to them yourself. Do not send the money again.`
-            : `Sent on Stellar. ${recorded?.send?.emailError || "Claim email did not go through. Copy the claim link below and send it to them yourself."} Do not send the money again.`);
+          ? `Sent. Claim email sent to ${contact}.`
+          : contact.includes("@")
+            ? `Sent. We could not email ${contact}. Copy the claim link below and send it to them yourself. Do not send the money again.`
+            : "Sent. Copy the claim link below and send it to them yourself. Do not send the money again.");
       setResult({ send: recorded?.send || send, reason: ready ? "Landed." : "Waiting safely.", claimLink, emailConfigured: recorded?.emailConfigured });
       await refresh();
     } catch (e: any) {
@@ -283,10 +284,8 @@ function SendInner() {
                     </select>
                   </div></details>
                   {check && <div className="note-box"><b>{check.route === "direct" ? "Ready." : "Not ready."}</b> {check.reason}</div>}
-                  {result?.send?.status === "waiting" && (
-                    <div className="result-links">
-                      <span><a href={result.claimLink}><b>Open claim page</b></a> · <button type="button" className="btn-link" onClick={() => navigator.clipboard?.writeText(`${window.location.origin}${result.claimLink}`)}>Copy claim link</button></span>
-                    </div>
+                  {result?.send?.status === "waiting" && result.claimLink && (
+                    <ClaimShareActions link={`${window.location.origin}${result.claimLink}`} email={result.send.contact} amount={result.send.amount} asset={result.send.asset} onCopied={() => toast("Claim link copied.", "ok")} />
                   )}
                   {error && <p className="err">{error}</p>}
                   <div className="row">
