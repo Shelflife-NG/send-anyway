@@ -609,7 +609,7 @@ export default function WalletApp() {
 
           </section>
         ) : tab === "home" ? (
-          <>
+          <div className="wallet-home">
             <section className="wallet-balance-card">
               <div className="wallet-account-row">
                 <span>{displayName}</span>
@@ -646,7 +646,7 @@ export default function WalletApp() {
                 </button>
               ))}
             </section>
-          </>
+          </div>
         ) : tab === "send" ? (
           <section className="wallet-panel">
             <h1>Send money</h1>
