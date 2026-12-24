@@ -23,8 +23,8 @@ export function plainSendError(error: any, asset: string) {
   const message = String(error?.message || "");
   if (/op_underfunded|insufficient/i.test(codes + message)) return `Not enough ${asset} in this wallet for that amount. Nothing was sent.`;
   if (/op_no_trust/i.test(codes)) return "This wallet cannot hold dollars yet. Tap Make ready to receive dollars first. Nothing was sent.";
-  if (/tx_too_late/i.test(codes)) return "The approval took too long and expired. Nothing was sent. Tap Send anyway and approve promptly.";
-  if (/tx_bad_seq/i.test(codes)) return "This wallet just made another transaction. Nothing was sent. Tap Send anyway again.";
+  if (/tx_too_late/i.test(codes)) return "The approval took too long and expired. Nothing was sent. Review the transfer again and approve promptly.";
+  if (/tx_bad_seq/i.test(codes)) return "This wallet just made another transaction. Nothing was sent. Review the transfer again.";
   if (/op_low_reserve/i.test(codes)) return "Not enough XLM in this wallet to hold the waiting money. Add a little XLM, then try again. Nothing was sent.";
   if (/reject|declin|cancel/i.test(message)) return "Approval was cancelled. Nothing was sent.";
   return message || "Send failed. Nothing was sent.";

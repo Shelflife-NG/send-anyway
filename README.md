@@ -1,10 +1,10 @@
 # Anyway
 
-Send money by email, even if they are not on Stellar.
+Send crypto by email. They can claim it when they are ready.
 
-Send dollars to an email or wallet. No setup needed first. They claim with a link, or it returns to you.
+Send dollars to an email or wallet. No setup needed first. They claim with a link; the sender can reclaim unclaimed funds after expiry.
 
-Guaranteed delivery infrastructure for Stellar payments: destination check, direct or claimable routing, claim link that makes the receiver ready, expiry refund, signed webhooks, TypeScript SDK. Built for Stellar Hacks: Full Orbit by Tomiwa Sanni, Festus and Faith Ojo.
+Direct and claimable payment infrastructure for Stellar payments: destination check, direct or claimable routing, claim link that makes the receiver ready, sender reclaim after expiry, signed webhooks, TypeScript SDK. Built for Stellar Hacks: Full Orbit by Tomiwa Sanni, Festus and Faith Ojo.
 
 ## Why
 
@@ -34,10 +34,10 @@ npm run build
 
 ## Product flow
 
-1. Start free goes straight to Anyway Wallet. Create a wallet or connect one, then send test USDC or test XLM to an email. Status waiting, claim link appears.
+1. Open wallet goes to Anyway Wallet. Create a wallet or connect one, then send test USDC or test XLM to an email. Status waiting, claim link appears.
 2. Open the claim link, claim. Account is made ready, money lands, webhook send.claimed fires.
-3. Send with 2 minute expiry, wait, reclaim. Money returns, webhook send.returned fires.
-4. API docs at /docs shows SDK usage. Pricing at /pricing: first 20 claimed free, then pay per use or monthly.
+3. Choose the 48-hour, 7-day or 30-day claim window. After expiry, reclaim from Activity. Money returns, webhook send.returned fires.
+4. API docs at /docs shows SDK usage. Pricing at /pricing describes planned developer tiers; billing is not active.
 
 ## API
 
@@ -98,7 +98,7 @@ Cash out button is in Anyway Wallet, inactive and marked Coming soon. Plan: part
 - Landing keeps the strong yellow nav, hero and call-to-action band. Wallet and developers use yellow with restraint: accents, active states and the 4-dot menu, on calm light surfaces. Dark mode uses neutral dark surfaces with yellow as accent only.
 - Yellow always carries near-black text, never white text on yellow.
 - Type: Bricolage Grotesque for display, Archivo for body. Icons: Phosphor duotone.
-- Hero wording, chosen by Tomiwa: "Send money by email, even if they are not on Stellar." Hero buttons are short actions: Open wallet, Developers. The send page keeps "Send someone money, even if they are not ready" and its button says Send anyway.
+- Hero wording, chosen by Tomiwa: "Send crypto by email. They can claim it when they are ready." Hero buttons are short actions: Open wallet, Developers. The send page keeps "Send someone money, even if they are not ready" and its button says Send anyway.
 
 ## Signing
 
@@ -107,3 +107,17 @@ Every send, swap, claim, make-ready, cancel, edit-email, resend, return and deve
 ## Repo and deploy
 
 Source: https://github.com/Shelflife-NG/send-anyway (main). Vercel project send-anyway is connected to that repo, so a push to main deploys production to https://anyway.treshtech.dev. Public logo images live in `public/` in the repo. Secrets stay in Vercel env only, never in the repo.
+
+## UI refresh QA
+
+Run the isolated Chromium checks against a local production build (all API and Horizon traffic is mocked; no real funds):
+
+```bash
+npx playwright-core install chromium
+npm run build
+npx next start -H 127.0.0.1 -p 3211
+# In a second terminal:
+node scripts/browser-qa.mjs
+```
+
+Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` for a local browser binary, or `QA_SCREENSHOT_DIR` for test screenshots. See `UI-REFRESH-QA.md` for executed checks and release gates.

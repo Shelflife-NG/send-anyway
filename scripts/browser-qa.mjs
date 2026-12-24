@@ -1,0 +1,210 @@
+// Runs against a local production build ONLY. All API/Horizon requests are
+// intercepted; generated keys and OTP are test fixtures, never real money.
+import assert from "node:assert/strict";
+import { mkdir } from "node:fs/promises";
+import { chromium } from "playwright-core";
+import * as Stellar from "@stellar/stellar-sdk";
+const base = process.env.QA_BASE_URL || "http://127.0.0.1:3211";
+assert.match(base, /^http:\/\/(127\.0\.0\.1|localhost):\d+$/);
+const key = Stellar.Keypair.random(), recipient = Stellar.Keypair.random(), issuer = Stellar.Keypair.random().publicKey();
+const wallet = key.publicKey(), dest = recipient.publicKey();
+const hash = "a".repeat(64);
+const claim = { id:"sample01", sender:wallet, destination:dest, contact:"recipient@example.test", amount:"30", asset:"USDC", issuer, status:"waiting", route:"claimable", network:"testnet", createdAt:"2026-12-21T10:00:00Z", expiresAt:"2099-12-31T10:00:00Z", createTx:hash };
+const testRows = [claim,{...claim,id:"sample02",contact:"other@example.test",amount:"5",asset:"XLM",status:"landed",route:"direct",createTx:"b".repeat(64)},{...claim,id:"live001",network:"mainnet",contact:"live-only@example.test",amount:"999"}];
+const errors=[], failures=[], requests=[], submissions=[], widths=[320,360,390,414,768,1024,1280,1440,1920];
+let keyCreated=false, revoked=false, deny=false, omitEmail=false, otpSent=false, verified=false;
+const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,args:["--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--no-zygote"]});
+const context = await browser.newContext({viewport:{width:390,height:844}});
+await context.exposeFunction("__qaSign", (xdr,passphrase) => {
+  if (deny) throw Error("Approval cancelled. Nothing was sent.");
+  const tx=Stellar.TransactionBuilder.fromXDR(xdr,passphrase); tx.sign(key); return tx.toXDR();
+});
+await context.addInitScript(({wallet}) => {
+  localStorage.setItem("sa-wallet",wallet); localStorage.setItem("sa-wallet-kind","xbull");
+  localStorage.setItem("sa-mode","test");
+  localStorage.setItem("anyway-owner-token:"+wallet,JSON.stringify({token:"fixture",expiresAt:"2099-01-01"}));
+  window.xBullSDK={connect:async()=>{},getPublicKey:async()=>wallet,signXDR:(xdr,options)=>window.__qaSign(xdr,options.network)};
+},{wallet});
+const fulfill=async(route,obj,status=200)=>route.fulfill({status,contentType:"application/json",headers:{"access-control-allow-origin":"*"},body:JSON.stringify(obj)});
+async function routeFixture(route) {
+  const req=route.request(), url=new URL(req.url()), path=url.pathname;
+  if (req.method()==="OPTIONS") return route.fulfill({status:204,headers:{"access-control-allow-origin":"*","access-control-allow-methods":"GET,POST,OPTIONS","access-control-allow-headers":"*"}});
+  if (url.origin===base && !path.startsWith("/api/")) return route.continue();
+  let body={}; try { body=req.postDataJSON?.() || {}; } catch {}
+  requests.push([url.hostname,path,req.method(),body.action||""]);
+  if (url.origin===base) {
+    if (path==="/api/sends" && req.method()==="GET") return fulfill(route,{sends:testRows,issuer,emailConfigured:true,webhooks:[]});
+    if (path==="/api/sends" && req.method()==="POST") { submissions.push(body.record); return fulfill(route,{send:{...body.record,emailStatus:omitEmail?"failed":"sent"}}); }
+    if (path==="/api/sends/sample01") return fulfill(route,{send:claim});
+    if (path==="/api/sends/expired01") return fulfill(route,{send:{...claim,id:"expired01",expiresAt:"2000-01-01"}});
+    if (path==="/api/receipt/sample01") return fulfill(route,{receipt:{title:"Waiting for recipient",...claim,from:wallet,to:"recipient@example.test",txHash:hash}});
+    if (path.startsWith("/api/receipt/")) return fulfill(route,{error:"not found"},404);
+    if (path==="/api/activity") return fulfill(route,{activity:[]});
+    if (path==="/api/sponsor") return fulfill(route,body.action==="status"?{available:false}:{ready:true});
+    if (path==="/api/wallet-link") return fulfill(route,{hasBackup:false});
+    if (path==="/api/claim") {
+      if(body.action==="otp-send"){otpSent=true;return fulfill(route,{ok:true});}
+      if(body.action==="otp-verify"){if(!otpSent||body.code!=="135790")return fulfill(route,{error:"Incorrect code"},400);verified=true;return fulfill(route,{ok:true});}
+      if(body.action==="execute"){assert(verified);return fulfill(route,{hash});}
+    }
+    if (path==="/api/keys") {
+      if(body.action==="revoke"){revoked=true;return fulfill(route,{ok:true});}
+      if(req.method()==="POST"){keyCreated=true;return fulfill(route,{secret:"fixture-key-shown-once"});}
+      return fulfill(route,{keys:keyCreated?[{id:"fixture",name:"QA",prefix:"fixture",revokedAt:revoked?"2026-12-24":null}]:[]});
+    }
+    if (path==="/api/dev-config") return fulfill(route,{config:{},ok:true});
+    return fulfill(route,{ok:true});
+  }
+  if (/^horizon(-testnet)?\.stellar\.org$/.test(url.hostname)) {
+    if (path.startsWith("/accounts/") && !path.endsWith("/operations")) {
+      const account=path.split("/")[2];
+      return fulfill(route,{id:account,account_id:account,sequence:"100",balances:[{asset_type:"native",balance:"100.0000000",selling_liabilities:"0"},{asset_type:"credit_alphanum4",asset_code:"USDC",asset_issuer:issuer,balance:"100.0000000",selling_liabilities:"0"}],subentry_count:1,num_sponsoring:0,num_sponsored:0,data:{},data_attr:{},_links:{}});
+    }
+    if (path==="/paths/strict-send") return fulfill(route,{_embedded:{records:[{destination_amount:"20.0000000",path:[]}]}});
+    if (path==="/transactions" && req.method()==="POST") return fulfill(route,{hash,successful:true,result_xdr:""});
+    if (path.endsWith("/operations")) return fulfill(route,{_embedded:{records:path.startsWith("/transactions/")?[{type:"path_payment_strict_send",amount:"19.9"}]:[]}});
+    return fulfill(route,{_embedded:{records:[]}});
+  }
+  return route.abort(); // Never allow a real provider request.
+}
+await context.route("**/*",routeFixture);
+const page=await context.newPage();
+page.on("pageerror",e=>errors.push(e.message));
+page.setDefaultTimeout(7000);
+async function open(path) { const r=await page.goto(base+path,{waitUntil:"domcontentloaded"}); assert(r?.ok(),path); await page.waitForTimeout(350); }
+async function check(label,fn){try{await fn();console.log("PASS",label)}catch(e){failures.push(label+": "+e.message);console.log("FAIL",label,e.message, "\nPAGE:",(await page.locator("body").innerText().catch(()=>"")).slice(-1600))}}
+const routes=["/","/pricing","/docs","/privacy","/terms","/wallet","/wallet?tab=send","/wallet?tab=receive","/wallet?tab=swap","/wallet?tab=activity","/wallet?tab=more","/send","/claim/sample01#fixture-token","/claim/expired01#fixture-token","/receipt/sample01","/receipt/missing1","/developers","/developers/keys","/developers/transactions","/developers/receivers","/developers/webhooks","/developers/settings"];
+let examined=0;
+try {
+  if (!process.env.QA_AUTH_ONLY) {
+  for (const path of (process.env.QA_FLOWS_ONLY ? [] : routes)) {
+    await check("layout "+path,async()=>{
+      await open(path);
+      assert((await page.locator("body").innerText()).trim().length>30,"empty page");
+      if(path.startsWith("/wallet")&&path!=="/wallet") assert(!await page.getByRole("heading",{name:"Sign in",exact:true}).isVisible(),"unexpected sign-in");
+      const overflow=[];
+      for(const theme of ["light","dark"]){
+        await page.evaluate(t=>{localStorage.setItem("anyway-theme",t);document.documentElement.dataset.theme=t;window.dispatchEvent(new Event("anyway-theme"));},theme);
+        for(const width of widths){
+          await page.setViewportSize({width,height:width<768?844:1000});
+          const result=await page.evaluate(()=>({w:innerWidth,scroll:document.documentElement.scrollWidth,body:document.body.scrollWidth,offenders:[...document.querySelectorAll("body *")].filter(e=>e.getBoundingClientRect().right>innerWidth+3&&getComputedStyle(e).position!=="fixed"&&!e.closest(".table-scroll,pre")).slice(0,3).map(e=>e.tagName+"."+String(e.className).slice(0,55))}));
+          examined++;
+          if (process.env.QA_SCREENSHOT_DIR && [390,1440].includes(width) && ["/","/wallet","/wallet?tab=send","/claim/sample01#fixture-token","/developers"].includes(path)) {
+            await page.waitForTimeout(220);
+            await mkdir(process.env.QA_SCREENSHOT_DIR,{recursive:true});
+            await page.screenshot({path:process.env.QA_SCREENSHOT_DIR+"/"+(path.replace(/[^a-z0-9]+/gi,"-")||"home")+"-"+theme+"-"+width+".png",fullPage:true});
+          }
+          if(result.scroll>width+2 || result.body>width+2) overflow.push({theme,width,...result});
+        }
+      }
+      assert.equal(overflow.length,0,JSON.stringify(overflow.slice(0,4)));
+    });
+  }
+  await page.setViewportSize({width:390,height:844});
+  await check("wallet send validation, review, edit, sign, receipt",async()=>{
+    await open("/wallet?tab=send");
+    const review=page.getByRole("button",{name:"Review transfer"});
+    assert(await review.isDisabled());
+    await page.locator("#send-amount").fill("10");
+    await page.locator("#send-recipient").fill("recipient@example.test");
+    await page.locator("#send-confirm").fill("wrong@example.test");
+    assert(await review.isDisabled());
+    await page.locator("#send-confirm").fill("recipient@example.test");
+    await review.click(); await page.getByRole("heading",{name:"Review transfer"}).waitFor();
+    assert(await page.getByText("Private claim link",{exact:true}).isVisible());
+    assert(await page.getByText("1 XLM (not a fee)",{exact:true}).isVisible());
+    await page.getByRole("button",{name:"Edit",exact:true}).click();
+    await page.locator("#send-recipient").fill(dest); await review.click();
+    await page.getByText("Direct to wallet",{exact:true}).waitFor();
+    deny=true; await page.getByRole("button",{name:"Confirm and send"}).click();
+    try { await page.getByText(/Approval (was )?cancelled/).first().waitFor(); assert.equal(submissions.length,0); } finally { deny=false; }
+    await review.click(); await page.getByRole("button",{name:"Confirm and send"}).click();
+    await page.getByText("Sent. Money landed in their wallet.").waitFor(); assert.equal(submissions.at(-1).route,"direct");
+  });
+  await check("standalone send review and direct delivery",async()=>{
+    await open("/send");
+    await page.getByLabel("Amount",{exact:true}).fill("5");
+    await page.getByLabel("Recipient",{exact:true}).fill(dest);
+    await page.getByRole("button",{name:"Review transfer"}).click();
+    await page.getByText("Direct to wallet",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"Confirm and send"}).click();
+    await page.getByText("Sent. Money landed in their wallet.",{exact:true}).waitFor();
+  });
+  await check("claimable send, email failure and share fallback",async()=>{
+    await open("/wallet?tab=send"); omitEmail=true;
+    await page.locator("#send-amount").fill("30");
+    await page.locator("#send-recipient").fill("recipient@example.test");
+    await page.locator("#send-confirm").fill("recipient@example.test");
+    await page.getByRole("button",{name:"Review transfer"}).click();
+    await page.getByRole("button",{name:"Confirm and send"}).click();
+    await page.getByText(/Could not email|could not email/).first().waitFor();assert.equal(submissions.at(-1).route,"claimable");
+  });
+  await check("claim email OTP, incorrect then valid, paste destination",async()=>{
+    await open("/claim/sample01#fixture-token");
+    await page.getByRole("button",{name:"Email me a code"}).click();
+    await page.getByLabel("Email verification code").fill("123456");
+    await page.getByRole("button",{name:"Confirm",exact:true}).click();
+    await page.getByText("Incorrect code").waitFor();
+    await page.getByLabel("Email verification code").fill("135790");
+    await page.getByRole("button",{name:"Confirm",exact:true}).click();
+    await page.getByRole("button",{name:/Paste address/}).click();
+    await page.getByLabel("Your wallet address").fill(dest);
+    await page.getByRole("button",{name:"Claim 30 USDC"}).click();
+    await page.getByText("Claimed into your wallet.").waitFor();
+  });
+  await check("expired claim unavailable",async()=>{await open("/claim/expired01#fixture-token");await page.getByRole("heading",{name:"Claim window expired"}).waitFor();assert.equal(await page.getByRole("button",{name:"Email me a code"}).count(),0);});
+  await check("swap quote and approval",async()=>{
+    await open("/wallet?tab=swap");await page.getByLabel("Amount you pay").fill("10");await page.getByRole("button",{name:"Get quote"}).click();
+    await page.getByRole("button",{name:"Swap USDC to XLM"}).click();await page.getByText("Swapped 10 USDC for XLM.").waitFor();
+  });
+  await check("API keys create, reveal, revoke confirmation",async()=>{
+    await open("/developers/keys");await page.getByLabel("Key name").fill("QA");await page.getByRole("button",{name:"Create API key"}).click();await page.getByText("fixture-key-shown-once").waitFor();await page.getByRole("button",{name:"Hide key"}).click();await page.getByRole("button",{name:"Revoke",exact:true}).click();await page.getByRole("button",{name:"Keep key"}).click();assert(!revoked);await page.getByRole("button",{name:"Revoke",exact:true}).click();await page.getByRole("button",{name:"Confirm revoke"}).click();await page.getByText(/revoked/).first().waitFor();assert(revoked);
+  });
+  await check("receivers scoped in Test",async()=>{await open("/developers/receivers");await page.getByText("recipient@example.test",{exact:true}).waitFor();assert.equal(await page.getByText("live-only@example.test").count(),0);});
+  await check("mobile wallet menu and receive QR",async()=>{
+    await open("/wallet"); await page.getByRole("button",{name:"Open wallet actions"}).click();
+    await page.locator(".wallet-actions-popup").getByRole("button",{name:"Receive",exact:true}).click();
+    await page.getByRole("button",{name:"Copy wallet address"}).waitFor();
+    assert(await page.locator("img[alt*=QR]").count()||await page.locator(".qr").count()||await page.getByText(wallet,{exact:true}).count());
+  });
+  await check("developer navigation, docs menu and keyboard dismissal",async()=>{
+    await open("/developers"); await page.getByRole("button",{name:"Open developer menu"}).click();
+    await page.getByRole("dialog",{name:"Developer menu"}).waitFor(); await page.keyboard.press("Escape");
+    assert.equal(await page.getByRole("dialog",{name:"Developer menu"}).count(),0);
+    await open("/docs"); await page.getByRole("button",{name:"Open docs menu"}).click();
+    await page.getByRole("dialog",{name:"API docs menu"}).getByRole("link",{name:"Quickstart"}).click();
+    assert.equal(new URL(page.url()).hash,"#quickstart");
+  });
+  await check("receipt not found",async()=>{await open("/receipt/missing1");await page.getByRole("heading",{name:"Receipt not found"}).waitFor();});
+  }
+  await check("browser wallet create, PIN, sign out and reopen",async()=>{
+    const auth=await browser.newContext({viewport:{width:390,height:844}});
+    await auth.addInitScript(()=>{Object.defineProperty(window,"PublicKeyCredential",{value:undefined,configurable:true});});
+    await auth.route("**/*",routeFixture);
+    const ap=await auth.newPage(); ap.on("pageerror",e=>errors.push(e.message)); ap.setDefaultTimeout(10000);
+    try {
+      await ap.goto(base+"/wallet");
+      await ap.getByRole("button",{name:"Connect a wallet"}).click();
+      await ap.getByRole("heading",{name:"Connect your wallet"}).waitFor();
+      await ap.getByRole("button",{name:"Back to sign in"}).click();
+      await ap.getByRole("button",{name:"Use backup key"}).click();
+      await ap.getByRole("heading",{name:"Import your wallet"}).waitFor();
+      await ap.getByRole("button",{name:"Back to sign in"}).click();
+      await ap.getByRole("tab",{name:"Create wallet"}).click();
+      await ap.getByRole("button",{name:"Create my wallet"}).click();
+      await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
+      await ap.getByLabel("Wallet PIN again",{exact:true}).fill("135790");
+      await ap.getByRole("button",{name:"Set PIN and approve"}).click();
+      await ap.getByText("Recent activity").waitFor();
+      await ap.getByText(/Wallet created on this device/).first().waitFor();
+      await ap.locator(".wallet-bottom-nav").getByRole("button",{name:"More",exact:true}).click();
+      await ap.getByRole("heading",{name:"More",exact:true}).waitFor();
+      await ap.locator("details.settings-group summary").nth(1).click();
+      await ap.getByRole("button",{name:"Sign out"}).click();
+      await ap.getByRole("button",{name:"Open my wallet"}).click();
+      await ap.getByText("Recent activity").waitFor();
+    } catch(e) { console.log("AUTH PAGE:",(await ap.locator("body").innerText()).slice(-1200)); throw e; } finally { await auth.close(); }
+  });
+}finally{await browser.close();}
+console.log(JSON.stringify({layoutChecks:examined,routeCount:routes.length,failures,pageErrors:errors,recordedMockSends:submissions.length},null,2));
+if(failures.length||errors.length)process.exitCode=1;

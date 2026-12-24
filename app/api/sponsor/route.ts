@@ -17,7 +17,8 @@ async function sponsor(mainnet: boolean) {
 async function sponsorSpendableXlm(server: StellarSdk.Horizon.Server, sponsorKeys: StellarSdk.Keypair) {
   try {
     const account: any = await server.loadAccount(sponsorKeys.publicKey());
-    const xlm = Number(account.balances.find((b: any) => b.asset_type === "native")?.balance || 0);
+    const native = account.balances.find((b: any) => b.asset_type === "native");
+    const xlm = Number(native?.balance || 0) - Number(native?.selling_liabilities || 0);
     const reserve = (2 + (account.subentry_count || 0) + (account.num_sponsoring || 0) - (account.num_sponsored || 0)) * 0.5;
     return Math.max(0, xlm - reserve);
   } catch {
@@ -41,9 +42,9 @@ export async function POST(req: NextRequest) {
       if (!sponsorKeys) return NextResponse.json({ available: false, reason: "not-funded" });
       const spendable = await sponsorSpendableXlm(server, sponsorKeys);
       return NextResponse.json({
-        available: spendable >= 0.51,
+        available: spendable >= 1.01,
         sponsor: sponsorKeys.publicKey(),
-        reason: spendable < 0 ? "sponsor-missing" : spendable >= 0.51 ? "ready" : "sponsor-low",
+        reason: spendable < 0 ? "sponsor-missing" : spendable >= 1.01 ? "ready" : "sponsor-low",
       });
     }
 
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest) {
         && Number(claimable.amount) > 0 && Number(claimable.amount) <= 10000;
       if (!shapeOk) return NextResponse.json({ error: "That send cannot be covered. Nothing was sent." }, { status: 400 });
       const spendable = await sponsorSpendableXlm(server, sponsorKeys);
-      if (spendable < 0.51) {
+      if (spendable < 1.01) {
         return NextResponse.json({ error: "Setup cover is low right now, so this send cannot be covered. Nothing was sent. Try again later." }, { status: 501 });
       }
       inner.sign(sponsorKeys);

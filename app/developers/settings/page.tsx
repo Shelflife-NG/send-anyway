@@ -59,14 +59,14 @@ export default function SettingsPage() {
     setBusy(false);
   }
 
-  const savedNote = (has: boolean) => has ? "Saved. Leave blank to keep it, type a new one to replace it." : "Not saved yet.";
+  const savedNote = (has: boolean) => !config ? "Approve to check saved settings." : has ? "Saved. Leave blank to keep it, type a new one to replace it." : "Not saved yet.";
 
   return (
     <>
       <header className="topbar"><h1>Settings</h1></header>
 
       <section className="card hook-card settings-card">
-        <h3 className="settings-title">Your app</h3>
+        <h2 className="settings-title">App configuration</h2>
         {!wallet ? (
           <p className="muted">Connect your wallet first. <Link href="/wallet" className="btn-link">Open wallet</Link></p>
         ) : (
@@ -84,14 +84,13 @@ export default function SettingsPage() {
               <label htmlFor="webhook-secret">Webhook secret <span>{savedNote(Boolean(config?.hasWebhookSecret))} Verifies event signatures.</span></label>
               <input id="webhook-secret" className="input" type="password" value={webhookSecret} onChange={(e) => setWebhookSecret(e.target.value)} placeholder="A long random secret" autoComplete="off" />
             </div></details>
-            <button type="button" className="btn" onClick={save} disabled={busy}>{busy ? "Waiting for approval…" : "Save my settings"}</button>
+            <button type="button" className="btn" onClick={save} disabled={busy}>{busy ? "Waiting for approval…" : "Save settings"}</button>
           </div>
         )}
       </section>
 
       <section className="card hook-card settings-card">
-        <div className="settings-row"><div><b>Money mode</b><p>{mode === "live" ? "Real money." : "Practice money."}</p></div><ModeToggle /></div>
-        <div className="settings-row"><div><b>Appearance</b><p>System default.</p></div><ThemeToggle /></div>
+        <div className="settings-row"><div><b>Appearance</b><p>Choose your preferred theme.</p></div><ThemeToggle /></div>
         <div className="settings-row"><div><b>Wallet address</b><p>{wallet ? `${displayName} · ${short(wallet)}` : "None connected"}</p></div>{wallet ? <button type="button" className="btn-ghost" onClick={disconnect}>Disconnect</button> : <Link href="/wallet" className="btn">Open wallet</Link>}</div>
       </section>
     </>

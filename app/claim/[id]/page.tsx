@@ -56,7 +56,10 @@ export default function ClaimPage() {
       const packed = window.location.hash.split(".")[1];
       if (packed) {
         try {
-          const decoded = JSON.parse(atob(packed.replace(/-/g, "+").replace(/_/g, "/")));
+          const binary = atob(packed.replace(/-/g, "+").replace(/_/g, "/"));
+          let decoded;
+          try { decoded = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(binary, c => c.charCodeAt(0)))); }
+          catch { decoded = JSON.parse(binary); }
           setSend(decoded); setState("ready"); return;
         } catch {}
       }
@@ -65,6 +68,7 @@ export default function ClaimPage() {
   }, [id]);
 
   const mainnet = send?.network === "mainnet";
+  const expired = send?.status === "waiting" && new Date(send.expiresAt).getTime() <= Date.now();
   useEffect(() => {
     if (!send) return;
     localStorage.setItem("sa-mode", mainnet ? "live" : "test");
@@ -266,23 +270,27 @@ export default function ClaimPage() {
   async function sendOtp() {
     setOtpState("sending"); setOtpNote("");
     const fragment = window.location.hash.slice(1).split(".")[0];
+    try {
     const res = await fetch("/api/claim", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "otp-send", id, token: fragment }) });
     const data = await res.json();
     if (!res.ok) { setOtpState("unavailable"); setOtpNote(data.error || "Code could not send."); return; }
     setOtpState("sent");
     setOtpNote(`Code sent to ${send.contact}. It expires in 10 minutes.`);
+    } catch { setOtpState("unavailable"); setOtpNote("Could not reach the verification service. Try again."); }
   }
   async function verifyOtp() {
     setOtpState("verifying");
     const fragment = window.location.hash.slice(1).split(".")[0];
+    try {
     const res = await fetch("/api/claim", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "otp-verify", id, token: fragment, code: otp }) });
     const data = await res.json();
     if (!res.ok) { setOtpState("sent"); setOtpNote(data.error || "Code not right."); return; }
     setOtpState("verified");
     setOtpNote("Email confirmed. Now choose where the money lands.");
+    } catch { setOtpState("sent"); setOtpNote("Could not verify the code. Try again."); }
   }
 
-  const emailStep = Boolean(send && String(send.contact).includes("@") && otpState !== "verified" && send.status === "waiting" && state !== "done");
+  const emailStep = Boolean(send && String(send.contact).includes("@") && otpState !== "verified" && send.status === "waiting" && !expired && state !== "done");
   const canClaim =
     choice === "paste" ? /^G[A-Z2-7]{55}$/.test(paste.trim()) :
     choice === "connect" ? Boolean(wallet) :
@@ -292,15 +300,17 @@ export default function ClaimPage() {
     <div className="claim-wrap">
       <header className="claim-top">
         <Logo />
-        {mainnet ? <span className="live-tag">Live · Real money</span> : <span className="testnet-tag">Test · Practice money</span>}
+        {send && (mainnet ? <span className="live-tag">Live · Real money</span> : <span className="testnet-tag">Test · Practice money</span>)}
       </header>
       <main className="claim-card">
         {state === "loading" && <p>Loading your payment...</p>}
         {state !== "loading" && !send && <p><b>This payment link was not found.</b></p>}
         {send && (
           <>
-            <p className="from">{send.status === "claimed" || state === "done" ? `Money claimed by ${send.contact}` : send.status === "returned" ? `Money returned to the sender` : `Money is waiting for ${send.contact}`}</p>
+            <p className="from">{send.status === "claimed" || state === "done" ? "Received" : send.status === "returned" ? "Returned to sender" : send.status === "cancelled" ? "Cancelled" : expired ? "Claim window expired" : "Payment to claim"}</p>
             <div className="claim-amount num">{Number(send.amount).toLocaleString()} <small>{send.asset}</small></div>
+            {String(send.asset).startsWith("USDC") && <p className="muted small">{mainnet ? "USDC is a dollar-linked stablecoin on Stellar." : "Practice USDC has no real-world value."}</p>}
+            {send.status === "waiting" && send.expiresAt && <p className="claim-deadline">Claim before {when(send.expiresAt)}</p>}
             {send.note && <p className="claim-note">{send.note}</p>}
 
             {state === "done" || send.status === "claimed" ? (
@@ -318,6 +328,8 @@ export default function ClaimPage() {
                 <p className="claim-done-text">Ask the sender to send it again.</p>
                 <ReceiptActions id={send.id} />
               </div>
+            ) : expired ? (
+              <div className="claim-done"><h2>Claim window expired</h2><p>The sender can reclaim this money. Contact them for a new transfer.</p><ReceiptActions id={send.id} /></div>
             ) : send.status === "waiting" ? (
               <>
                 <p className="claim-step">{emailStep ? "Step 1 of 2 · Confirm your email" : "Step 2 of 2 · Choose where it lands"}</p>
@@ -332,7 +344,7 @@ export default function ClaimPage() {
                     )}
                     {(otpState === "sent" || otpState === "verifying") && (
                       <div className="row">
-                        <input className="input" value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
+                        <input aria-label="Email verification code" className="input" value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
                         <button type="button" className="btn" onClick={verifyOtp} disabled={otpState === "verifying" || otp.trim().length < 6}>Confirm</button>
                       </div>
                     )}
@@ -341,14 +353,14 @@ export default function ClaimPage() {
                 )}
                 {!emailStep && (<>
                 <h2 className="claim-where">Where should it land?</h2>
-                <div className="claim-choices" role="tablist" aria-label="Claim destination">
-                  <button type="button" className={choice === "create" ? "on" : ""} onClick={() => setChoice("create")}>
-                    <b>{savedWallet ? "My Anyway wallet" : "Create my wallet"}</b><span>{savedWallet ? "Already saved on this device." : "No app to install. Easiest."}</span>
+                <div className="claim-choices" role="group" aria-label="Claim destination">
+                  <button type="button" aria-pressed={choice === "create"} className={choice === "create" ? "on" : ""} onClick={() => setChoice("create")}>
+                    <b>{savedWallet ? "My Anyway wallet" : "Create my wallet"}</b><span>{savedWallet ? "Already saved on this device." : "No app to install."}</span>
                   </button>
-                  <button type="button" className={choice === "connect" ? "on" : ""} onClick={() => setChoice("connect")}>
+                  <button type="button" aria-pressed={choice === "connect"} className={choice === "connect" ? "on" : ""} onClick={() => setChoice("connect")}>
                     <b>I have a wallet</b><span>Connect it here.</span>
                   </button>
-                  <button type="button" className={choice === "paste" ? "on" : ""} onClick={() => setChoice("paste")}>
+                  <button type="button" aria-pressed={choice === "paste"} className={choice === "paste" ? "on" : ""} onClick={() => setChoice("paste")}>
                     <b>Paste address</b><span>An address you own.</span>
                   </button>
                 </div>
@@ -357,7 +369,7 @@ export default function ClaimPage() {
                   <div className="claim-panel">
                     {!created && !savedWallet && (
                       <>
-                        <p>Created on this device. Ready to receive {send.asset}.</p>
+                        <p>Create a wallet on this device to receive {send.asset}.</p>
                         <label className="consent-row">
                           <input type="checkbox" checked={promo} onChange={(e) => setPromo(e.target.checked)} />
                           <span>Email me Anyway product updates and offers.</span>
@@ -392,14 +404,14 @@ export default function ClaimPage() {
 
                 {choice === "paste" && (
                   <div className="claim-panel">
-                    <label>Your wallet address</label>
-                    <input className="input" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="G..." autoComplete="off" />
+                    <label htmlFor="claim-wallet-address">Your wallet address</label>
+                    <input id="claim-wallet-address" className="input" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="G..." autoComplete="off" />
                     <p className="muted small">Only an address you control.</p>
                   </div>
                 )}
 
                 </>)}
-                {!emailStep && <button className="btn claim-btn" onClick={claim} disabled={!canClaim || state === "claiming"}>
+                {!emailStep && <button className="btn claim-btn" onClick={claim} disabled={!canClaim || expired || state === "claiming"}>
                   {state === "claiming" ? "Claiming into your wallet..." : `Claim ${Number(send.amount).toLocaleString()} ${send.asset}`}
                 </button>}
               </>
@@ -414,14 +426,14 @@ export default function ClaimPage() {
                 label={state === "claiming" ? "Claiming on Stellar" : state === "creating" ? "Creating your wallet" : undefined}
               />
             )}
-            {send.status === "waiting" && state !== "done" && (
+            {send.status === "waiting" && !expired && state !== "done" && (
               <details className="disclose claim-howto">
                 <summary>How to claim</summary>
                 <div className="disclose-body">
                   <p>1. Confirm your email with the code we send you.</p>
                   <p>2. Choose where the money lands. Creating a wallet here is easiest.</p>
                   <p>3. Tap Claim. The money goes into that wallet.</p>
-                  <small>Claim before {when(send.expiresAt)}. If nobody claims it, the money returns to the sender. Keep this link private: anyone with the full link and the email code can claim. Setup reserve is covered in XLM by the sponsor, so you buy no XLM.</small>
+                  <small>Claim before {when(send.expiresAt)}. After expiry, the sender can reclaim it. Keep the link and code private. Setup reserves may be sponsored when funding is available.</small>
                   <button type="button" className="btn-link" onClick={() => setHowToOpen(true)}>Show me step by step</button>
                 </div>
               </details>
@@ -429,7 +441,7 @@ export default function ClaimPage() {
           </>
         )}
       </main>
-      {send?.status === "waiting" && state !== "done" && (
+      {send?.status === "waiting" && !expired && state !== "done" && (
         <HowTo
           id="claim"
           title="How to claim"
@@ -438,7 +450,7 @@ export default function ClaimPage() {
           steps={[
             { heading: "Confirm your email", text: "Tap Email me a code, then type the 6-digit code from your inbox. This proves the money is yours." },
             { heading: "Choose where it lands", text: "Create a wallet here if you do not have one. It takes seconds and needs no app install. Or connect a wallet you already use." },
-            { heading: "Tap Claim", text: "The money goes into that wallet. If you do not claim in time, it returns to the sender." },
+            { heading: "Tap Claim", text: "The money goes into that wallet. If you do not claim in time, the sender can reclaim it." },
           ]}
         />
       )}

@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { useDialogFocus } from "./dialog-focus";
 
 // First-time guide: one short step per screen, Next or Skip. Details live
 // here and behind "How to" links, not packed onto the working screens.
@@ -15,9 +16,7 @@ export function HowTo({ id, title, steps, forceOpen, onClose }: {
 
   useEffect(() => {
     if (forceOpen) { setOpen(true); setStep(0); return; }
-    try {
-      if (!localStorage.getItem(`anyway-howto-${id}`)) setOpen(true);
-    } catch {}
+    setOpen(false);
   }, [id, forceOpen]);
 
   function close() {
@@ -26,11 +25,12 @@ export function HowTo({ id, title, steps, forceOpen, onClose }: {
     onClose?.();
   }
 
+  const dialog = useDialogFocus(open, close);
   if (!open) return null;
   const current = steps[step];
   const last = step === steps.length - 1;
   return (
-    <div className="approval-scrim" role="dialog" aria-modal="true" aria-label={title}>
+    <div ref={dialog as any} tabIndex={-1} className="approval-scrim" role="dialog" aria-modal="true" aria-label={title}>
       <section className="approval-sheet howto-sheet">
         <div className="onboarding-progress" aria-hidden="true">
           {steps.map((_, index) => <span key={index} className={index <= step ? "on" : ""} />)}

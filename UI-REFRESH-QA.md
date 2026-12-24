@@ -1,0 +1,30 @@
+# Anyway UI refresh: release review
+
+24 December 2026. Implementation is for review on a separate branch; it is not a production deployment.
+
+## What changed
+
+- Wallet-first public navigation; factual example only, no fake interactive demo or automatic walkthrough. Pricing is planned, not active billing.
+- Neutral financial surfaces with Anyway yellow reserved for key actions, consistent type, control spacing, forms, responsive navigation, dark theme and accessibility. No change to the official logo.
+- Both send entry points use the same amount/recipient rules and a pre-approval review of the exact asset, amount, recipient, network, route, fee and (if applicable) locked reserve/deadline. No pre-filled amount, hidden extra cash-out amount or automatic transfer. Transaction signing still happens in the wallet.
+- Claim steps keep email verification, creation/connection/paste choices and receipts. Expired claims are not described as refunds that already happened. Old claim links remain compatible; new packed data uses UTF-8.
+- Home, Activity and developer reports are scoped to the selected Stellar network. Account actions are separated from transfer rows; repeated transaction events are deduplicated. Receivers use per-asset totals, not a sum of XLM plus USDC.
+- Developer dashboard, keys, settings, webhooks, docs and pricing use succinct task-led labels. API-key creation/revocation still requires owner authorization; revoke gets an explicit confirmation. SDK examples distinguish checking, signing/submitting and recording.
+- Removed inactive cash-out controls from current UI. Cash-out remains roadmap only. Earlier launch notes/checklists describe prior versions, not this refresh.
+
+## Local verification
+
+Commands: `npm run lint`, `npm test` (19 unit tests), `npm run build`, `git diff --check`. All passed before publishing. Browser runner: `scripts/browser-qa.mjs`; use local production build only. Test accounts are generated fresh, and all API/Horizon requests are intercepted. No real email, on-chain transaction, provider, database or private wallet was used.
+
+The responsive matrix covers 22 route/state combinations × nine widths (320, 360, 390, 414, 768, 1024, 1280, 1440, 1920 px) × light/dark = 396 rendered page-level overflow checks, covering public pages, signed-in wallet tabs, standalone send, open/expired claim, existing/missing receipt and all developer pages. Local Chromium; tables/code may scroll within their own container. Screenshot checks of landing, wallet home, wallet send, claim and developer overview at 390/1440 in light and dark; no screenshots contain real user data.
+
+Interactive verified fixture cases: correct/incorrect recipient email and empty amount, pre-approval review and edit, declined wallet approval, direct and claimable transfer records, standalone direct send, unsuccessful email with claim link fallback, incorrect and valid claim OTP and paste destination, expired claim, swap quote and approval, key create/reveal/hide/revoke incl. cancel, receiver network scope, wallet mobile menu/receive, developer and docs menu plus keyboard dismissal, not-found receipt. A separate isolated auth run verified sign-in, create/connect/import entry screens, local creation, PIN setup, sign-out and reopening the saved device wallet. Across the final layout/flow run and focused auth rerun, 12 interactive test groups passed and no uncaught page errors occurred.
+
+## Not a production certification
+
+Before merging or deploying:
+- Test real Testnet payments, sponsored claim/reserve, cancellation/reclaim, retries/uncertain submissions and record reconciliation against Stellar and the production-like data store; verify actual inbox delivery, OTP, backup restore and webhooks with owned accounts.
+- Test device passkeys and PIN/backup recovery, import, Varial, xBull, LOBSTR and WalletConnect on supported physical Android/iOS and desktop environments. Mocked signing verifies frontend flow, not external wallet compatibility.
+- Inspect preview at zoom/landscape, with keyboard, screen reader and reduced motion. Fix any remaining accessibility issues.
+- Verify legal, support, billing, launch and sponsor gates. Existing client-side protections cannot guarantee preventing all duplicate transfers across reloads; reconcile ambiguous transactions before retrying.
+- No real funds moved or production release authorized here.

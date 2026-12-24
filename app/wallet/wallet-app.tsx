@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useToast } from "../toast";
 import { FlowStatus, type FlowStage } from "../feedback";
 import { recordSendWithRetry, plainSendError } from "../send-record";
@@ -21,25 +21,31 @@ import { AmountHint } from "../amount-hint";
 import { ClaimShareActions } from "../claim-share";
 import { ReceiptActions } from "../receipt-actions";
 import { HowTo } from "../how-to";
+import { prepareTransfer, transferKey, type PreparedTransfer } from "../transfer-review";
+import { useDialogFocus } from "../dialog-focus";
+import { TransferReviewCard } from "../transfer-review-card";
+import { validTransferAmount, validRecipient } from "../../lib/transfer-rules.mjs";
 
 export default function WalletApp() {
   const { wallet, kind, displayName, connect, disconnect } = useWallet();
   const { mode } = useMode();
   const live = mode === "live";
-  const { sends, refresh: refreshSends } = useSends();
-  const { activity, refreshActivity } = useActivity(sends);
+  const { sends, state: sendsState, refresh: refreshSends } = useSends();
+  const { activity, accountActivity, activityState, refreshActivity } = useActivity(sends);
   const [balances, setBalances] = useState<any>(null);
+  const [balanceError, setBalanceError] = useState(false);
   const [qr, setQr] = useState("");
   const toast = useToast();
   const setMessage = (text: string) => { if (text) toast(text, /fail|error|not valid|could not|wrong/i.test(text) ? "err" : "info"); };
   const [importSecret, setImportSecret] = useState("");
   const [saved, setSaved] = useState<any>(null);
-  const [amount, setAmount] = useState("10");
+  const [amount, setAmount] = useState("");
   const [asset, setAsset] = useState("USDC");
   const [contact, setContact] = useState("");
   const [confirmContact, setConfirmContact] = useState("");
-  const [coverCashOut, setCoverCashOut] = useState(false);
-  const [cashOutCover, setCashOutCover] = useState("1");
+  const [expiry, setExpiry] = useState("10080");
+  const [review, setReview] = useState<PreparedTransfer | null>(null);
+  const [selection, setSelection] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState("home");
   const [claimLink, setClaimLink] = useState("");
@@ -51,6 +57,7 @@ export default function WalletApp() {
   const [swapReceipt, setSwapReceipt] = useState("");
   const [sentKey, setSentKey] = useState("");
   const [actionsOpen, setActionsOpen] = useState(false);
+  const actionsDialog = useDialogFocus(actionsOpen, () => setActionsOpen(false));
   const [revealedSecret, setRevealedSecret] = useState("");
   const [revealUnderstood, setRevealUnderstood] = useState(false);
   const [signinEmail, setSigninEmail] = useState("");
@@ -69,8 +76,9 @@ export default function WalletApp() {
   const [createPromo, setCreatePromo] = useState(false);
   const [backupStatus, setBackupStatus] = useState<any>(null);
   const [swapFrom, setSwapFrom] = useState("USDC");
-  const [swapAmount, setSwapAmount] = useState("10");
+  const [swapAmount, setSwapAmount] = useState("");
   const [swapQuote, setSwapQuote] = useState<any>(null);
+  const [uncertainSwap, setUncertainSwap] = useState("");
   const [sendHowToOpen, setSendHowToOpen] = useState(false);
   const [slippage, setSlippage] = useState(1);
   const swapTo = swapFrom === "USDC" ? "XLM" : "USDC";
@@ -80,10 +88,12 @@ export default function WalletApp() {
   }, []);
   useEffect(() => { setBackupDone(Boolean(wallet && localStorage.getItem(`anyway-backup-done:${wallet}`))); }, [wallet]);
   useEffect(() => {
-    if (wallet && localStorage.getItem("anyway-onboarding-pending") && !localStorage.getItem("anyway-onboarding-done")) setShowSurvey(true);
     if (wallet) fetch("/api/wallet-link", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "backup-status", publicKey: wallet }) }).then((r) => r.json()).then(setBackupStatus).catch(() => {});
   }, [wallet]);
-  useEffect(() => { const t = new URLSearchParams(window.location.search).get("tab"); if (t && ["home","send","receive","swap","activity","more"].includes(t)) setTab(t); }, []);
+  useEffect(() => {
+    const sync = () => { const t = new URLSearchParams(window.location.search).get("tab"); setTab(t && ["home","send","receive","swap","activity","more"].includes(t) ? t : "home"); };
+    sync(); window.addEventListener("popstate", sync); return () => window.removeEventListener("popstate", sync);
+  }, []);
   useEffect(() => {
     const onReturn = () => {
       if (document.visibilityState !== "visible") return;
@@ -97,7 +107,12 @@ export default function WalletApp() {
     window.addEventListener("focus", onReturn);
     return () => { document.removeEventListener("visibilitychange", onReturn); window.removeEventListener("focus", onReturn); };
   }, [toast]);
-  const go = (next: string) => { setActionsOpen(false); setTab(next); window.history.replaceState(null, "", next === "home" ? "/wallet" : `/wallet?tab=${next}`); window.scrollTo({ top: 0 }); };
+  const go = (next: string) => {
+    if (busy) return; setActionsOpen(false); setReview(null); setSelection(null);
+    if (tab === next) return; setTab(next);
+    window.history.pushState(null, "", next === "home" ? "/wallet" : `/wallet?tab=${next}`);
+    window.scrollTo({ top: 0 });
+  };
   const rememberEntry = (choice: "create" | "connect" | "developer") => {
     localStorage.setItem("anyway-entry-choice", choice);
     if (choice === "developer") localStorage.setItem("anyway-developer", "yes");
@@ -128,8 +143,12 @@ export default function WalletApp() {
     recordActivity({ wallet: saved.publicKey, kind: "wallet", title: "Signed in", detail: "Opened the Anyway wallet saved on this device", network: live ? "mainnet" : "testnet" });
   };
 
+  const balanceVersion = useRef(0);
   async function refresh() {
+    const version = ++balanceVersion.current;
+    const current = () => version === balanceVersion.current;
     const found = await savedBrowserWallet().catch(() => null);
+    if (!current()) return;
     setSaved(found);
     setSavedChecked(true);
     // A wallet created in the claim flow lives in this browser. Coming to
@@ -138,8 +157,11 @@ export default function WalletApp() {
     if (!wallet && found?.publicKey && !localStorage.getItem("anyway-signed-out")) {
       connect(found.publicKey, "browser");
     }
-    if (!wallet) { setBalances(null); setQr(""); return; }
-    setQr(await QRCode.toDataURL(wallet, { width: 220, margin: 1 }).catch(() => ""));
+    if (!wallet) { setBalances(null); setBalanceError(false); setQr(""); return; }
+    setBalanceError(false);
+    const code = await QRCode.toDataURL(wallet, { width: 220, margin: 1 }).catch(() => "");
+    if (!current()) return;
+    setQr(code);
     try {
       const horizon = new StellarSdk.Horizon.Server(live ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
       const account: any = await horizon.loadAccount(wallet);
@@ -148,7 +170,7 @@ export default function WalletApp() {
       const xlm = account.balances.find((b: any) => b.asset_type === "native");
       // XLM locked as reserve cannot move, so Max uses what is spendable.
       const reserve = (2 + (account.subentry_count || 0) + (account.num_sponsoring || 0) - (account.num_sponsored || 0)) * 0.5;
-      const xlmSpendable = Math.max(0, Number(xlm?.balance || 0) - reserve - 0.01);
+      const xlmSpendable = Math.max(0, Number(xlm?.balance || 0) - Number(xlm?.selling_liabilities || 0) - reserve - 0.01);
       // Price XLM in dollars from the Stellar exchange itself, so the
       // total balance is USDC plus what the XLM is worth right now.
       let xlmUsd: number | null = null;
@@ -158,12 +180,15 @@ export default function WalletApp() {
         if (best) xlmUsd = Number(best.destination_amount) / 10;
       } catch {}
       const otherUsdc = account.balances.some((b: any) => b.asset_code === "USDC" && b.asset_issuer !== issuer && Number(b.balance) > 0);
+      if (!current()) return;
       setBalances({ exists: true, usdc: usdc?.balance || "0", xlm: xlm?.balance || "0", trustline: Boolean(usdc), xlmUsd, xlmSpendable, otherUsdc });
-    } catch {
-      setBalances({ exists: false, usdc: "0", xlm: "0", trustline: false, xlmUsd: null, xlmSpendable: 0 });
+    } catch (error: any) {
+      if (!current()) return;
+      if (error?.response?.status === 404) setBalances({ exists: false, usdc: "0", xlm: "0", trustline: false, xlmUsd: null, xlmSpendable: 0 });
+      else { setBalances(null); setBalanceError(true); }
     }
   }
-  useEffect(() => { refresh(); }, [wallet, live]);
+  useEffect(() => { setBalances(null); setReview(null); setSwapQuote(null); setBalanceError(false); refresh(); return () => { balanceVersion.current++; }; }, [wallet, live]);
 
   async function createWallet() {
     setBusy(true); setMessage("");
@@ -185,7 +210,6 @@ export default function WalletApp() {
         fetch("/api/users", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, publicKey: made.publicKey, consentPromo: createPromo, consentSource: "wallet-create", survey: {} }) }).catch(() => {});
       }
       localStorage.setItem("anyway-onboarding-pending", "1");
-      setShowSurvey(true);
       setMessage(email.includes("@") ? "Wallet created. Confirm your email in More to save your encrypted backup." : "Wallet created on this device. Link your email in More to save your encrypted backup.");
     } catch (e: any) { setMessage(e?.message || "Could not create wallet."); }
     setBusy(false);
@@ -249,72 +273,32 @@ export default function WalletApp() {
     setBusy(false);
   }
 
-  async function sendMoney() {
-    if (!wallet) return;
-    setBusy(true); setMessage(""); setLastClaimLink(""); setStage("checking"); setStageMessage("Checking the receiver and your balance.");
+  const transferInput = {wallet, mode, asset, amount, contact, confirmation: confirmContact, expiry};
+  const draftKey = transferKey(transferInput);
+  useEffect(() => { setReview(null); }, [draftKey]);
+
+  async function reviewMoney() {
+    if (busy || !wallet) return;
+    setBusy(true); setStage("checking"); setStageMessage("Checking recipient, balance and fees.");
+    setLastClaimLink(""); setLastReceipt("");
     try {
-      const passphrase = live ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
-      const horizon = new StellarSdk.Horizon.Server(live ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
-      const issuer = live ? CIRCLE_USDC_ISSUER : (await (await fetch("/api/sends")).json()).issuer;
-      const assetObj = asset === "XLM" ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", issuer);
-      const isAddress = /^G[A-Z2-7]{55}$/.test(contact);
-      const claimKeys = isAddress ? null : StellarSdk.Keypair.random();
-      const destination = isAddress ? contact : claimKeys!.publicKey();
-      let ready = false;
-      if (isAddress) {
-        try {
-          const account: any = await horizon.loadAccount(destination);
-          ready = asset === "XLM" || account.balances.some((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
-        } catch { ready = false; }
-      }
-      const cover = coverCashOut ? Math.max(0, Number(cashOutCover) || 0) : 0;
-      const sendAmount = (Number(amount) + cover).toFixed(7).replace(/\.?0+$/, "");
-      const source = await horizon.loadAccount(wallet);
-      const held = asset === "XLM"
-        ? source.balances.find((b: any) => b.asset_type === "native")
-        : source.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
-      if (asset === "USDC" && !held) throw new Error(live
-        ? "This wallet cannot hold dollars yet. Tap Make ready to receive dollars first. Nothing was sent."
-        : "This wallet cannot hold practice dollars yet. Tap Get practice dollars and we set it up. Nothing was sent.");
-      if (!held || Number(held.balance) < Number(sendAmount)) throw new Error(live
-        ? `Not enough ${asset} in this wallet. You have ${held?.balance || "0"} ${asset}. Nothing was sent.`
-        : `Not enough practice ${asset} in this wallet. You have ${held?.balance || "0"} ${asset}.${asset === "USDC" ? " Tap Get practice dollars below." : ""} Nothing was sent.`);
-      const xlmHeld = Number(source.balances.find((b: any) => b.asset_type === "native")?.balance || 0);
-      const reserve = (2 + (source.subentry_count || 0) + (source.num_sponsoring || 0) - (source.num_sponsored || 0)) * 0.5;
-      if (asset === "XLM" && Number(sendAmount) > Math.max(0, xlmHeld - reserve - 0.01)) {
-        throw new Error(`You can send up to ${Math.max(0, xlmHeld - reserve - 0.01).toFixed(2)} XLM. The rest stays locked as your wallet reserve. Nothing was sent.`);
-      }
-      // Waiting money locks a small XLM reserve. Sponsor cover pays that
-      // reserve and the network fee in XLM, even when sending USDC, so a
-      // sender with dollars but no XLM can still send.
-      let sponsorCover: string | null = null;
-      if (!ready) {
-        const status = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "status", network: live ? "mainnet" : "testnet" }) }).then((r) => r.json()).catch(() => null);
-        if (status?.available && status?.sponsor) sponsorCover = status.sponsor;
-        else if (xlmHeld - reserve < 0.51) {
-          throw new Error(live
-            ? "This wallet needs about 0.5 XLM free to hold waiting money, and setup cover is low right now. Add a little XLM, then try again. Nothing was sent."
-            : "This wallet needs about 0.5 practice XLM free to hold waiting money. Tap Get practice dollars, then try again. Nothing was sent.");
-        }
-      }
-      const expiresAt = new Date(Date.now() + 7 * 864e5);
-      const builder = new StellarSdk.TransactionBuilder(source, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase });
-      if (ready) builder.addOperation(StellarSdk.Operation.payment({ destination, asset: assetObj, amount: sendAmount }));
-      else {
-        if (sponsorCover) builder.addOperation(StellarSdk.Operation.beginSponsoringFutureReserves({ sponsoredId: wallet, source: sponsorCover }));
-        builder.addOperation(StellarSdk.Operation.createClaimableBalance({
-          asset: assetObj, amount: sendAmount,
-          claimants: [
-            new StellarSdk.Claimant(destination, StellarSdk.Claimant.predicateBeforeAbsoluteTime(String(Math.floor(expiresAt.getTime() / 1000)))),
-            new StellarSdk.Claimant(wallet, StellarSdk.Claimant.predicateNot(StellarSdk.Claimant.predicateBeforeAbsoluteTime(String(Math.floor(expiresAt.getTime() / 1000))))),
-          ],
-        }));
-        if (sponsorCover) builder.addOperation(StellarSdk.Operation.endSponsoringFutureReserves({ source: wallet }));
-      }
-      const tx = builder.setTimeout(900).build();
-      const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve ${amount} ${asset} in ${displayName}.` : next === "approved" ? "Approved. Sending now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
+      const prepared = await prepareTransfer(transferInput);
+      setReview(prepared); setStage("idle"); setStageMessage("");
+    } catch (e: any) { setStage("failed"); setStageMessage(e?.message || "Could not prepare transfer."); }
+    finally { setBusy(false); }
+  }
+
+  async function sendMoney() {
+    if (!review || busy || review.key !== draftKey) return;
+    if (Date.now() - review.preparedAt > 120000) { setReview(null); setStage("failed"); setStageMessage("Review expired. Review the transfer again."); return; }
+    const { passphrase, horizon, issuer, destination, claimKeys, ready, sponsorCover, expiresAt, tx, amount: sendAmount } = review;
+    let submitted = false;
+    setBusy(true); setStage("opening"); setStageMessage("Approve the reviewed transfer.");
+    try {
+      const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve ${sendAmount} ${asset} in ${displayName}.` : next === "approved" ? "Approved. Sending now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
       setStage("sending"); setStageMessage("Your approval is in. Sending on Stellar.");
       let result: any;
+      submitted = true;
       if (sponsorCover) {
         const covered = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit-sponsored", xdr: signed, network: live ? "mainnet" : "testnet" }) });
         const coveredData = await covered.json();
@@ -327,15 +311,15 @@ export default function WalletApp() {
       if (!ready) { try { balanceId = StellarSdk.getClaimableBalanceIdFromResult(StellarSdk.xdr.TransactionResult.fromXdr(result.result_xdr, "base64"), sponsorCover ? 1 : 0); } catch {} }
       const send = {
         id: Math.random().toString(36).slice(2, 10), amount: sendAmount, asset, issuer: asset === "XLM" ? "native" : issuer,
-        destination, contact, note: cover ? `Includes ${cover} ${asset} toward receiver cash-out fee (estimate).` : "", route: ready ? "direct" : "claimable", status: ready ? "landed" : "waiting",
+        destination, contact, note: "", route: ready ? "direct" : "claimable", status: ready ? "landed" : "waiting",
         createdAt: new Date().toISOString(), expiresAt: expiresAt.toISOString(), createTx: result.hash, balanceId,
         network: live ? "mainnet" : "testnet", sender: wallet,
       };
-      const packed = btoa(JSON.stringify(send)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      const packed = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(send)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
       const claimToken = claimKeys ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : "";
       const claimLink = claimKeys ? `/claim/${send.id}#${claimToken}.${packed}` : `/claim/${send.id}#.${packed}`;
       const recorded = await recordSendWithRetry({ record: send, claimLink, escrowSecret: claimKeys?.secret(), claimToken });
-      setSentKey(`${asset}|${amount}|${contact}|${coverCashOut}|${cashOutCover}`);
+      setSentKey(draftKey); setReview(null);
       setStage("done");
       setLastReceipt(send.id);
       if (!ready) { setLastClaimLink(`${window.location.origin}${claimLink}`); setLastClaim({ email: contact, amount: sendAmount, asset }); } else { setLastClaimLink(""); setLastClaim(null); }
@@ -348,8 +332,13 @@ export default function WalletApp() {
             : "Sent. Copy the claim link below and send it to them yourself. Do not send the money again.");
       if (ready) { setContact(""); setConfirmContact(""); }
       await refresh(); refreshSends(); refreshActivity();
-    } catch (e: any) { setStage("failed"); setStageMessage(plainSendError(e, asset)); }
-    setBusy(false);
+    } catch (e: any) {
+      setReview(null); setStage("failed");
+      if (submitted && !e?.response?.data?.extras?.result_codes) {
+        setSentKey(draftKey);
+        setStageMessage("Submission status is uncertain. Check Activity and your wallet before sending again.");
+      } else setStageMessage(plainSendError(e, asset));
+    } finally { setBusy(false); }
   }
 
   async function swapAssets() {
@@ -360,8 +349,8 @@ export default function WalletApp() {
 
   async function getSwapQuote() {
     if (!wallet) return null;
-    const amount = Number(swapAmount);
-    if (!Number.isFinite(amount) || amount <= 0) { setMessage("Enter an amount bigger than zero."); return null; }
+    if (uncertainSwap === JSON.stringify([wallet, mode, swapFrom, swapAmount])) { setMessage("Check Activity before repeating this swap."); return null; }
+    if (!validTransferAmount(swapAmount)) { setMessage("Enter an amount bigger than zero."); return null; }
     setBusy(true); setMessage(""); setStage("checking"); setStageMessage("Checking the Stellar exchange price.");
     try {
       const { issuer, from, to } = await swapAssets();
@@ -385,17 +374,16 @@ export default function WalletApp() {
 
   async function doSwap() {
     if (!wallet) return;
-    const quote = swapQuote && swapQuote.from === swapFrom && swapQuote.amount === swapAmount ? swapQuote : await getSwapQuote();
-    if (!quote) return;
+    const quote = swapQuote && swapQuote.from === swapFrom && swapQuote.amount === swapAmount && Date.now() - swapQuote.at < 120000 ? swapQuote : null;
+    if (!quote) { setSwapQuote(null); setStage("failed"); setStageMessage("Quote expired. Get a fresh quote."); return; }
     setBusy(true); setMessage(""); setStage("checking"); setStageMessage("Preparing your swap.");
+    let submitted = false;
     try {
       const passphrase = live ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
       const horizon = new StellarSdk.Horizon.Server(live ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
       const make = (code: string) => code === "XLM" ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", quote.issuer);
       const path = quote.path.map((item: any) => item.asset_type === "native" ? StellarSdk.Asset.native() : new StellarSdk.Asset(item.asset_code, item.asset_issuer));
       const least = (Number(quote.receive) * (1 - slippage / 100)).toFixed(7);
-      const cover = coverCashOut ? Math.max(0, Number(cashOutCover) || 0) : 0;
-      const sendAmount = (Number(amount) + cover).toFixed(7).replace(/\.?0+$/, "");
       const source = await horizon.loadAccount(wallet);
       const tx = new StellarSdk.TransactionBuilder(source, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
         .addOperation(StellarSdk.Operation.pathPaymentStrictSend({
@@ -405,24 +393,31 @@ export default function WalletApp() {
         .setTimeout(180).build();
       const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve the swap in ${displayName}.` : next === "approved" ? "Approved. Swapping now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
       setStage("sending"); setStageMessage("Your approval is in. Swapping on Stellar.");
+      submitted = true;
       const swapResult: any = await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signed, passphrase));
-      recordActivity({ wallet, kind: "swap", title: "Swapped", detail: `${quote.amount} ${quote.from} to ${money(Number(quote.receive))} ${quote.to}`, amount: quote.receive, asset: quote.to, network: live ? "mainnet" : "testnet", txHash: swapResult.hash });
+      let actual: string | undefined;
+      try {
+        const operations: any = await horizon.operations().forTransaction(swapResult.hash).call();
+        actual = operations.records?.find((op: any) => op.type === "path_payment_strict_send")?.amount;
+      } catch {}
+      if (actual) recordActivity({ wallet, kind: "swap", title: "Swapped", detail: `${quote.amount} ${quote.from} to ${actual} ${quote.to}`, amount: actual, asset: quote.to, network: live ? "mainnet" : "testnet", txHash: swapResult.hash });
       setSwapQuote(null);
       setSwapReceipt(`tx-${swapResult.hash}${live ? "?n=mainnet" : ""}`);
       setStage("done"); setStageMessage(`Swapped ${quote.amount} ${quote.from} for ${quote.to}.`);
       setMessage(`Swap done. ${quote.to} is in your wallet.`);
       toast("Swap done.", "ok");
       await refresh(); refreshActivity();
-    } catch (e: any) { setStage("failed"); setStageMessage(e?.message || "Swap failed."); setMessage(e?.message || "Swap failed."); }
+    } catch (e: any) {
+      setStage("failed"); setSwapQuote(null);
+      if (submitted && !e?.response?.data?.extras?.result_codes) {
+        setUncertainSwap(JSON.stringify([wallet, mode, swapFrom, swapAmount]));
+        setStageMessage("Submission status is uncertain. Check Activity before swapping again.");
+      } else { setStageMessage(e?.message || "Swap failed."); setMessage(e?.message || "Swap failed."); }
+    }
     setBusy(false);
   }
 
-  useEffect(() => {
-    if (tab !== "swap" || !wallet || swapQuote || busy) return;
-    const timer = setTimeout(() => { getSwapQuote(); }, 600);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, wallet, swapFrom, swapAmount, mode]);
+
 
   async function revealPrivateKey() {
     if (!revealUnderstood) { setMessage("Tick the warning first so you know what revealing this key means."); return; }
@@ -570,7 +565,11 @@ export default function WalletApp() {
   const openClaim = () => {
     const value = claimLink.trim();
     if (!value) return;
-    try { const url = new URL(value, window.location.origin); recordActivity({ wallet, kind: "claim", title: "Claim link opened", detail: "Opened from Receive", status: "waiting", network: live ? "mainnet" : "testnet" }); window.location.href = url.pathname + url.hash; }
+    try {
+      const url = new URL(value, window.location.origin);
+      if (![window.location.origin, "https://anyway.treshtech.dev", "https://sendanyway.treshtech.dev"].includes(url.origin) || !/^\/claim\/[A-Za-z0-9_-]{6,40}$/.test(url.pathname) || !url.hash) throw new Error("Invalid claim link");
+      window.location.href = url.pathname + url.hash;
+    }
     catch { setMessage("That claim link does not look right. Paste the full link from your email."); }
   };
 
@@ -578,7 +577,7 @@ export default function WalletApp() {
                 <div className="auth-card">
                   {!saved?.publicKey && <span className="auth-card-label">Email address</span>}
                   <input className="input" type="email" value={signinEmail} onChange={(e) => setSigninEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
-                  <small>We email you a code. Your PIN opens your backup.</small>
+                  <small>We email you a code. An encrypted backup and its PIN restore your wallet.</small>
                   {signinState === "sent" || signinState === "verifying" ? (
                     <div className="row">
                       <input className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
@@ -596,11 +595,9 @@ export default function WalletApp() {
       {wallet && <aside className="wallet-side">
         <Link href="/" className="wallet-brand"><LogoMark /><span>Anyway Wallet</span></Link>
         <nav aria-label="Wallet">
-          {tabs.map((item) => { const Icon = item.icon; return <button key={item.id} type="button" className={tab === item.id ? "on" : ""} onClick={() => go(item.id)}><Icon size={21} weight="duotone" /><span>{item.name}</span>{item.id === "activity" && waiting.length > 0 && <em>{waiting.length}</em>}</button>; })}
+          {tabs.map((item) => { const Icon = item.icon; return <button key={item.id} type="button" aria-current={tab === item.id ? "page" : undefined} className={tab === item.id ? "on" : ""} onClick={() => go(item.id)}><Icon size={21} weight="duotone" /><span>{item.name}</span>{item.id === "activity" && waiting.length > 0 && <em>{waiting.length}</em>}</button>; })}
         </nav>
         <div className="wallet-side-foot">
-          <span className="side-foot-label">Money mode</span>
-          <ModeToggle />
           <Link href="/developers" onClick={() => rememberEntry("developer")}><Code size={19} weight="duotone" /><span>Developers</span></Link>
         </div>
       </aside>}
@@ -608,7 +605,7 @@ export default function WalletApp() {
       <main className="wallet-main">
         <div className="wallet-mini-top">
           <Link href="/" className="wallet-header-brand" aria-label="Anyway home"><LogoMark /><span>Anyway</span></Link>
-          {wallet && <ModePill />}
+          {wallet && <ModePill disabled={busy || Boolean(review)} />}
           {wallet && <button type="button" className="wallet-avatar" aria-label="Wallet options" onClick={() => go("more")}>{wallet.slice(1, 3).toUpperCase()}</button>}
         </div>
 
@@ -659,9 +656,7 @@ export default function WalletApp() {
                     <span>Email me Anyway product updates and offers.</span>
                   </label>
                 </div></details>
-                <div className="auth-alt">
-                  <button type="button" onClick={() => setAuthView("signin")}>Already have a wallet? Sign in</button>
-                </div>
+
               </>
             )}
 
@@ -692,14 +687,16 @@ export default function WalletApp() {
                 <span>{displayName}</span>
                 <button type="button" onClick={() => { navigator.clipboard?.writeText(wallet); setMessage("Wallet address copied."); }}>{short(wallet)} <Copy size={15} weight="bold" /></button>
               </div>
-              <p>Total balance</p>
-              <h1 className="num">{balances ? `$${money(Number(balances.usdc) + (balances.xlmUsd ? Number(balances.xlm) * balances.xlmUsd : 0))}` : "…"} <small>USD</small></h1>
+              <p>{live ? "Estimated balance" : "Practice balance (no real value)"}</p>
+              <h1 className="num">{balances ? (balances.xlmUsd ? money(Number(balances.usdc) + Number(balances.xlm) * balances.xlmUsd) : money(Number(balances.usdc))) : balanceError ? "Unavailable" : "Loading"} <small>{balances ? balances.xlmUsd ? "USDC equivalent" : "USDC" : ""}</small></h1>
+              {balances && !balances.xlmUsd && <small>XLM shown separately below.</small>}
+              {balanceError && <button className="btn-ghost" onClick={refresh}>Retry balance</button>}
                             {balances && !balances.trustline && <button className="wallet-ready-btn" onClick={setupWallet} disabled={busy}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Finishing setup..." : "Opening wallet..." : "Make ready to receive dollars"}</button>}
               {balances && !balances.trustline && <FlowStatus stage={stage} message={stageMessage} label={stage === "sending" ? "Finishing setup" : undefined} />}
               <div className="wallet-actions">
                 <button type="button" onClick={() => go("send")}><span><ArrowUpRight size={23} weight="bold" /></span>Send</button>
                 <button type="button" onClick={() => go("receive")}><span><ArrowDownLeft size={23} weight="bold" /></span>Receive</button>
-                <button type="button" onClick={() => go("activity")}><span><ClockCounterClockwise size={23} weight="bold" /></span>Activity</button>
+
                 <button type="button" onClick={() => go("swap")}><span><ArrowsLeftRight size={23} weight="bold" /></span>Swap</button>
               </div>
             </section>
@@ -708,17 +705,19 @@ export default function WalletApp() {
 
             <section className="wallet-section">
               <div className="wallet-section-head"><h2>Assets</h2><button type="button" onClick={refresh}>Refresh</button></div>
-              <div className="wallet-asset"><span className="asset-coin usdc">$</span><div><b>USDC</b><small>{live ? "Dollars" : "Practice dollars"}</small></div><strong className="num">{balances ? money(Number(balances.usdc)) : "…"}</strong></div>
-              <div className="wallet-asset"><span className="asset-coin xlm">X</span><div><b>XLM</b><small>{balances?.xlmUsd ? `Stellar · ≈ $${money(Number(balances.xlm) * balances.xlmUsd)}` : "Stellar"}</small></div><strong className="num">{balances ? money(Number(balances.xlm)) : "…"}</strong></div>
+              <div className="wallet-asset"><span className="asset-coin usdc">$</span><div><b>USDC</b><small>{live ? "Dollar-linked stablecoin" : "Practice USDC"}</small></div><strong className="num">{balances ? `${money(Number(balances.usdc))} USDC` : balanceError ? "Unavailable" : "Loading"}</strong></div>
+              <div className="wallet-asset"><span className="asset-coin xlm">X</span><div><b>XLM</b><small>{balances?.xlmUsd ? `Stellar · ≈ $${money(Number(balances.xlm) * balances.xlmUsd)}` : "Stellar"}</small></div><strong className="num">{balances ? `${money(Number(balances.xlm))} XLM` : balanceError ? "Unavailable" : "Loading"}</strong></div>
             </section>
 
             <section className="wallet-section">
               <div className="wallet-section-head"><h2>Recent activity</h2><button type="button" onClick={() => go("activity")}>See all</button></div>
-              {activity.length === 0 && <p className="wallet-empty">Nothing yet.</p>}
+              {activityState === "loading" && <div className="skeleton skeleton-row" role="status" aria-label="Loading activity" />}
+              {activityState === "error" && <p className="muted small">Activity may be incomplete. <button className="btn-link" onClick={refreshActivity}>Retry</button></p>}
+              {activity.length === 0 && activityState === "ready" && sendsState === "ready" && <p className="wallet-empty">No transfers yet.</p>}
               {activity.slice(0, 5).map((item) => (
-                <button type="button" key={item.id} className="wallet-activity-row" onClick={() => go("activity")}>
+                <button type="button" key={item.id} className="wallet-activity-row" onClick={() => { go("activity"); setSelection(item.id); }}>
                   <span>{item.kind === "swap" ? <ArrowsLeftRight size={19} weight="bold" /> : item.kind === "receive" || item.kind === "claim" ? <ArrowDownLeft size={19} weight="bold" /> : <ArrowUpRight size={19} weight="bold" />}</span>
-                  <div><b>{item.title}</b><small>{item.detail}</small></div>
+                  <div><b>{item.title}</b><small>{item.detail} · {new Date(item.at).toLocaleDateString()}</small></div>
                   {item.amountText && <strong className="num">{item.amountText}</strong>}
                 </button>
               ))}
@@ -727,38 +726,28 @@ export default function WalletApp() {
         ) : tab === "send" ? (
           <section className="wallet-panel">
             <h1>Send money</h1>
-            <div className="seg wallet-seg">
-              <button type="button" className={asset === "USDC" ? "on" : ""} onClick={() => setAsset("USDC")}>USDC</button>
-              <button type="button" className={asset === "XLM" ? "on" : ""} onClick={() => setAsset("XLM")}>XLM</button>
+            {review ? <TransferReviewCard review={review} busy={busy} onEdit={() => setReview(null)} onConfirm={sendMoney} /> : <>
+            <label htmlFor="send-amount">Amount</label>
+            <div className="seg wallet-seg" role="group" aria-label="Asset">
+              <button type="button" aria-pressed={asset === "USDC"} disabled={busy} className={asset === "USDC" ? "on" : ""} onClick={() => setAsset("USDC")}>USDC</button>
+              <button type="button" aria-pressed={asset === "XLM"} disabled={busy} className={asset === "XLM" ? "on" : ""} onClick={() => setAsset("XLM")}>XLM</button>
             </div>
-            <label>Amount</label>
-            <input className="input amount-input num" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
-            <AmountHint
-              balance={balances ? Number(asset === "USDC" ? balances.usdc : balances.xlm) : null}
-              maxValue={balances ? (asset === "USDC" ? Number(balances.usdc) : balances.xlmSpendable ?? 0) : null}
-              asset={asset}
-              value={amount}
-              onMax={setAmount}
-            />
-            <label>Who are you sending to?</label>
-            <input className="input" value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Email or wallet address" />
+            <input id="send-amount" className="input amount-input num" placeholder="0.00" value={amount} disabled={busy} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
+            <AmountHint balance={balances ? Number(asset === "USDC" ? balances.usdc : balances.xlm) : null} maxValue={busy || !balances ? null : asset === "USDC" ? Number(balances.usdc) : balances.xlmSpendable ?? 0} asset={asset} value={amount} onMax={setAmount} />
+            <label htmlFor="send-recipient">Recipient</label>
+            <input id="send-recipient" className="input" value={contact} disabled={busy} onChange={(e) => setContact(e.target.value)} placeholder="Email or wallet address" autoComplete="off" />
             {contact.includes("@") && <>
-              <p className="muted small">Check this email twice. The wrong inbox can claim.</p>
-              <label>Type email again</label>
-              <input className="input" value={confirmContact} onChange={(e) => setConfirmContact(e.target.value)} placeholder="ada@example.com" />
+              <label htmlFor="send-confirm">Confirm recipient email</label>
+              <input id="send-confirm" className="input" type="email" value={confirmContact} disabled={busy} onChange={(e) => setConfirmContact(e.target.value)} placeholder="Re-enter email" autoComplete="off" />
+              <p className="muted small">Check the email. The wrong inbox can claim.</p>
             </>}
-            <details className="disclose"><summary>More options</summary><div className="disclose-body">
-              <label className="reveal-check"><input type="checkbox" checked={coverCashOut} onChange={(e) => setCoverCashOut(e.target.checked)} /> Cover their cash-out fee</label>
-              {coverCashOut && <><label>Extra amount (estimate)</label><input className="input amount-input num" value={cashOutCover} onChange={(e) => setCashOutCover(e.target.value)} inputMode="decimal" />
-              <AmountHint
-                balance={balances ? Math.max(0, (asset === "USDC" ? Number(balances.usdc) : balances.xlmSpendable ?? 0) - (Number(amount) || 0)) : null}
-                maxValue={balances ? Math.max(0, (asset === "USDC" ? Number(balances.usdc) : balances.xlmSpendable ?? 0) - (Number(amount) || 0)) : null}
-                asset={asset}
-                value={cashOutCover}
-                onMax={setCashOutCover}
-              /><p className="muted small">Cash out is coming soon. Total {(Number(amount) + Math.max(0, Number(cashOutCover) || 0)).toFixed(2)} {asset}.</p></>}
+            <details className="disclose"><summary>Claim window · {expiry === "2880" ? "48 hours" : expiry === "43200" ? "30 days" : "7 days"}</summary><div className="disclose-body">
+              <label htmlFor="send-expiry">Claim window</label>
+              <select id="send-expiry" className="input" value={expiry} disabled={busy} onChange={(e) => setExpiry(e.target.value)}><option value="2880">48 hours</option><option value="10080">7 days</option><option value="43200">30 days</option></select>
+              <p className="muted small">Applies if the recipient is not ready. You can reclaim after expiry.</p>
             </div></details>
-            <button className="btn wallet-big-btn" onClick={sendMoney} disabled={busy || !contact || sentKey === `${asset}|${amount}|${contact}|${coverCashOut}|${cashOutCover}` || (contact.includes("@") && confirmContact.trim().toLowerCase() !== contact.trim().toLowerCase())}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Sending..." : "Preparing..." : sentKey === `${asset}|${amount}|${contact}|${coverCashOut}|${cashOutCover}` ? "Sent" : "Send anyway"}</button>
+            <button className="btn wallet-big-btn" onClick={reviewMoney} disabled={busy || !validTransferAmount(amount) || !validRecipient(contact, confirmContact) || sentKey === draftKey}>{busy ? "Checking transfer…" : sentKey === draftKey ? "Transfer submitted" : "Review transfer"}</button>
+            </>}
             <FlowStatus stage={stage} message={stageMessage} />
             {stage === "done" && lastReceipt && <ReceiptActions id={lastReceipt} />}
             {lastClaimLink && <ClaimShareActions link={lastClaimLink} email={lastClaim?.email} amount={lastClaim?.amount} asset={lastClaim?.asset} onCopied={() => toast("Claim link copied.", "ok")} />}
@@ -770,8 +759,8 @@ export default function WalletApp() {
             <details className="disclose"><summary>How to send</summary><div className="disclose-body">
               <p>1. Pick USDC or XLM and type the amount.</p>
               <p>2. Type their email or wallet address.</p>
-              <p>3. Tap Send anyway and approve. They get a claim link by email.</p>
-              <small>If they do not claim in 7 days, the money returns to you. Waiting money locks a small XLM reserve; setup cover pays it in XLM where available, even when you send USDC.</small>
+              <p>3. Review the transfer, then approve.</p>
+              <small>After expiry, you can reclaim unclaimed funds. A waiting transfer may lock XLM as a reserve, separate from network fees.</small>
               <button type="button" className="btn-link" onClick={() => setSendHowToOpen(true)}>Show me step by step</button>
             </div></details>
             {tab === "send" && (
@@ -783,7 +772,7 @@ export default function WalletApp() {
                 steps={[
                   { heading: "Amount first", text: "Pick USDC or XLM, then type how much. Your balance and Max sit under the amount." },
                   { heading: "Who gets it?", text: "Type their email or wallet address. Email is fine even if they have no wallet yet." },
-                  { heading: "Send anyway", text: "Tap Send anyway and approve. They get a claim link. Unclaimed money returns to you after 7 days." },
+                  { heading: "Send anyway", text: "Review the transfer and approve in your wallet. The recipient gets a claim link when needed." },
                 ]}
               />
             )}
@@ -794,7 +783,7 @@ export default function WalletApp() {
             <div className="swap-box">
               <label>You pay</label>
               <div className="swap-row">
-                <input className="input amount-input num" value={swapAmount} onChange={(e) => { setSwapAmount(e.target.value); setSwapQuote(null); }} inputMode="decimal" aria-label="Amount you pay" />
+                <input className="input amount-input num" placeholder="0.00" disabled={busy} value={swapAmount} onChange={(e) => { setSwapAmount(e.target.value); setSwapQuote(null); }} inputMode="decimal" aria-label="Amount you pay" />
                 <strong>{swapFrom}</strong>
               </div>
               <AmountHint
@@ -805,21 +794,21 @@ export default function WalletApp() {
                 onMax={(next) => { setSwapAmount(next); setSwapQuote(null); }}
               />
             </div>
-            <button type="button" className="swap-flip" aria-label="Swap direction" onClick={() => { setSwapFrom(swapTo); setSwapQuote(null); }}><ArrowsLeftRight size={21} weight="bold" /></button>
+            <button type="button" className="swap-flip" aria-label="Swap direction" disabled={busy} onClick={() => { setSwapFrom(swapTo); setSwapQuote(null); }}><ArrowsLeftRight size={21} weight="bold" /></button>
             <div className="swap-box">
               <label>You receive about</label>
               <div className="swap-row"><strong className="num swap-receive">{swapQuote ? money(Number(swapQuote.receive)) : "—"}</strong><strong>{swapTo}</strong></div>
               {swapQuote && <small>Least you can receive {money(Number(swapQuote.receive) * (1 - slippage / 100))} {swapTo}</small>}
             </div>
             <details className="disclose"><summary>Price settings · {slippage}%</summary><div className="disclose-body">
-              <label>Price can move by</label>
+              <label>Maximum price change (slippage)</label>
               <div className="seg wallet-seg">
                 {[0.5, 1, 2].map((value) => <button key={value} type="button" className={slippage === value ? "on" : ""} onClick={() => setSlippage(value)}>{value}%</button>)}
               </div>
               <p className="muted small">Moves more than this and the swap stops. Your money stays put.</p>
             </div></details>
             {balances && !balances.trustline && <button className="btn-ghost" onClick={setupWallet} disabled={busy}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : "Opening wallet..." : "Make ready to receive dollars first"}</button>}
-            <button className="btn wallet-big-btn" onClick={swapQuote ? doSwap : getSwapQuote} disabled={busy || !swapAmount}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : "Checking price..." : swapQuote ? `Swap ${swapFrom} to ${swapTo}` : "Get quote"}</button>
+            <button className="btn wallet-big-btn" onClick={swapQuote ? doSwap : getSwapQuote} disabled={busy || !validTransferAmount(swapAmount)}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : "Checking price..." : swapQuote ? `Swap ${swapFrom} to ${swapTo}` : "Get quote"}</button>
             <FlowStatus stage={stage} message={stageMessage} label={stage === "sending" ? "Swapping on Stellar" : undefined} />
             {stage === "done" && swapReceipt && <ReceiptActions id={swapReceipt} />}
             {swapQuote && <button type="button" className="btn-ghost" onClick={getSwapQuote} disabled={busy}>Refresh quote</button>}
@@ -828,8 +817,9 @@ export default function WalletApp() {
           <section className="wallet-panel wallet-receive">
             <h1>Receive</h1>
             {qr && <img src={qr} alt="Wallet address QR code" width={220} height={220} />}
-            <p className="mono wallet-address">{short(wallet)}</p>
-            <button className="btn wallet-big-btn" onClick={() => { navigator.clipboard?.writeText(wallet); recordActivity({ wallet, kind: "receive", title: "Receive address copied", detail: "Wallet address copied to share", network: live ? "mainnet" : "testnet" }); setMessage("Wallet address copied."); }}>Copy wallet address</button>
+            <p className="mono wallet-address">{wallet}</p>
+            <p className="muted small">{live ? "Stellar mainnet" : "Stellar testnet · Practice assets only"}</p>
+            <button className="btn wallet-big-btn" onClick={async () => { try { await navigator.clipboard.writeText(wallet); setMessage("Wallet address copied."); } catch { setMessage("Could not copy the address."); } }}>Copy wallet address</button>
             {balances && !balances.trustline && <button className="btn-ghost" onClick={setupWallet} disabled={busy}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Finishing setup..." : "Opening wallet..." : "Make ready to receive dollars"}</button>}
             {balances && !balances.trustline && <FlowStatus stage={stage} message={stageMessage} label={stage === "sending" ? "Finishing setup" : undefined} />}
             <details className="disclose"><summary>Have a claim link?</summary><div className="disclose-body">
@@ -840,7 +830,8 @@ export default function WalletApp() {
         ) : tab === "activity" ? (
           <section className="wallet-panel wallet-activity-panel">
             <h1>Activity</h1>
-            <SendsTable rows={history} activity={activity} />
+            <SendsTable rows={history} activity={activity} initialSelection={selection} state={activityState === "loading" || sendsState === "loading" ? "loading" : activityState === "error" || sendsState === "error" ? "error" : "ready"} onRefresh={() => { refreshSends(); refreshActivity(); }} />
+            <details className="disclose"><summary>Account activity</summary><SendsTable rows={[]} activity={accountActivity} state={activityState} /></details>
           </section>
         ) : (
           <section className="wallet-panel">
@@ -920,23 +911,23 @@ export default function WalletApp() {
       {showSurvey && wallet && <OnboardingSurvey email={linkedEmail || saved?.email || createEmail} publicKey={wallet} onDone={() => setShowSurvey(false)} />}
       {wallet && actionsOpen && <>
         <button type="button" className="actions-scrim" aria-label="Close actions" onClick={() => setActionsOpen(false)} />
-        <section className="wallet-actions-popup" aria-label="Wallet actions">
+        <section ref={node => { actionsDialog.current = node; }} className="wallet-actions-popup" role="dialog" aria-modal="true" aria-label="Wallet actions" tabIndex={-1}>
           <button type="button" onClick={() => go("send")}><span><PaperPlaneTilt size={23} weight="duotone" /></span>Send</button>
           <button type="button" onClick={() => go("swap")}><span><ArrowsLeftRight size={23} weight="duotone" /></span>Swap</button>
           <button type="button" onClick={() => go("receive")}><span><QrCode size={23} weight="duotone" /></span>Receive</button>
           <button type="button" onClick={() => go("receive")}><span><ArrowDownLeft size={23} weight="duotone" /></span>Claim</button>
           <button type="button" onClick={() => go("activity")}><span><ClockCounterClockwise size={23} weight="duotone" /></span>Activity</button>
-          <button type="button" title="Cash out is coming soon" onClick={() => { recordActivity({ wallet, kind: "cashout", title: "Cash out", detail: "Cash out is coming soon with Owllet Pay", status: "waiting", network: live ? "mainnet" : "testnet" }); setActionsOpen(false); toast("Cash out is coming soon.", "info"); }}><span><Bank size={23} weight="duotone" /></span>Cash out<small>Coming soon</small></button>
+
           <Link href="/developers" onClick={() => { rememberEntry("developer"); setActionsOpen(false); }}><span><Code size={23} weight="duotone" /></span>Developers</Link>
         </section>
       </>}
 
       {wallet && <nav className="wallet-bottom-nav" aria-label="Wallet">
-        {tabs.filter((item) => ["home", "activity"].includes(item.id)).map((item) => { const Icon = item.icon; return <button key={item.id} type="button" className={tab === item.id ? "on" : ""} onClick={() => go(item.id)}><Icon size={22} weight={tab === item.id ? "fill" : "duotone"} /><span>{item.name}</span>{item.id === "activity" && waiting.length > 0 && <em>{waiting.length}</em>}</button>; })}
+        {tabs.filter((item) => ["home", "activity"].includes(item.id)).map((item) => { const Icon = item.icon; return <button key={item.id} type="button" aria-current={tab === item.id ? "page" : undefined} className={tab === item.id ? "on" : ""} onClick={() => go(item.id)}><Icon size={22} weight={tab === item.id ? "fill" : "duotone"} /><span>{item.name}</span>{item.id === "activity" && waiting.length > 0 && <em>{waiting.length}</em>}</button>; })}
         <button type="button" className={`actions-centre${actionsOpen ? " on" : ""}`} aria-label="Open wallet actions" aria-expanded={actionsOpen} onClick={() => setActionsOpen(!actionsOpen)}>
           <span className="four-dots" aria-hidden="true"><i /><i /><i /><i /></span><span>Menu</span>
         </button>
-        {tabs.filter((item) => ["receive", "more"].includes(item.id)).map((item) => { const Icon = item.icon; return <button key={item.id} type="button" className={tab === item.id ? "on" : ""} onClick={() => go(item.id)}><Icon size={22} weight={tab === item.id ? "fill" : "duotone"} /><span>{item.name}</span></button>; })}
+        {tabs.filter((item) => ["receive", "more"].includes(item.id)).map((item) => { const Icon = item.icon; return <button key={item.id} type="button" aria-current={tab === item.id ? "page" : undefined} className={tab === item.id ? "on" : ""} onClick={() => go(item.id)}><Icon size={22} weight={tab === item.id ? "fill" : "duotone"} /><span>{item.name}</span></button>; })}
       </nav>}
     </div>
   );

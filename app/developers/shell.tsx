@@ -1,8 +1,9 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { House, Key, WebhooksLogo, ListBullets, Users, Gear, BookOpen, Wallet, DotsThree, X, ArrowSquareOut, Code } from "@phosphor-icons/react";
+import { useDialogFocus } from "../dialog-focus";
 import { LogoMark } from "../site";
 import { ModePill, ModeToggle, useWallet, short } from "../wallet";
 
@@ -17,47 +18,20 @@ const links = [
 
 export function DeveloperShell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
-  const router = useRouter();
   const { wallet, displayName } = useWallet();
   const [menu, setMenu] = useState(false);
-  const [isDev, setIsDev] = useState<boolean | null>(null);
-
-  useEffect(() => { setIsDev(localStorage.getItem("anyway-developer") === "yes"); }, []);
+  const drawer = useDialogFocus(menu, () => setMenu(false));
   useEffect(() => {
     document.body.style.overflow = menu ? "hidden" : "";
     return () => { document.body.style.overflow = ""; };
   }, [menu]);
-
-  function answerDev(yes: boolean) {
-    if (yes) { localStorage.setItem("anyway-developer", "yes"); setIsDev(true); }
-    else router.push("/wallet");
-  }
-
-  if (isDev === null) return <div className="dev-gate"><p className="muted">Loading…</p></div>;
-
-  if (!isDev) {
-    return (
-      <div className="dev-gate">
-        <section className="dev-gate-card">
-          <LogoMark />
-          <p className="eyebrow">Anyway Send</p>
-          <h1>Are you a developer?</h1>
-          <p>API keys and webhooks for your app. Just sending money? Use the wallet.</p>
-          <div className="dev-gate-actions">
-            <button type="button" className="btn" onClick={() => answerDev(true)}><Code size={19} weight="bold" /> Yes, I am a developer</button>
-            <button type="button" className="btn-ghost" onClick={() => answerDev(false)}><Wallet size={19} weight="bold" /> No, open my wallet</button>
-          </div>
-        </section>
-      </div>
-    );
-  }
 
   const nav = (close = false) => (
     <nav aria-label="Developers">
       {links.map((link) => {
         const Icon = link.icon;
         return (
-          <Link key={link.href} href={link.href} onClick={close ? () => setMenu(false) : undefined} className={path === link.href ? "on" : ""}>
+          <Link key={link.href} href={link.href} onClick={close ? () => setMenu(false) : undefined} aria-current={path === link.href ? "page" : undefined} className={path === link.href ? "on" : ""}>
             <Icon size={20} weight="duotone" /><span>{link.name}</span>
           </Link>
         );
@@ -76,8 +50,6 @@ export function DeveloperShell({ children }: { children: React.ReactNode }) {
         <Link href="/developers" className="wallet-brand"><LogoMark /><span>Anyway Send</span></Link>
         {nav()}
         <div className="dev-side-foot">
-          <span className="side-foot-label">Money mode</span>
-          <ModeToggle />
           <Link href="/wallet"><Wallet size={19} weight="duotone" /><span>Back to wallet</span></Link>
         </div>
       </aside>
@@ -99,7 +71,7 @@ export function DeveloperShell({ children }: { children: React.ReactNode }) {
           const Icon = link.icon;
           const name = link.name === "API keys" ? "Keys" : link.name === "Transactions" ? "Sends" : link.name;
           return (
-            <Link key={link.href} href={link.href} className={path === link.href ? "on" : ""}>
+            <Link key={link.href} href={link.href} aria-current={path === link.href ? "page" : undefined} className={path === link.href ? "on" : ""}>
               <Icon size={22} weight={path === link.href ? "fill" : "duotone"} /><span>{name}</span>
             </Link>
           );
@@ -111,18 +83,19 @@ export function DeveloperShell({ children }: { children: React.ReactNode }) {
       {menu && (
         <>
           <button type="button" className="drawer-scrim" aria-label="Close menu" onClick={() => setMenu(false)} />
-          <aside className="mobile-drawer">
+          <aside ref={node => { drawer.current = node; }} role="dialog" aria-modal="true" aria-label="Developer menu" tabIndex={-1} className="mobile-drawer">
             <div className="drawer-brand">
               <LogoMark /><b>Anyway Send</b>
               <button type="button" aria-label="Close menu" onClick={() => setMenu(false)}><X size={21} weight="bold" /></button>
             </div>
-            {nav(true)}
+            <nav aria-label="More developer pages">
+            {links.slice(4).map((link) => <Link key={link.href} href={link.href} onClick={() => setMenu(false)} aria-current={path === link.href ? "page" : undefined}><link.icon size={20} weight="duotone" />{link.name}</Link>)}
+            <Link href="/docs" onClick={() => setMenu(false)}><BookOpen size={20} />API docs</Link>
+          </nav>
             <div className="drawer-links">
               <Link href="/wallet" onClick={() => setMenu(false)}><Wallet size={21} weight="duotone" />Back to wallet</Link>
             </div>
-            <div className="drawer-foot">
-              <div className="drawer-foot-row"><span>Money mode</span><ModeToggle /></div>
-            </div>
+
           </aside>
         </>
       )}

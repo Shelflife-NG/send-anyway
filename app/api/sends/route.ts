@@ -13,6 +13,8 @@ import { baseUrl } from "@/lib/site-url";
 // or nothing but the test issuer the wallet screens need.
 export async function GET(req: NextRequest) {
   const store = await loadStore();
+  const network = req.nextUrl.searchParams.get("network");
+  const rowsInMode = store.sends.filter((s: any) => !network || s.network === network);
   const { asset } = await testIssuer();
   const key = presentedKey(req);
   let owner: string | null = null;
@@ -23,7 +25,7 @@ export async function GET(req: NextRequest) {
     owner = requestOwner(req);
   }
   if (owner) {
-    const mine = store.sends.filter((s: any) => (s.owner || s.sender) === owner || s.sender === owner);
+    const mine = rowsInMode.filter((s: any) => (s.owner || s.sender) === owner || s.sender === owner);
     const ids = new Set(mine.map((s) => s.id));
     return NextResponse.json({
       sends: mine.map(publicSend),
@@ -34,7 +36,7 @@ export async function GET(req: NextRequest) {
   }
   const sender = req.nextUrl.searchParams.get("sender") || "";
   const rows = /^G[A-Z2-7]{55}$/.test(sender)
-    ? store.sends.filter((s: any) => s.sender === sender)
+    ? rowsInMode.filter((s: any) => s.sender === sender)
     : [];
   const ids = new Set(rows.map((s) => s.id));
   return NextResponse.json({

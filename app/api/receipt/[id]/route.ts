@@ -17,7 +17,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     }
     const network = req.nextUrl.searchParams.get("n") === "mainnet" ? "mainnet" : "testnet";
     const row = await getActivityByTx(hash);
-    if (row) {
+    if (row && row.network === network) {
       return NextResponse.json({
         receipt: {
           kind: row.kind,
@@ -65,7 +65,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     : send.status === "landed" ? "Sent"
     : send.status === "returned" ? "Returned to sender"
     : send.status === "cancelled" ? "Cancelled"
-    : "Waiting to be claimed";
+    : send.status === "waiting" ? (new Date(send.expiresAt).getTime() <= Date.now() ? "Claim window expired" : "Waiting for recipient") : "Transfer status: " + send.status;
   return NextResponse.json({
     receipt: {
       kind: send.status === "claimed" ? "claim" : "send",

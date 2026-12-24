@@ -1,0 +1,26 @@
+import type { PreparedTransfer } from "./transfer-review";
+
+export function TransferReviewCard({ review, busy, onEdit, onConfirm }: {
+  review: PreparedTransfer; busy: boolean; onEdit: () => void; onConfirm: () => void;
+}) {
+  return (
+    <section className="transfer-review" aria-label="Review transfer">
+      <h2>Review transfer</h2>
+      <p className="review-amount num">{review.amount} <small>{review.asset}</small></p>
+      <dl className="kv">
+        <dt>Recipient</dt><dd className="review-recipient">{review.contact}</dd>
+        <dt>Network</dt><dd>{review.live ? "Stellar mainnet · Real money" : "Stellar testnet · Practice money"}</dd>
+        <dt>Recipient receives</dt><dd className="num">{review.amount} {review.asset}</dd>
+        <dt>Delivery</dt><dd>{review.ready ? "Direct to wallet" : "Private claim link"}</dd>
+        {!review.ready && <><dt>Claim before</dt><dd>{review.expiresAt.toLocaleString()}</dd></>}
+        <dt>Network fee</dt><dd>{review.sponsorCover ? "Sponsor covers fee" : `${Number(review.tx.fee) / 1e7} XLM`}</dd>
+        {!review.ready && <><dt>Locked reserve</dt><dd>{review.sponsorCover ? "Sponsor covers reserve" : `${review.lockedReserve} XLM (not a fee)`}</dd></>}
+      </dl>
+      {!review.ready && <p className="muted small">After expiry, you can reclaim unclaimed funds from Activity.</p>}
+      <div className="row">
+        <button type="button" className="btn-ghost" disabled={busy} onClick={onEdit}>Edit</button>
+        <button type="button" className="btn grow" disabled={busy} onClick={onConfirm}>{busy ? "Waiting for approval…" : "Confirm and send"}</button>
+      </div>
+    </section>
+  );
+}

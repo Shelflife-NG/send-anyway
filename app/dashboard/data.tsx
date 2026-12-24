@@ -1,40 +1,48 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { money, short, signWithWallet, useMode, useWallet } from "../wallet";
 import { cachedOwnerToken } from "../owner-session";
 import { useToast } from "../toast";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { ClaimShareActions } from "../claim-share";
 import { ReceiptActions } from "../receipt-actions";
+import { useDialogFocus } from "../dialog-focus";
+import { sameNetwork } from "../../lib/transfer-rules.mjs";
 
 export { money, short };
-export const label: Record<string, string> = { waiting: "Waiting", claimed: "Claimed", landed: "Landed", returned: "Returned", cancelled: "Cancelled", expired: "Expired", failed: "Failed" };
+export const label: Record<string, string> = { waiting: "Waiting for recipient", claimed: "Claimed", landed: "Delivered", returned: "Returned", cancelled: "Cancelled", expired: "Expired", failed: "Failed", unknown: "Status unavailable" };
 export const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 export const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 export const usdcSum = (rows: any[]) => rows.filter((s) => String(s.asset).startsWith("USDC")).reduce((x, s) => x + Number(s.amount || 0), 0);
 export const xlmSum = (rows: any[]) => rows.filter((s) => String(s.asset).startsWith("XLM")).reduce((x, s) => x + Number(s.amount || 0), 0);
 
 export function useSends() {
-  const { wallet, kind } = useWallet();
+  const { wallet } = useWallet();
   const { mode } = useMode();
-  const [sends, setSends] = useState<any[]>([]);
-  const [webhooks, setWebhooks] = useState<any[]>([]);
-  const [issuer, setIssuer] = useState("");
-  const [emailConfigured, setEmailConfigured] = useState(false);
+  const network = mode === "live" ? "mainnet" : "testnet";
+  const scope = wallet + ":" + network;
+  const [data, setData] = useState<{ scope: string; sends: any[]; webhooks: any[]; issuer: string; emailConfigured: boolean; state: "loading" | "ready" | "error" }>({ scope: "", sends: [], webhooks: [], issuer: "", emailConfigured: false, state: "loading" });
+  const version = useRef(0);
   async function refresh() {
-    let token = wallet ? cachedOwnerToken(wallet) : "";
-    // Never pop a signing request just for opening a page. Full details
-    // load after the owner approves once from a button they tapped.
-    const url = wallet ? `/api/sends?sender=${wallet}` : "/api/sends";
-    const res = await fetch(url, { headers: token ? { "x-anyway-owner-token": token } : {} });
-    const data = await res.json().catch(() => ({}));
-    setSends(data.sends || []);
-    setWebhooks(data.webhooks || []);
-    setIssuer(data.issuer || "");
-    setEmailConfigured(Boolean(data.emailConfigured));
+    const request = ++version.current;
+    if (!wallet) {
+      setData({ scope, sends: [], webhooks: [], issuer: "", emailConfigured: false, state: "ready" }); return;
+    }
+    setData(prev => prev.scope === scope ? { ...prev, state: "loading" } : { scope, sends: [], webhooks: [], issuer: "", emailConfigured: false, state: "loading" });
+    try {
+      const token = cachedOwnerToken(wallet);
+      const res = await fetch("/api/sends?sender=" + encodeURIComponent(wallet) + "&network=" + network, { headers: token ? { "x-anyway-owner-token": token } : {}, cache: "no-store" });
+      if (!res.ok) throw new Error("Unable to load transfers");
+      const result = await res.json();
+      const sends = (result.sends || []).filter((row: any) => sameNetwork(row, network));
+      const ids = new Set(sends.map((row: any) => row.id));
+      if (request === version.current) setData({ scope, sends, webhooks: (result.webhooks || []).filter((hook: any) => ids.has(hook.sendId)), issuer: result.issuer || "", emailConfigured: Boolean(result.emailConfigured), state: "ready" });
+    } catch {
+      if (request === version.current) setData(prev => ({ ...prev, scope, state: "error" }));
+    }
   }
-  useEffect(() => { refresh(); }, [wallet]);
-  return { sends, webhooks, issuer, emailConfigured, refresh };
+  useEffect(() => { refresh(); return () => { version.current++; }; }, [wallet, network]);
+  return { sends: data.scope === scope ? data.sends : [], webhooks: data.scope === scope ? data.webhooks : [], issuer: data.scope === scope ? data.issuer : "", emailConfigured: data.scope === scope && data.emailConfigured, state: data.scope === scope ? data.state : "loading", refresh };
 }
 
 export type ActivityItem = {
@@ -55,26 +63,39 @@ export function useActivity(sends: any[]) {
   const { mode } = useMode();
   const [recorded, setRecorded] = useState<any[]>([]);
   const [chain, setChain] = useState<any[]>([]);
+  const [loadedScope, setLoadedScope] = useState("");
+  const [activityState, setActivityState] = useState<"loading" | "ready" | "error">("loading");
+  const requestVersion = useRef(0);
   const live = mode === "live";
 
+  const scope = wallet + ":" + mode;
   async function refreshActivity() {
-    if (!wallet) { setRecorded([]); setChain([]); return; }
-    fetch(`/api/activity?wallet=${wallet}`)
-      .then((r) => r.json()).then((d) => setRecorded(d.activity || [])).catch(() => {});
-    try {
-      const horizon = new StellarSdk.Horizon.Server(live ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
-      const result: any = await horizon.operations().forAccount(wallet).limit(50).order("desc").call();
-      setChain(result.records || []);
-    } catch { setChain([]); }
+    const request = ++requestVersion.current;
+    if (!wallet) { setRecorded([]); setChain([]); setLoadedScope(scope); setActivityState("ready"); return; }
+    setActivityState("loading");
+    const network = live ? "mainnet" : "testnet";
+    const horizon = new StellarSdk.Horizon.Server(live ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
+    const [local, stellar] = await Promise.allSettled([
+      fetch("/api/activity?wallet=" + encodeURIComponent(wallet) + "&network=" + network, { cache: "no-store" }).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
+      horizon.operations().forAccount(wallet).limit(50).order("desc").call(),
+    ]);
+    if (request !== requestVersion.current) return;
+    setRecorded(local.status === "fulfilled" ? local.value.activity || [] : []);
+    setChain(stellar.status === "fulfilled" ? (stellar.value as any).records || [] : []);
+    setLoadedScope(scope);
+    setActivityState(local.status === "fulfilled" && (stellar.status === "fulfilled" || (stellar.reason as any)?.response?.status === 404) ? "ready" : "error");
   }
-  useEffect(() => { refreshActivity(); }, [wallet, live]);
+  useEffect(() => { refreshActivity(); return () => { requestVersion.current++; }; }, [wallet, live]);
 
   const items: ActivityItem[] = [];
   const seenTx = new Set<string>();
+  const seenSend = new Set<string>();
+  const accountActivity: ActivityItem[] = [];
   const network = live ? "mainnet" : "testnet";
 
   for (const send of sends) {
-    if (!wallet || (send.sender !== wallet && send.destination !== wallet)) continue;
+    if (!wallet || !sameNetwork(send, network) || (send.sender !== wallet && send.destination !== wallet)) continue;
+    seenSend.add(send.id);
     const mine = send.sender === wallet;
     items.push({
       id: `send-${send.id}`, kind: mine ? "send" : "receive",
@@ -88,9 +109,12 @@ export function useActivity(sends: any[]) {
     if (send.claimTx) seenTx.add(send.claimTx);
   }
 
-  for (const row of recorded) {
-    if (row.network && row.network !== network && row.kind !== "developer" && row.kind !== "wallet") continue;
-    items.push({
+  for (const row of loadedScope === scope ? recorded : []) {
+    if (!sameNetwork(row, network)) continue;
+    const isAccount = !row.txHash || ["developer", "wallet", "security", "ready", "cashout"].includes(row.kind);
+    if (!isAccount && ((row.sendId && seenSend.has(row.sendId)) || (row.txHash && seenTx.has(row.txHash)))) continue;
+    if (row.kind === "cashout" && !row.txHash) continue;
+    (isAccount ? accountActivity : items).push({
       id: `act-${row.id}`, kind: row.kind, title: row.title,
       detail: String(row.detail || "").replace(/ through (SendPulse|Resend)( fallback)?/gi, "").replace(/Email limit reached[^.]*\./gi, "We could not email the receiver."),
       amountText: row.amount ? `${money(Number(row.amount))} ${row.asset}`.trim() : "",
@@ -98,9 +122,10 @@ export function useActivity(sends: any[]) {
       network: row.network || network, sendId: row.sendId || "",
     });
     if (row.txHash) seenTx.add(row.txHash);
+    if (row.sendId && !isAccount) seenSend.add(row.sendId);
   }
 
-  for (const op of chain) {
+  for (const op of loadedScope === scope ? chain : []) {
     const hash = op.transaction_hash || "";
     if (hash && seenTx.has(hash)) continue;
     const at = op.created_at;
@@ -115,14 +140,14 @@ export function useActivity(sends: any[]) {
         detail: short(incoming ? op.from : op.to), sender: op.from || "", receiver: op.to || "",
         amountText: `${incoming ? "+" : "-"}${money(Number(op.amount))} ${assetCode(op)}` });
     } else if (op.type === "create_claimable_balance") {
-      items.push({ ...base, kind: "send", title: "Sent, waiting to be claimed",
-        detail: "Money waits safely behind a claim link",
-        amountText: `-${money(Number(op.amount))} ${assetCode(op)}`, status: "waiting" });
+      items.push({ ...base, kind: "send", title: "Claimable transfer",
+        detail: "Status not available from Activity",
+        amountText: `-${money(Number(op.amount))} ${assetCode(op)}`, status: "unknown" });
     } else if (op.type === "claim_claimable_balance") {
       items.push({ ...base, kind: "claim", title: "Claimed", detail: "Claimable balance claimed into this wallet", amountText: "" });
     } else if (op.type === "change_trust") {
       const removed = Number(op.limit) === 0;
-      items.push({ ...base, kind: "ready",
+      accountActivity.push({ ...base, kind: "ready",
         title: removed ? "Removed dollar setup" : "Made ready to receive dollars",
         detail: `${assetCode(op)} trustline ${removed ? "removed" : "added"}`, amountText: "" });
     } else if (op.type === "create_account" && op.account === wallet) {
@@ -136,10 +161,11 @@ export function useActivity(sends: any[]) {
   }
 
   items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
-  return { activity: items, refreshActivity };
+  accountActivity.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  return { activity: items, accountActivity, activityState: loadedScope === scope ? activityState : "loading", refreshActivity };
 }
 
-export function SendsTable({ rows, activity }: { rows: any[]; activity?: ActivityItem[] }) {
+export function SendsTable({ rows, activity, initialSelection, state = "ready", onRefresh }: { rows: any[]; activity?: ActivityItem[]; initialSelection?: string | null; state?: string; onRefresh?: () => void }) {
   const toast = useToast();
   const { wallet, kind, displayName } = useWallet();
   const { mode } = useMode();
@@ -152,6 +178,17 @@ export function SendsTable({ rows, activity }: { rows: any[]; activity?: Activit
   const [actionNote, setActionNote] = useState("");
   const [freshClaimLink, setFreshClaimLink] = useState("");
   const [acting, setActing] = useState("");
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const closeDetails = () => { if (!acting && !returning) { setSel(null); setSelActivity(null); setConfirmCancel(false); setActionNote(""); setEditEmail(""); setFreshClaimLink(""); } };
+  const dialog = useDialogFocus(Boolean(sel || selActivity), closeDetails, Boolean(acting || returning));
+  useEffect(() => { setSel(null); setSelActivity(null); }, [mode, wallet]);
+  const opened = useRef(false);
+  useEffect(() => {
+    if (!opened.current && initialSelection) {
+      const found = activity?.find(item => item.id === initialSelection);
+      if (found) { opened.current = true; found.send ? setSel(found.send) : setSelActivity(found); }
+    }
+  }, [activity, initialSelection]);
   async function returnMoney() {
     if (!sel?.balanceId) return;
     if (!wallet || sel.sender !== wallet) {
@@ -177,7 +214,7 @@ export function SendsTable({ rows, activity }: { rows: any[]; activity?: Activit
         body: JSON.stringify({ action: "returned", claimTx: result.hash, send: sel }),
       }).then((res) => res.json());
       if (saved.error) throw new Error(saved.error);
-      setSel(saved.send);
+      setSel(saved.send); onRefresh?.();
     } catch (e: any) {
       setReturnError(e?.message || "Return failed. Check your wallet network and try again.");
     }
@@ -200,16 +237,16 @@ export function SendsTable({ rows, activity }: { rows: any[]; activity?: Activit
         body: JSON.stringify({ action, email: editEmail, proofXdr }),
       }).then((res) => res.json());
       if (data.error) throw new Error(data.error);
-      setSel(data.send);
+      setSel(data.send); onRefresh?.();
       if (data.claimLink) setFreshClaimLink(`${window.location.origin}${data.claimLink}`);
       setActionNote(action === "cancel" ? "Cancelled. Money is back in your wallet and the old claim link is dead."
         : data.send.emailStatus === "sent" ? `Sent. Fresh claim email sent to ${data.send.contact}. The old link is dead.`
         : `Sent. We could not email ${data.send.contact}. Copy the fresh claim link below and send it to them yourself. The old link is dead.`);
     } catch (e: any) { setActionNote(e?.message || "Action failed."); }
-    setActing("");
+    setActing(""); setConfirmCancel(false);
   }
-  function copy(text: string) {
-    navigator.clipboard?.writeText(text);
+  async function copy(text: string) {
+    try { await navigator.clipboard.writeText(text); } catch { toast("Could not copy.", "err"); return; }
     setCopied(text);
     setTimeout(() => setCopied(""), 1600);
   }
@@ -220,9 +257,11 @@ export function SendsTable({ rows, activity }: { rows: any[]; activity?: Activit
   };
   return (
     <>
+      {state === "loading" && <div className="skeleton skeleton-row" role="status" aria-label="Loading activity" />}
+      {state === "error" && <p className="muted" role="status">Some activity may be unavailable. {onRefresh && <button className="btn-link" onClick={onRefresh}>Retry</button>}</p>}
       {activity ? (
         <div className="activity-list">
-          {activity.length === 0 && <p className="wallet-empty">Nothing yet. Swap, send, receive or claim and it will show here.</p>}
+          {activity.length === 0 && state === "ready" && <p className="wallet-empty">Nothing yet. Swap, send, receive or claim and it will show here.</p>}
           {activity.map((item) => (
             <button type="button" key={item.id} className="wallet-activity-row activity-row"
               onClick={() => item.send ? setSel(item.send) : setSelActivity(item)}>
@@ -236,34 +275,33 @@ export function SendsTable({ rows, activity }: { rows: any[]; activity?: Activit
           ))}
         </div>
       ) : (
-      <table className="sends">
+      <div className="table-scroll"><table className="sends">
         <thead><tr><th>Date</th><th>Receiver</th><th>Status</th><th>Route</th><th className="r">Amount</th></tr></thead>
         <tbody>
           {rows.map((send) => (
-            <tr key={send.id} onClick={() => setSel(send)}>
+            <tr key={send.id} tabIndex={0} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSel(send); } }} onClick={() => setSel(send)} aria-label={"Open transfer to " + send.contact}>
               <td className="num muted">{day(send.createdAt)}</td>
-              <td><div className="who">{send.contact.startsWith("G") && send.contact.length > 20 ? short(send.contact) : send.contact}</div><div className="sub">{send.note || "No note"}</div></td>
+              <td><div className="who">{send.contact.startsWith("G") && send.contact.length > 20 ? short(send.contact) : send.contact}</div>{send.note && <div className="sub">{send.note}</div>}</td>
               <td><span className={`badge b-${send.status}`}>{label[send.status] || send.status}</span></td>
               <td className="muted">{send.route === "direct" ? "Direct" : "Claim link"}</td>
               <td className="r amt num">{money(Number(send.amount))} <span className="sub">{String(send.asset).replace(/ \(.*\)$/, "")}</span></td>
             </tr>
           ))}
-          {rows.length === 0 && <tr><td colSpan={5} className="empty">Nothing here yet.</td></tr>}
+          {rows.length === 0 && state === "ready" && <tr><td colSpan={5} className="empty">Nothing here yet.</td></tr>}
         </tbody>
-      </table>
+      </table></div>
       )}
       {selActivity && (
         <>
-          <div className="scrim" onClick={() => setSelActivity(null)} />
-          <aside className="drawer">
-            <button className="close" onClick={() => setSelActivity(null)} aria-label="Close">×</button>
+          <div className="scrim" onClick={closeDetails} />
+          <aside ref={dialog as any} className="drawer" role="dialog" aria-modal="true" aria-label="Transaction details" tabIndex={-1}>
+            <button className="close" onClick={closeDetails} aria-label="Close">×</button>
             <p className="muted">{selActivity.network === "mainnet" ? "Live · Real money" : "Test · Practice money"}</p>
             <h2>{selActivity.title}</h2>
             {selActivity.amountText && <div className="drawer-amount num">{selActivity.amountText}</div>}
             <dl className="kv">
               {selActivity.receiver && <><dt>Receiver</dt><dd>{selActivity.receiver.startsWith("G") && selActivity.receiver.length > 20 ? short(selActivity.receiver) : selActivity.receiver}</dd></>}
               {selActivity.sender && <><dt>Sender</dt><dd className="mono">{short(selActivity.sender)}</dd></>}
-              {selActivity.amountText && <><dt>Amount</dt><dd className="num">{selActivity.amountText}</dd></>}
               {selActivity.detail && <><dt>Detail</dt><dd>{selActivity.detail}</dd></>}
               <dt>When</dt><dd className="num">{when(selActivity.at)}</dd>
               <dt>Status</dt><dd>{label[selActivity.status] || selActivity.status}</dd>
@@ -281,19 +319,18 @@ export function SendsTable({ rows, activity }: { rows: any[]; activity?: Activit
       )}
       {sel && (
         <>
-          <div className="scrim" onClick={() => setSel(null)} />
-          <aside className="drawer">
-            <button className="close" onClick={() => setSel(null)} aria-label="Close">×</button>
-            <p className="muted">Send to {sel.contact.startsWith("G") ? short(sel.contact) : sel.contact}</p>
+          <div className="scrim" onClick={closeDetails} />
+          <aside ref={dialog as any} className="drawer" role="dialog" aria-modal="true" aria-label="Transaction details" tabIndex={-1}>
+            <button className="close" onClick={closeDetails} aria-label="Close" disabled={Boolean(acting || returning)}>×</button>
+            <h2>Transfer details</h2>
             <div className="drawer-amount num">{money(Number(sel.amount))} <small>{String(sel.asset).replace(/ \(.*\)$/, "")}</small></div>
             <span className={`badge b-${sel.status}`}>{label[sel.status] || sel.status}</span>
             <dl className="kv">
               <dt>{sel.contact.includes("@") ? "Receiver email" : "Receiver"}</dt><dd>{sel.contact.startsWith("G") && sel.contact.length > 20 ? short(sel.contact) : sel.contact}</dd>
               {sel.sender && <><dt>Sender wallet</dt><dd className="mono">{short(sel.sender)}</dd></>}
               <dt>Amount</dt><dd className="num">{money(Number(sel.amount))} {String(sel.asset).replace(/ \(.*\)$/, "")}</dd>
-              <dt>Status</dt><dd>{label[sel.status] || sel.status}</dd>
               <dt>Sent</dt><dd className="num">{when(sel.createdAt)}</dd>
-              <dt>Expires</dt><dd className="num">{when(sel.expiresAt)}</dd>
+              {sel.route === "claimable" && sel.expiresAt && <><dt>Claim before</dt><dd className="num">{when(sel.expiresAt)}</dd></>}
               <dt>Email</dt><dd>{sel.emailStatus === "sent" ? `Claim email sent${sel.emailSentAt ? ` at ${when(sel.emailSentAt)}` : ""}${sel.reminderAt ? `, reminder ${when(sel.reminderAt)}` : ""}` : sel.emailStatus === "limit" || sel.emailStatus === "failed" || sel.emailStatus === "not-configured" ? "We could not email the receiver. Create a fresh claim link below and send it to them yourself" : "No claim email needed"}</dd>
               <dt>Send tx</dt><dd><span className="mono">{short(sel.createTx || "")}</span><button className="copy-btn" onClick={() => copy(sel.createTx)}>{copied === sel.createTx ? "Copied" : "Copy"}</button></dd>
               {sel.claimTx && <><dt>{sel.status === "returned" ? "Return tx" : "Claim tx"}</dt><dd><span className="mono">{short(sel.claimTx)}</span><button className="copy-btn" onClick={() => copy(sel.claimTx)}>{copied === sel.claimTx ? "Copied" : "Copy"}</button></dd></>}
@@ -303,13 +340,13 @@ export function SendsTable({ rows, activity }: { rows: any[]; activity?: Activit
               <div className="claim-panel">
                 <h3>{sel.emailStatus === "limit" || sel.emailStatus === "failed" ? "Email failed" : "Wrong email or need to stop it?"}</h3>
                 <p className="muted">{sel.emailStatus === "limit" || sel.emailStatus === "failed" ? "We could not email them. Create a fresh link and send it yourself." : "Fix the email, resend, or cancel before they claim."}</p>
-                <label>New receiver email</label>
-                <input className="input" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="correct@example.com" />
+                <label htmlFor="edit-recipient">New receiver email</label>
+                <input id="edit-recipient" type="email" className="input" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="correct@example.com" />
                 <div className="row">
                   <button type="button" className="btn-ghost" onClick={() => senderAction("edit-email")} disabled={acting !== "" || !editEmail.includes("@")}>{acting === "edit-email" ? "Signing..." : "Fix email and resend"}</button>
                   <button type="button" className="btn-ghost" onClick={() => senderAction("resend")} disabled={acting !== ""}>{acting === "resend" ? "Signing..." : sel.emailStatus === "limit" || sel.emailStatus === "failed" ? "Create link to copy" : "Resend fresh link"}</button>
                 </div>
-                <button type="button" className="btn wide" onClick={() => senderAction("cancel")} disabled={acting !== ""}>{acting === "cancel" ? "Cancelling..." : "Cancel send, money back to me"}</button>
+                {!confirmCancel ? <button type="button" className="btn-ghost danger wide" onClick={() => setConfirmCancel(true)} disabled={acting !== ""}>Cancel transfer</button> : <div className="confirmation-inline"><p>Cancel this waiting transfer? The claim link will stop working. You must approve with the sending wallet.</p><div className="row"><button type="button" className="btn-ghost" disabled={acting !== ""} onClick={() => setConfirmCancel(false)}>Keep transfer</button><button type="button" className="btn-ghost danger" onClick={() => senderAction("cancel")} disabled={acting !== ""}>{acting === "cancel" ? "Cancelling…" : "Confirm cancellation"}</button></div></div>}
                 {actionNote && <p className="note-box">{actionNote}</p>}
                 {freshClaimLink && <ClaimShareActions link={freshClaimLink} email={sel.contact} amount={sel.amount} asset={sel.asset} />}
                               </div>
