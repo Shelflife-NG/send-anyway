@@ -19,6 +19,8 @@ npm run dev
 
 Live: https://anyway.treshtech.dev (old https://sendanyway.treshtech.dev web links redirect there; Resend email stays on sendanyway.treshtech.dev, SendPulse fallback sends from anyway.treshtech.dev)
 
+Legal: Privacy Policy at https://anyway.treshtech.dev/privacy and Terms of Service at https://anyway.treshtech.dev/terms, linked from the site footer. Current contact: tomiwa.tresh@gmail.com. Fixed retention periods, self-service data deletion and legal review are still open before public launch.
+
 Brand asset: `public/anyway-logo.png` (exact generated logo, used everywhere; do not redraw as SVG).
 
 Local: open http://localhost:3210

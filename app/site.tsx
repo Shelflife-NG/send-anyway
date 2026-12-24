@@ -63,6 +63,7 @@ export function SiteFooter() {
         <nav>
           <div><b>Product</b><Link href="/wallet">Anyway Wallet</Link><Link href="/developers">Anyway Send</Link><Link href="/pricing">Pricing</Link></div>
           <div><b>Anyway Send</b><Link href="/docs">Docs</Link><Link href="/docs#webhooks">Webhooks</Link><Link href="/docs#quickstart">Quickstart</Link></div>
+          <div><b>Legal</b><Link href="/privacy">Privacy Policy</Link><Link href="/terms">Terms of Service</Link></div>
         </nav>
       </div>
     </footer>

@@ -37,7 +37,7 @@ Cash out is inactive and marked Coming soon. Plan: Owllet Pay Nigeria and wider 
 - Webhooks to a developer URL are HMAC SHA-256 signed with that developer's secret over the exact raw body and retried. Anyway's internal receiver verifies the signature and rejects bad ones.
 - Developer Resend and webhook secrets are encrypted at rest and never returned to the browser. Developer sends use developer config; wallet sends use Anyway product config.
 - Basic rate limits cover check, record, claim, OTP, keys and config calls. They are per server instance, not a hard global quota.
-- Still open before public launch: Resend bounce and complaint webhooks, monitoring and alerts, privacy and terms pages, support contact and data deletion path, sponsor reserve abuse limits and replenishment alerts.
+- Privacy Policy and Terms of Service are live at /privacy and /terms, linked from the footer, with tomiwa.tresh@gmail.com as the current contact. Still open before public launch, prioritised in WHATS-LEFT.md finalisation plan: legal review, fixed retention and self-service data deletion/export, independent security review/pen test, key rotation and production-access controls, phishing/abuse controls, Resend/SendPulse bounce and complaint webhooks, monitoring/error/provider alerts, support/incident process, billing enforcement, sponsor caps/low-balance/drain alerts and replenishment, backups/restore drill, domain/email authentication and accessibility pass.
 
 ## Signing safety
 

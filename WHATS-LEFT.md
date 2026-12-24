@@ -43,9 +43,6 @@ Scopuly send and swap approval popup, approve and return. Reject any old pending
   - Known limit: SendPulse cannot schedule transactional email, so reminders stay Resend-only; if Resend is limited, that reminder is skipped and the claim email still sends through SendPulse. A self-scheduled reminder needs the claim link stored encrypted, still roadmap.
   - Trade-offs: free SendPulse is 12,000 emails/month, 50/hour (about 400/day). Resend free is 100/day, 3,000/month; Resend Pro $20/month for 50,000 is better value at volume. Re-check before paying.
   - History: Resend hit its daily limit 24 Dec 2026, Brevo fallback fired, then Brevo blocked IP, then said account not activated, then closed the account for sending. That is why SendPulse replaced it.
-- Monitoring, error alerts, support contact, privacy, terms and data deletion path.
-- Billing enforcement: first 20 claimed free, pay per use, monthly plans.
-- Sponsor reserve abuse limits, low-balance alerts and replenishment process.
 - Real phone wallet tests: Varial, Scopuly, xBull, LOBSTR, QR, deep-link approve and return, swap and make-ready approval.
 - Tomiwa UI screenshot fixes and final design approval.
 - Cash out stays Coming soon. Owllet Pay Nigeria and wider Africa off-ramp research first: Stellar USDC support, KYC, fees, limits, settlement, refunds, support. Then compare other free API off-ramp routes.
@@ -55,6 +52,36 @@ Scopuly send and swap approval popup, approve and return. Reject any old pending
 - Email sign-in in More: code confirms email, links it to the device wallet, or shows which wallet an email belongs to on a new phone. Email alone cannot move money or restore a lost phone.
 - Passkey/PIN approval gate on every Anyway browser-wallet signature and private-key reveal. PIN set in More > Transaction approval or at first approval, PBKDF2 digest on device, lockout after 5 wrong tries.
 - Smart wallet roadmap: pilot Stellar Smart Account Kit (OpenZeppelin context rules, recovery signer, spending limits) on testnet. Passkey Kit is unaudited, SDP embedded wallets lose access with the one passkey, Blux email accounts are custodial today, Privy adds provider dependency. Research in SECURITY.md.
+
+## Finalisation plan, prioritised (added 24 Dec 2026)
+
+These are launch gates, not decoration. Privacy Policy (/privacy) and Terms (/terms) pages are live and footer-linked, with tomiwa.tresh@gmail.com as current contact; that does not mean legal review or the rest of finalisation is done. Hackathon testnet can continue while these are built, but public live-money launch should not be called final until every P0 item is done or Tomiwa explicitly accepts the risk in writing.
+
+### P0, before public live money
+
+- Legal and compliance: qualified legal review of Privacy/Terms and the product itself. Confirm operator/legal entity, contact, governing law and effective date. Review custody/escrow, money transmission/payment licensing, claim-link bearer risk, sanctions/AML/KYC duties, consumer disclosures, age limits, prohibited use, fees, expiry/refund, failed/returned sends, cash-out partner responsibility and developer API liability. Check Nigeria data protection duties and any other market we actively serve; do not rely on a copied template.
+- Data rights and retention: data map for email, wallet address, sends, notes, OTP hashes, encrypted backups, users/survey/promo consent, activity, API keys, webhooks and logs. Fixed retention schedule for each, deletion/export/correction path (self-service where possible), promo unsubscribe, cookie/analytics consent where needed, subprocessor list (Vercel, Neon, Resend, SendPulse, WalletConnect/Reown, Horizon providers) and breach notification process. Stellar ledger data cannot be deleted; say that plainly.
+- Security review: threat model and independent review/pen test of claim token, escrow vault, sponsor keys, wallet backup/PIN/passkey, API keys, owner sessions, webhooks, rate limits and admin access. Dependency, secret and SAST scanning in CI; key rotation/revocation runbook; least-privilege production access with MFA; audit logs that never store secrets, OTPs or claim tokens. Phishing/abuse controls: sender verification, claim-email rate limits, amount/new-account limits, suspicious-pattern alerts and a fraud-report path.
+- Money correctness: chain-to-database reconciliation job, expiry/return sweeper, reminder reliability, webhook retry/dead-letter handling, idempotency on every money-moving API, duplicate-send protection, sponsor reserve accounting and a kill switch that pauses new live sends without trapping waiting claims.
+- Sponsor controls: funded live sponsor, per-receiver/per-sender/per-app caps, low-balance and abnormal-drain alerts, replenishment owner and process, separate test/live sponsor accounts, reserve-revocation policy that never strands a receiver without warning.
+- Billing enforcement: first 20 claimed free counted once per workspace/domain, pay-per-use and monthly plan metering, invoices/receipts, tax handling, failed-payment/dunning, refunds/credits, plan limits and abuse/fair-use rules. Pricing page must match enforced behaviour before charging anyone.
+- Support and incidents: monitored support mailbox on our domain (current Gmail contact is interim), reply-to on claim/OTP mail where safe, help/FAQ for lost link, wrong email, expired send, lost PIN/backup and failed claim, support hours and response target, escalation owner. Incident plan with severity levels, status page or status notice, user/developer communication templates and runbooks for email-provider closure, sponsor drain, database outage, Stellar/Horizon outage, key compromise, phishing copycat and bad deploy rollback.
+- Monitoring and alerts: uptime checks for site, wallet, claim, API and email-status; error tracking; alerts for claim failures, email failures/quota, webhook failures, sponsor balance, database errors and unusual send volume. Dashboard for sends waiting/claimed/returned/expired and provider health. No claim tokens, OTPs, private keys or full emails in logs/analytics.
+- Backups and recovery: Neon backup/point-in-time recovery confirmed, restore drill into a separate environment, export of DNS records and Vercel env names (not secret values in docs), repo mirrors, documented RTO/RPO and a tested rollback path. Encrypted wallet backup restore and wrong-PIN path tested on a second device.
+- Domain and email deliverability: registrar lock, auto-renew and renewal owner for treshtech.dev; DNS record inventory backed up; SPF/DKIM/DMARC alignment checked for every sending domain, DMARC moved from monitoring toward enforcement gradually; bounce/complaint/suppression webhooks for Resend and SendPulse; provider quota alerts before limits; unsubscribe handling for promo mail; no-reply must not trap people who need help.
+- Accessibility and device quality: WCAG 2.2 AA pass for landing, wallet, claim, developers, docs, privacy and terms: keyboard order, visible focus, labels, error announcements, contrast in light/dark, zoom/reflow, reduced motion, screen-reader names and touch targets. Browser/device matrix including low-end Android, iOS Safari, desktop wallets and WalletConnect deep links.
+
+### P1, launch quality
+
+- Privacy-preserving product analytics: funnel for visit, wallet created/connected, send started, email delivered, claim opened, OTP verified, claimed, returned. No claim token, OTP, private key, full email or note text in analytics. Consent/opt-out where required and a named owner for reviewing numbers weekly.
+- Developer trust pack: API versioning and deprecation policy, changelog, sandbox/test guidance, webhook replay tool, status history, security contact, responsible-disclosure policy, data-processing terms for business customers and support/SLA by plan.
+- Compliance operations: sanctions/abuse screening decision documented, record-keeping period, tax/invoice process, vendor risk register and exit plan for Vercel, Neon, Resend, SendPulse, WalletConnect/Reown and Horizon.
+- Performance and reach: Core Web Vitals budget, image/font weight, slow-network claim flow, timezone/currency wording, plain-language review and localisation decision. SEO canonical/sitemap/robots checked after domain or legal-page changes.
+- Brand/legal assets: Anyway name/domain/trademark search, logo ownership files, open-source licence and dependency licence inventory, social handles and lookalike-domain monitoring.
+
+### P2, scale
+
+- Formal audit/certification path if enterprise customers ask, dedicated support/SLA, insurance review, multi-region/status redundancy, advanced fraud scoring, formal accessibility audit, localisation, app-store/PWA packaging decision and annual legal/security review calendar.
 
 ## Submission
 
