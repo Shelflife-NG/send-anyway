@@ -6,6 +6,7 @@ import { authenticateKey, presentedKey } from "@/lib/api-keys";
 import { requestOwner } from "@/lib/owner-auth";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
 import { recordActivity } from "@/lib/activity";
+import { baseUrl } from "@/lib/site-url";
 
 // Reads are scoped. API key or owner session: your full sends and webhook
 // log. No proof: only the named sender's sends, receiver details masked,
@@ -106,7 +107,7 @@ export async function POST(req: NextRequest) {
 
   const claimPath = String(body.claimLink || "");
   if (record.status === "waiting" && claimPath.startsWith(`/claim/${record.id}#`)) {
-    const base = process.env.NEXT_PUBLIC_BASE_URL || new URL(req.url).origin;
+    const base = baseUrl(new URL(req.url).origin);
     const creds = await emailCredsFor(record);
     Object.assign(record, await sendClaimEmails(record, `${base}${claimPath}`, creds));
   }

@@ -1,6 +1,6 @@
 # What is left
 
-Live: https://sendanyway.treshtech.dev
+Live: https://anyway.treshtech.dev
 
 ## Fixed in code
 
@@ -16,7 +16,8 @@ Live: https://sendanyway.treshtech.dev
 ## Done since the last check
 
 - Resend domain sendanyway.treshtech.dev verified in DNS. Claim email and OTP delivered to a real inbox. Sender Anyway <no-reply@sendanyway.treshtech.dev>.
-- Domain DNS fixed: CNAME sendanyway to cname.vercel-dns.com. Site and claim links open on https://sendanyway.treshtech.dev.
+- Domain changed 24 Dec 2026: anyway.treshtech.dev added to the Vercel project (verified, serves the site through the existing wildcard DNS) and NEXT_PUBLIC_BASE_URL set to https://anyway.treshtech.dev in Production and Preview. Code redirects sendanyway.treshtech.dev web requests to anyway.treshtech.dev with the same path, so old claim links keep working. Email sending is unchanged: Resend/Brevo sender stays Anyway <no-reply@sendanyway.treshtech.dev>, do not touch its DKIM/SPF/MX records.
+- Still needed from Tomiwa for clean DNS: in Vercel Domains > treshtech.dev > DNS Records add CNAME, name `anyway`, value `cname.vercel-dns.com`. Do not delete the `sendanyway` CNAME or any Resend/Brevo email records. After it saves, check Vercel project send-anyway > Settings > Domains shows anyway.treshtech.dev valid. Optional belt and braces in that same Domains screen: edit sendanyway.treshtech.dev to redirect to anyway.treshtech.dev (308); the code redirect already covers it.
 - Old demo env vars deleted in Vercel. Code reads TEST_ISSUER_SECRET only for practice money.
 - Source pushed to https://github.com/Shelflife-NG/send-anyway with public logo images. Vercel Git connected; push to main deploys production.
 - Full platform test passed on testnet: wallet, send, claim, email, OTP, swap, developers API, webhooks, docs, pricing, landing.

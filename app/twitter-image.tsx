@@ -21,7 +21,7 @@ export default async function TwitterImage() {
           <div style={{ fontSize: 88, lineHeight: 0.98, fontWeight: 900, letterSpacing: -3 }}>Send money, even if they are not ready.</div>
           <div style={{ fontSize: 34, lineHeight: 1.3, maxWidth: 900 }}>USDC and XLM on Stellar, with a claim link when the receiver needs setup first.</div>
         </div>
-        <div style={{ fontSize: 28, fontWeight: 700 }}>sendanyway.treshtech.dev</div>
+        <div style={{ fontSize: 28, fontWeight: 700 }}>anyway.treshtech.dev</div>
       </div>
     ),
     size

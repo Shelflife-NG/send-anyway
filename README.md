@@ -17,7 +17,7 @@ npm install
 npm run dev
 ```
 
-Live: https://sendanyway.treshtech.dev
+Live: https://anyway.treshtech.dev (old https://sendanyway.treshtech.dev web links redirect there; email sending stays on sendanyway.treshtech.dev)
 
 Brand asset: `public/anyway-logo.png` (exact generated logo, used everywhere; do not redraw as SVG).
 
@@ -104,4 +104,4 @@ Every send, swap, claim, make-ready, cancel, edit-email, resend, return and deve
 
 ## Repo and deploy
 
-Source: https://github.com/Shelflife-NG/send-anyway (main). Vercel project send-anyway is connected to that repo, so a push to main deploys production to https://sendanyway.treshtech.dev. Public logo images live in `public/` in the repo. Secrets stay in Vercel env only, never in the repo.
+Source: https://github.com/Shelflife-NG/send-anyway (main). Vercel project send-anyway is connected to that repo, so a push to main deploys production to https://anyway.treshtech.dev. Public logo images live in `public/` in the repo. Secrets stay in Vercel env only, never in the repo.

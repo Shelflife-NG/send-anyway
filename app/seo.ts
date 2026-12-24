@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 
-export const siteUrl = "https://sendanyway.treshtech.dev";
+import { siteUrl } from "../lib/site-url";
+
+export { siteUrl };
 export const siteName = "Anyway";
 export const siteDescription = "Send USDC or XLM on Stellar to someone even if their account is not ready. They claim it with a link, or the money returns after expiry.";
 

@@ -23,7 +23,7 @@ export type SendRecord = {
 export class Anyway {
   constructor(
     private apiKey: string,
-    private baseUrl = "https://sendanyway.treshtech.dev",
+    private baseUrl = "https://anyway.treshtech.dev",
   ) {}
 
   private async call(path: string, body?: unknown) {

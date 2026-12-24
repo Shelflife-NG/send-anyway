@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Send } from "./stellar";
+import { baseUrl } from "./site-url";
 // @ts-ignore
 import { isEmail, escapeHtml, reminderTime, claimEmailText, parseSender, brevoCanSchedule } from "./email-core.mjs";
 
@@ -277,7 +278,7 @@ export async function emailCredsFor(send: any): Promise<EmailCreds | null> {
 }
 
 function codeHtml(code: string, kind: "claim" | "sign-in") {
-  const base = (process.env.NEXT_PUBLIC_BASE_URL || "https://sendanyway.treshtech.dev").replace(/\/$/, "");
+  const base = baseUrl();
   const spaced = code.split("").join(" ");
   return `<!doctype html><html><body style="margin:0;background:#fdda24;font-family:Arial,sans-serif;color:#171400">
   <div style="max-width:560px;margin:0 auto;padding:36px 20px">

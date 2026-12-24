@@ -36,8 +36,8 @@ r=await post("/api/check",{destination:receiver.publicKey(),asset:"USDC",network
 assert(r.status===401,"wrong key check 401");
 r=await post("/api/check",{destination:receiver.publicKey(),asset:"USDC",network:"testnet"},{"x-api-key":apiKey});
 assert(r.data.route==="direct","check direct with key");
-// dev config own resend (fake) + webhook to live receiver (exists check only there) -> use example invalid to see retry log? use https://sendanyway.treshtech.dev/api/webhook-receiver
-r=await post("/api/dev-config",{owner:sender.publicKey(),network:"testnet",emailFrom:"claims@example.com",resendKey:"re_fake_e2e",webhookUrl:"https://sendanyway.treshtech.dev/api/webhook-receiver",webhookSecret:"e2e-webhook-secret"},auth);
+// dev config own resend (fake) + webhook to live receiver (exists check only there) -> use example invalid to see retry log? use https://anyway.treshtech.dev/api/webhook-receiver
+r=await post("/api/dev-config",{owner:sender.publicKey(),network:"testnet",emailFrom:"claims@example.com",resendKey:"re_fake_e2e",webhookUrl:"https://anyway.treshtech.dev/api/webhook-receiver",webhookSecret:"e2e-webhook-secret"},auth);
 assert(r.data.ok && r.data.config.hasResendKey,"dev config save with session");
 r=await get("/api/dev-config",auth); assert(r.data.config.emailFrom==="claims@example.com","dev config read auth");
 r=await get("/api/dev-config"); assert(r.status===401,"dev config no auth 401");

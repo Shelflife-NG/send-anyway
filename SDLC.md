@@ -48,7 +48,7 @@ Webhooks: HMAC SHA-256 signed payload, delivered to the developer webhook URL wi
 - Tomiwa review and approval.
 - Festus email, DoraHacks team add.
 - GitHub repo Shelflife-NG/send-anyway pushed, README and licence in repo.
-- Vercel Git deploy from main to sendanyway.treshtech.dev verified.
+- Vercel Git deploy from main verified. Site domain changed 24 Dec 2026 to anyway.treshtech.dev; sendanyway.treshtech.dev web requests redirect there, email sending stays on sendanyway.treshtech.dev.
 - Product video under 3 minutes.
 - DoraHacks BUIDL submit before 29 Dec 2026, 9:00pm WAT, AI assistance disclosed.
 

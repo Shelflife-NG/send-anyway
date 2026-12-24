@@ -11,6 +11,7 @@ import { authenticateKey, presentedKey } from "@/lib/api-keys";
 import { requestOwner } from "@/lib/owner-auth";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
 import { recordActivity } from "@/lib/activity";
+import { baseUrl } from "@/lib/site-url";
 
 async function canSeeFull(req: NextRequest, send: any) {
   const key = presentedKey(req);
@@ -88,7 +89,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       return NextResponse.json({ error: "Sign this change with the sender wallet first." }, { status: 403 });
     }
     const rows = send.audit ? JSON.parse(send.audit) : [];
-    const base = process.env.NEXT_PUBLIC_BASE_URL || new URL(req.url).origin;
+    const base = baseUrl(new URL(req.url).origin);
 
     if (body.action === "cancel") {
       if (!send.escrowSecretEnc) {

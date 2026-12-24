@@ -3,6 +3,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { neon } from "@neondatabase/serverless";
+import { baseUrl } from "./site-url";
 
 export const HORIZON = "https://horizon-testnet.stellar.org";
 export const server = new StellarSdk.Horizon.Server(HORIZON);
@@ -353,7 +354,7 @@ export async function fireWebhook(event: string, send: Send) {
     }
   }
   if (!target) {
-    const base = process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3210";
+    const base = baseUrl("http://localhost:3210");
     target = `${base}/api/webhook-receiver`;
   }
   const signature = webhookSignature(secret, payload);

@@ -1,6 +1,6 @@
 # Anyway submission pack
 
-Stellar Hacks: Full Orbit. Deadline 29 Dec 2026, 9:00pm WAT. Target submit well before the deadline, after Tomiwa approval. The live product is deployed on Vercel at https://sendanyway.treshtech.dev. Nothing has been registered or submitted on DoraHacks yet. Source is pushed to https://github.com/Shelflife-NG/send-anyway and Vercel deploys production from main.
+Stellar Hacks: Full Orbit. Deadline 29 Dec 2026, 9:00pm WAT. Target submit well before the deadline, after Tomiwa approval. The live product is deployed on Vercel at https://anyway.treshtech.dev. Old sendanyway.treshtech.dev web links redirect there. Nothing has been registered or submitted on DoraHacks yet. Source is pushed to https://github.com/Shelflife-NG/send-anyway and Vercel deploys production from main.
 
 ## Exact DoraHacks draft preview
 
@@ -24,7 +24,7 @@ AI assistance was used for research, coding, and documentation, disclosed here. 
 
 Team: Tomiwa Sanni, Festus, Faith Ojo. Roles and DoraHacks accounts to confirm before submit.
 
-Live product: https://sendanyway.treshtech.dev
+Live product: https://anyway.treshtech.dev
 Repo: https://github.com/Shelflife-NG/send-anyway. Still to fill at submit time: product video URL.
 
 Testnet proof hashes:
@@ -49,7 +49,7 @@ Record at 1440 wide, wallet connected, claim link copied before recording. Say t
 ## Public repo instructions
 
 1. Done: source pushed to https://github.com/Shelflife-NG/send-anyway, clean of secrets, data/, node_modules/ and .next/. Public logo images uploaded to public/.
-2. Done: Vercel project send-anyway connected to the repo; push to main deploys https://sendanyway.treshtech.dev.
+2. Done: Vercel project send-anyway connected to the repo; push to main deploys https://anyway.treshtech.dev.
 3. Confirm README run steps from a clean clone before submit: npm install, npm run dev, open localhost:3210, npm test, npm run build.
 4. Fill video URL into the DoraHacks draft above, show Tomiwa the exact final text, submit only on his approval.
 

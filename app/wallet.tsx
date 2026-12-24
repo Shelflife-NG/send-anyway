@@ -112,8 +112,8 @@ async function walletConnectClient() {
     metadata: {
       name: "Anyway",
       description: "Send money on Stellar, even if they are not ready.",
-      url: "https://sendanyway.treshtech.dev",
-      icons: ["https://sendanyway.treshtech.dev/anyway-logo.png?v=bceef7cc"],
+      url: "https://anyway.treshtech.dev",
+      icons: ["https://anyway.treshtech.dev/anyway-logo.png?v=bceef7cc"],
       redirect: { universal: `${window.location.origin}${window.location.pathname}` },
     },
   });
