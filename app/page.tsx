@@ -28,8 +28,8 @@ export default function Landing() {
         <section className="hero">
           <div className="wrap hero-in">
             <div>
-              <h1>Send money.<br />Even if they are not ready.</h1>
-              <p className="hero-sub">Send to an email or wallet address. If they can receive it, the money lands. If they cannot yet, it waits safely behind a claim link. If they never claim it, it comes back to you.</p>
+              <h1>Pay anyone.<br />Ready or not.</h1>
+              <p className="hero-sub">Send dollars to an email or wallet. No setup needed first. They claim with a link, or it returns to you.</p>
               <div className="hero-cta">
                 <Link href="/wallet" className="btn btn-dark">Open wallet</Link>
                 <Link href="/developers" className="btn-ghost">Developers</Link>

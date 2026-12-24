@@ -197,8 +197,8 @@ function SendInner() {
       <main className="wrap app-main">
         <div className="app-head">
           <div>
-            <p className="eyebrow">Send money</p>
-            <h1>Send it anyway.</h1>
+            <p className="eyebrow">Anyway Send</p>
+            <h1>Send someone money, even if they are not ready.</h1>
             <p>They do not need to be ready first. It lands, it waits safely, or it comes back.</p>
           </div>
           <ModeTag />
