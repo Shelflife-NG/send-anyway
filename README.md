@@ -49,7 +49,7 @@ npm run build
 
 ## Honest status
 
-Test and Live both sign in the user wallet. Test mode uses Stellar testnet and an internal test USDC issuer, not Circle USDC. Live mode uses Stellar mainnet and Circle USDC. Sponsored reserves cover account plus trustline at claim; testnet sponsor is the test issuer, live needs the funded SPONSOR_SECRET wallet. Neon Postgres is used when DATABASE_URL is set, otherwise local files. Resend claim email, reminder and OTP are live: the sendanyway.treshtech.dev sending domain is verified and claim email plus OTP delivery were tested in a real inbox on 24 Dec 2026. Licensed cash-out is not built; the wallet button says Coming soon, Owllet Pay Nigeria/Africa is the roadmap plan.
+Test and Live both sign in the user wallet. Test mode uses Stellar testnet and an internal test USDC issuer, not Circle USDC. Live mode uses Stellar mainnet and Circle USDC. Sponsored reserves cover account plus trustline at claim; testnet sponsor is the test issuer, live needs the funded SPONSOR_SECRET wallet. Neon Postgres is used when DATABASE_URL is set, otherwise local files. Resend claim email, reminder and OTP are live, with Brevo coded as fallback when Resend hits its limit or is down (needs Brevo account, domain authentication and env keys to activate): the sendanyway.treshtech.dev sending domain is verified and claim email plus OTP delivery were tested in a real inbox on 24 Dec 2026. Licensed cash-out is not built; the wallet button says Coming soon, Owllet Pay Nigeria/Africa is the roadmap plan.
 
 AI assistance was used for research, coding and documentation, disclosed for Stellar Hacks. Team understands and can explain the implementation.
 
@@ -65,7 +65,7 @@ WalletConnect needs `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` set in Vercel. Create
 
 Neon Postgres is used when `DATABASE_URL` is set in Vercel. Schema is in `db/schema.sql` and the app also creates the tables on first use: sends, webhooks, receivers. Without `DATABASE_URL`, the app falls back to local file and memory store for local development.
 
-Set these in Vercel project settings, never in chat: `DATABASE_URL`, `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID`, `NEXT_PUBLIC_BASE_URL`, `WEBHOOK_SECRET`, `CLAIM_VAULT_KEY`, `SPONSOR_SECRET`, `TEST_ISSUER_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`. See .env.example for names only.
+Set these in Vercel project settings, never in chat: `DATABASE_URL`, `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID`, `NEXT_PUBLIC_BASE_URL`, `WEBHOOK_SECRET`, `CLAIM_VAULT_KEY`, `SPONSOR_SECRET`, `TEST_ISSUER_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`, `BREVO_API_KEY`, `BREVO_EMAIL_FROM` (Brevo is the fallback sender when Resend hits its limit or is down; product email only). See .env.example for names only.
 
 WalletConnect modal package check: `@walletconnect/modal` is deprecated and replaced by Reown AppKit. Current `@reown/appkit` has a postinstall script and a heavy EVM dependency tree, so it was not installed. The QR popup uses the existing `@walletconnect/sign-client` and `qrcode` packages.
 

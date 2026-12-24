@@ -37,6 +37,11 @@ Scopuly send and swap approval popup, approve and return. Reject any old pending
 ## Still to build or decide
 
 - Resend bounce and complaint webhooks, then inbox, spam, reminder and bounce tests.
+- Brevo email fallback code is built (24 Dec 2026). Resend stays the main sender; only when Resend hits its limit or is down does Anyway product email (claim, claim OTP, sign-in code, reminder) go through Brevo instead. Brevo message IDs are stored with a `brevo:` prefix so reminder cancel and support know the provider. Developer sends are separate: a developer's own Resend config stays theirs, no Brevo mixing.
+  - Still needed from Tomiwa: create the Brevo account, get sending approved, authenticate sendanyway.treshtech.dev in Brevo (add the Brevo DKIM/DMARC DNS records beside the Resend records, do not touch Resend records), create a Brevo API key, and put `BREVO_API_KEY` plus `BREVO_EMAIL_FROM` in Vercel Production env only (never chat or repo), then redeploy. Until then the fallback is dormant and the copy-claim-link message remains the limit fallback.
+  - Known limit: Brevo only schedules 72 hours ahead, so if Resend is limited and a reminder is further out than that, that reminder is skipped; the claim email still sends. A self-scheduled reminder needs the claim link stored encrypted, still roadmap.
+  - Trade-offs: free Brevo emails carry a small Brevo sticker. Pricing reason: Brevo Starter $9/month for 5,000 emails, Resend Pro $20/month for 50,000; Brevo is the better free backup now, Resend better value at volume. Re-check before paying.
+  - Test after env is set: force a Resend limit error, confirm Brevo delivers claim email and OTP to a real inbox, confirm no duplicate when Resend succeeds, confirm copy-link message still shows if both fail.
 - Monitoring, error alerts, support contact, privacy, terms and data deletion path.
 - Billing enforcement: first 20 claimed free, pay per use, monthly plans.
 - Sponsor reserve abuse limits, low-balance alerts and replenishment process.
