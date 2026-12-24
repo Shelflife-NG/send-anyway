@@ -54,12 +54,12 @@ export default function ApiKeysPage() {
       <header className="topbar"><h1>API keys</h1></header>
       <section className="card hook-card settings-card keys-card">
         {!wallet ? (
-          <p className="muted">Connect your wallet first. Keys belong to that wallet. <Link href="/wallet" className="btn-link">Open wallet</Link></p>
+          <p className="muted">Connect your wallet first. <Link href="/wallet" className="btn-link">Open wallet</Link></p>
         ) : (
           <>
             <div className="keys-head">
               <h2>Create a key</h2>
-              <p className="muted">Send your key with the <span className="mono">x-api-key</span> header. Keys are shown once and stored hashed, so we cannot show them again.</p>
+              <details className="disclose"><summary>How keys work</summary><div className="disclose-body"><p>Send your key with the <span className="mono">x-api-key</span> header. Keys are shown once and stored hashed, so we cannot show them again.</p></div></details>
             </div>
             <div className="keys-form">
               <label htmlFor="key-name">Key name</label>
@@ -76,7 +76,7 @@ export default function ApiKeysPage() {
               </div>
             )}
             <div className="keys-list-head"><h2>Your keys</h2></div>
-            {needsApproval && <p className="muted keys-empty">Approve once in your wallet to see your keys. <button type="button" className="btn-link" onClick={() => refresh(true)}>Approve and show keys</button></p>}
+            {needsApproval && <p className="muted keys-empty">Approve in your wallet to see keys. <button type="button" className="btn-link" onClick={() => refresh(true)}>Approve and show keys</button></p>}
             {keys.length === 0 && !needsApproval && <p className="muted keys-empty">No keys yet. Create one above.</p>}
             {keys.map((key) => (
               <div key={key.id} className="history-row">

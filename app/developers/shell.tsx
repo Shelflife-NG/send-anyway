@@ -42,7 +42,7 @@ export function DeveloperShell({ children }: { children: React.ReactNode }) {
           <LogoMark />
           <p className="eyebrow">Anyway Send</p>
           <h1>Are you a developer?</h1>
-          <p>This area is for building with the Anyway API: API keys, webhooks and your own email and wallet settings. If you just want to send or receive money, the wallet is for you.</p>
+          <p>API keys and webhooks for your app. Just sending money? Use the wallet.</p>
           <div className="dev-gate-actions">
             <button type="button" className="btn" onClick={() => answerDev(true)}><Code size={19} weight="bold" /> Yes, I am a developer</button>
             <button type="button" className="btn-ghost" onClick={() => answerDev(false)}><Wallet size={19} weight="bold" /> No, open my wallet</button>

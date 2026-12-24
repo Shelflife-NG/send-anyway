@@ -27,8 +27,8 @@ export default function DevelopersOverview() {
 
   const steps = [
     { done: Boolean(wallet), label: wallet ? `Wallet connected · ${displayName} ${short(wallet)}` : "Connect your wallet", href: "/wallet", cta: "Open wallet" },
-    { done: (keyCount ?? 0) > 0, label: "Create an API key for your app", href: "/developers/keys", cta: "API keys" },
-    { done: emailReady, label: "Add your Resend key and email-from", href: "/developers/settings", cta: "Settings" },
+    { done: (keyCount ?? 0) > 0, label: "Create an API key", href: "/developers/keys", cta: "API keys" },
+    { done: emailReady, label: "Add email settings", href: "/developers/settings", cta: "Settings" },
     { done: Boolean(config?.webhookUrl), label: "Add your webhook URL", href: "/developers/settings", cta: "Settings" },
   ];
 
@@ -37,22 +37,22 @@ export default function DevelopersOverview() {
       <div className="page-head dev-head">
         <div>
           <p className="eyebrow">Anyway Send</p>
-          <h1>Build with Anyway Send</h1>
-          <p>Keys, webhooks and email settings for your app.</p>
+          <h1>Overview</h1>
+          
         </div>
         <Link href="/docs" className="btn-ghost"><BookOpen size={18} weight="bold" /> Anyway Send docs</Link>
       </div>
 
       <div className="dev-stats">
-        <section><span>Waiting to be claimed</span><b className="num">{waiting}</b></section>
-        <section><span>Landed or claimed</span><b className="num">{landed}</b></section>
+        <section><span>Waiting</span><b className="num">{waiting}</b></section>
+        <section><span>Landed</span><b className="num">{landed}</b></section>
         <section><span>Active API keys</span><b className="num">{keyCount ?? "—"}</b></section>
         <section><span>Webhook events</span><b className="num">{webhooks.length}</b></section>
       </div>
 
       <div className="wallet-grid dev-grid">
         <section className="wallet-card-box">
-          <h3>Set up your app</h3>
+          <h3>Setup</h3>
           <ol className="dev-steps">
             {steps.map((step) => (
               <li key={step.label} className={step.done ? "done" : ""}>

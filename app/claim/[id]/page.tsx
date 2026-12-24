@@ -10,6 +10,7 @@ import { encryptBackup } from "@/lib/encrypted-backup";
 import { askWalletPin } from "../../approval-gate";
 import { recordActivity } from "../../activity-client";
 import { FlowStatus } from "../../feedback";
+import { HowTo } from "../../how-to";
 
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -44,6 +45,7 @@ export default function ClaimPage() {
   const [promo, setPromo] = useState(false);
   const [backupSaved, setBackupSaved] = useState(false);
   const [claimedVia, setClaimedVia] = useState<Choice | "">("");
+  const [howToOpen, setHowToOpen] = useState(false);
 
   useEffect(() => {
     savedBrowserWallet().then(setSavedWallet).catch(() => {});
@@ -279,6 +281,7 @@ export default function ClaimPage() {
     setOtpNote("Email confirmed. Now choose where the money lands.");
   }
 
+  const emailStep = Boolean(send && String(send.contact).includes("@") && otpState !== "verified" && send.status === "waiting" && state !== "done");
   const canClaim =
     choice === "paste" ? /^G[A-Z2-7]{55}$/.test(paste.trim()) :
     choice === "connect" ? Boolean(wallet) :
@@ -298,14 +301,6 @@ export default function ClaimPage() {
             <p className="from">{send.status === "claimed" || state === "done" ? `Money claimed by ${send.contact}` : send.status === "returned" ? `Money returned to the sender` : `Money is waiting for ${send.contact}`}</p>
             <div className="claim-amount num">{Number(send.amount).toLocaleString()} <small>{send.asset}</small></div>
             {send.note && <p className="claim-note">{send.note}</p>}
-            <div className="claim-rows">
-              {send.status === "claimed" || state === "done"
-                ? <div><span>Status</span><b>Claimed</b></div>
-                : send.status === "returned"
-                ? <div><span>Status</span><b>Returned to sender</b></div>
-                : <><div><span>Claim before</span><b className="num">{when(send.expiresAt)}</b></div>
-              <div><span>If unclaimed</span><b>Returns to sender</b></div></>}
-            </div>
 
             {state === "done" || send.status === "claimed" ? (
               <div className="claim-done">
@@ -335,7 +330,8 @@ export default function ClaimPage() {
               </div>
             ) : send.status === "waiting" ? (
               <>
-                {String(send.contact).includes("@") && otpState !== "verified" && (
+                <p className="claim-step">{emailStep ? "Step 1 of 2 · Confirm your email" : "Step 2 of 2 · Choose where it lands"}</p>
+                {emailStep && (
                   <div className="claim-panel otp-panel">
                     <b>Confirm this email is yours</b>
                     <p>We send a code to {send.contact}.</p>
@@ -353,16 +349,17 @@ export default function ClaimPage() {
                     {otpNote && <p className="muted small">{otpNote}</p>}
                   </div>
                 )}
+                {!emailStep && (<>
                 <h2 className="claim-where">Where should it land?</h2>
                 <div className="claim-choices" role="tablist" aria-label="Claim destination">
                   <button type="button" className={choice === "create" ? "on" : ""} onClick={() => setChoice("create")}>
                     <b>{savedWallet ? "My Anyway wallet" : "Create my wallet"}</b><span>{savedWallet ? "Already saved on this device." : "No app to install. Easiest."}</span>
                   </button>
                   <button type="button" className={choice === "connect" ? "on" : ""} onClick={() => setChoice("connect")}>
-                    <b>I have a wallet</b><span>Connect Varial, LOBSTR, mobile…</span>
+                    <b>I have a wallet</b><span>Connect it here.</span>
                   </button>
                   <button type="button" className={choice === "paste" ? "on" : ""} onClick={() => setChoice("paste")}>
-                    <b>Paste address</b><span>Send it to an address I own.</span>
+                    <b>Paste address</b><span>An address you own.</span>
                   </button>
                 </div>
 
@@ -370,7 +367,7 @@ export default function ClaimPage() {
                   <div className="claim-panel">
                     {!created && !savedWallet && (
                       <>
-                        <p>Created on your device, set up to receive {send.asset}. You buy no XLM.</p>
+                        <p>Created on this device. Ready to receive {send.asset}.</p>
                         <label className="consent-row">
                           <input type="checkbox" checked={promo} onChange={(e) => setPromo(e.target.checked)} />
                           <span>Email me Anyway product updates and offers.</span>
@@ -411,9 +408,10 @@ export default function ClaimPage() {
                   </div>
                 )}
 
-                <button className="btn claim-btn" onClick={claim} disabled={!canClaim || state === "claiming"}>
-                  {state === "claiming" ? "Claiming into your wallet..." : `Claim ${Number(send.amount).toLocaleString()} ${send.asset} to my wallet`}
-                </button>
+                </>)}
+                {!emailStep && <button className="btn claim-btn" onClick={claim} disabled={!canClaim || state === "claiming"}>
+                  {state === "claiming" ? "Claiming into your wallet..." : `Claim ${Number(send.amount).toLocaleString()} ${send.asset}`}
+                </button>}
               </>
             ) : (
               <div className="claim-done"><h2>Status: {send.status}</h2></div>
@@ -426,10 +424,34 @@ export default function ClaimPage() {
                 label={state === "claiming" ? "Claiming on Stellar" : state === "creating" ? "Creating your wallet" : undefined}
               />
             )}
-            {send.status === "waiting" && state !== "done" && <p className="claim-foot">Keep this link private.</p>}
+            {send.status === "waiting" && state !== "done" && (
+              <details className="disclose claim-howto">
+                <summary>How to claim</summary>
+                <div className="disclose-body">
+                  <p>1. Confirm your email with the code we send you.</p>
+                  <p>2. Choose where the money lands. Creating a wallet here is easiest.</p>
+                  <p>3. Tap Claim. The money goes into that wallet.</p>
+                  <small>Claim before {when(send.expiresAt)}. If nobody claims it, the money returns to the sender. Keep this link private: anyone with the full link and the email code can claim. Setup reserve is covered in XLM by the sponsor, so you buy no XLM.</small>
+                  <button type="button" className="btn-link" onClick={() => setHowToOpen(true)}>Show me step by step</button>
+                </div>
+              </details>
+            )}
           </>
         )}
       </main>
+      {send?.status === "waiting" && state !== "done" && (
+        <HowTo
+          id="claim"
+          title="How to claim"
+          forceOpen={howToOpen}
+          onClose={() => setHowToOpen(false)}
+          steps={[
+            { heading: "Confirm your email", text: "Tap Email me a code, then type the 6-digit code from your inbox. This proves the money is yours." },
+            { heading: "Choose where it lands", text: "Create a wallet here if you do not have one. It takes seconds and needs no app install. Or connect a wallet you already use." },
+            { heading: "Tap Claim", text: "The money goes into that wallet. If you do not claim in time, it returns to the sender." },
+          ]}
+        />
+      )}
     </div>
   );
 }

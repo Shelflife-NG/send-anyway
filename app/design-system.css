@@ -818,3 +818,24 @@ html[data-theme="dark"] .demo-lead{color:var(--text-muted)}
 .wallet-balance-breakdown{margin:8px 0 0;font-size:14px;color:var(--text-muted,var(--body));position:relative;z-index:1}
 html[data-theme="dark"] .max-btn{background:rgba(253,218,36,.14);color:var(--brand);border-color:rgba(253,218,36,.35)}
 html[data-theme="dark"] .amount-hint{color:var(--text-muted)}
+
+/* Simple app flow: one step on screen, details behind How to.
+   Fixes the huge Confirm oval (height:100% inside a wrapped flex row)
+   and overlapping copy/share/email buttons (nowrap labels in 3 columns). */
+.row:has(>.input){align-items:center}
+.row:has(>.input)>.btn,.row:has(>.input)>.btn-ghost{height:auto;min-height:52px;flex:0 1 160px}
+.row:has(>.input)>.input{min-height:52px}
+.success-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;width:100%}
+.success-actions>.btn,.success-actions>.btn-ghost{height:auto;min-height:50px;white-space:normal;line-height:1.25;padding:11px 12px}
+@media(max-width:560px){
+  .success-actions{grid-template-columns:1fr}
+  .row:has(>.input)>.btn,.row:has(>.input)>.btn-ghost{flex:1 1 100%}
+}
+.claim-step{margin:22px 0 4px;font-size:13px;font-weight:800;letter-spacing:.02em;color:var(--text-muted,var(--body));text-transform:uppercase}
+.claim-where{margin-top:18px}
+.claim-howto{margin-top:22px}
+.claim-howto .disclose-body p{margin:0;line-height:1.55}
+.howto-sheet{display:grid;gap:14px}
+.howto-sheet h2{margin:0}
+.howto-kicker{margin:0;font-size:13px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--text-muted,var(--body))}
+.wallet-panel .disclose-body p{margin:0;line-height:1.55}

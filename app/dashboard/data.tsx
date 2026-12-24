@@ -307,7 +307,7 @@ export function SendsTable({ rows, activity }: { rows: any[]; activity?: Activit
             {sel.status === "waiting" && (
               <div className="claim-panel">
                 <h3>{sel.emailStatus === "limit" || sel.emailStatus === "failed" ? "Email failed" : "Wrong email or need to stop it?"}</h3>
-                <p className="muted">{sel.emailStatus === "limit" || sel.emailStatus === "failed" ? "We could not email the receiver. Sign once to create a fresh claim link, then copy it and send it to them yourself. Creating it kills the old link." : "Before claim, the sender can fix the receiver email, resend a fresh link, or cancel and get the money back. Every change kills the old link and is written to the audit log. Sign with the sender wallet to prove it is you."}</p>
+                <p className="muted">{sel.emailStatus === "limit" || sel.emailStatus === "failed" ? "We could not email them. Create a fresh link and send it yourself." : "Fix the email, resend, or cancel before they claim."}</p>
                 <label>New receiver email</label>
                 <input className="input" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} placeholder="correct@example.com" />
                 <div className="row">

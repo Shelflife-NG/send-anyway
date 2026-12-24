@@ -15,9 +15,8 @@ export default function ReceiversPage() {
   const rows = [...people.values()];
   return (
     <>
-      <header className="topbar"><h1>Receivers</h1><div className="top-actions"><Link href="/wallet?tab=send" className="btn">Send to someone</Link></div></header>
+      <header className="topbar"><h1>Receivers</h1><div className="top-actions"><Link href="/wallet?tab=send" className="btn">Send</Link></div></header>
       <section className="tx">
-        <div className="tx-head"><h2>People you have paid</h2></div>
         <table className="sends receivers-table">
           <thead><tr><th>Receiver</th><th>Sends</th><th>Waiting</th><th>Last send</th><th className="r">Total sent</th></tr></thead>
           <tbody>
@@ -30,7 +29,7 @@ export default function ReceiversPage() {
                 <td className="r amt num">{money(person.total)}</td>
               </tr>
             ))}
-            {rows.length === 0 && <tr><td colSpan={5} className="empty">No receivers yet. Send money and they show up here.</td></tr>}
+            {rows.length === 0 && <tr><td colSpan={5} className="empty">No receivers yet.</td></tr>}
           </tbody>
         </table>
       </section>

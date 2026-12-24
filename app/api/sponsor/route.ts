@@ -12,6 +12,19 @@ async function sponsor(mainnet: boolean) {
   return StellarSdk.Keypair.fromSecret(secret);
 }
 
+// Sponsor cover is always XLM, even when the money being sent is USDC:
+// Stellar reserves and network fees are paid in XLM, never in the asset.
+async function sponsorSpendableXlm(server: StellarSdk.Horizon.Server, sponsorKeys: StellarSdk.Keypair) {
+  try {
+    const account: any = await server.loadAccount(sponsorKeys.publicKey());
+    const xlm = Number(account.balances.find((b: any) => b.asset_type === "native")?.balance || 0);
+    const reserve = (2 + (account.subentry_count || 0) + (account.num_sponsoring || 0) - (account.num_sponsored || 0)) * 0.5;
+    return Math.max(0, xlm - reserve);
+  } catch {
+    return -1; // sponsor account does not exist on this network yet
+  }
+}
+
 function horizon(mainnet: boolean) {
   return new StellarSdk.Horizon.Server(mainnet ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
 }
@@ -24,6 +37,48 @@ export async function POST(req: NextRequest) {
   const sponsorKeys = await sponsor(mainnet).catch(() => null);
 
   try {
+    if (body.action === "status") {
+      if (!sponsorKeys) return NextResponse.json({ available: false, reason: "not-funded" });
+      const spendable = await sponsorSpendableXlm(server, sponsorKeys);
+      return NextResponse.json({
+        available: spendable >= 0.51,
+        sponsor: sponsorKeys.publicKey(),
+        reason: spendable < 0 ? "sponsor-missing" : spendable >= 0.51 ? "ready" : "sponsor-low",
+      });
+    }
+
+    if (body.action === "submit-sponsored") {
+      // Sender signed a send whose waiting-money reserve is sponsored in
+      // XLM. Verify the exact shape before the sponsor signs anything, so
+      // the sponsor can never be used to pay for other operations.
+      if (!sponsorKeys) return NextResponse.json({ error: "Setup cover is not funded yet." }, { status: 501 });
+      const inner = StellarSdk.TransactionBuilder.fromXDR(String(body.xdr || ""), passphrase) as StellarSdk.Transaction;
+      const ops: any[] = inner.operations || [];
+      const claimable = ops.find((op) => op.type === "createClaimableBalance");
+      const begin = ops.find((op) => op.type === "beginSponsoringFutureReserves");
+      const end = ops.find((op) => op.type === "endSponsoringFutureReserves");
+      const assetOk = claimable && (
+        (claimable.asset?.isNative?.() && claimable.asset.code === "XLM") ||
+        (claimable.asset?.code === "USDC" && claimable.asset?.issuer === (mainnet ? CIRCLE : (await testIssuer()).asset.getIssuer()))
+      );
+      const shapeOk = ops.length === 3 && begin && claimable && end
+        && begin.sponsoredId === inner.source
+        && begin.source === sponsorKeys.publicKey()
+        && end.source === inner.source
+        && assetOk
+        && Number(claimable.amount) > 0 && Number(claimable.amount) <= 10000;
+      if (!shapeOk) return NextResponse.json({ error: "That send cannot be covered. Nothing was sent." }, { status: 400 });
+      const spendable = await sponsorSpendableXlm(server, sponsorKeys);
+      if (spendable < 0.51) {
+        return NextResponse.json({ error: "Setup cover is low right now, so this send cannot be covered. Nothing was sent. Try again later." }, { status: 501 });
+      }
+      inner.sign(sponsorKeys);
+      const bump = StellarSdk.TransactionBuilder.buildFeeBumpTransaction(sponsorKeys, "100000", inner, passphrase);
+      bump.sign(sponsorKeys);
+      const result: any = await server.submitTransaction(bump);
+      return NextResponse.json({ hash: result.hash, result_xdr: result.result_xdr });
+    }
+
     if (body.action === "submit") {
       const tx = StellarSdk.TransactionBuilder.fromXDR(String(body.xdr || ""), passphrase) as StellarSdk.Transaction;
       if (sponsorKeys) tx.sign(sponsorKeys);
@@ -42,6 +97,9 @@ export async function POST(req: NextRequest) {
 
     if (body.action === "feebump") {
       if (!sponsorKeys) return NextResponse.json({ error: "Live setup cover is not funded yet. Your wallet can still set itself up if it has some XLM." }, { status: 501 });
+      if ((await sponsorSpendableXlm(server, sponsorKeys)) < 0.01) {
+        return NextResponse.json({ error: "Setup cover is low right now. The money is still waiting safely. Try again later." }, { status: 501 });
+      }
       const inner = StellarSdk.TransactionBuilder.fromXDR(String(body.xdr || ""), passphrase) as StellarSdk.Transaction;
       const bump = StellarSdk.TransactionBuilder.buildFeeBumpTransaction(sponsorKeys, "100000", inner, passphrase);
       bump.sign(sponsorKeys);
@@ -72,6 +130,15 @@ export async function POST(req: NextRequest) {
         .build();
       return NextResponse.json({ ready: false, stage: "trustline", selfPay: true, xdr: selfTx.toXDR() });
     }
+    const neededXlm = !account && body.asset !== "XLM" ? 1.01 : 0.51;
+    const spendableXlm = await sponsorSpendableXlm(server, sponsorKeys);
+    if (spendableXlm < neededXlm) {
+      return NextResponse.json({
+        error: mainnet
+          ? "Setup cover is low right now, so we cannot set this wallet up for free yet. The money is still waiting safely. Try again later."
+          : "Practice setup cover is low right now. Try again in a moment.",
+      }, { status: 501 });
+    }
     const sponsorAccount = await server.loadAccount(sponsorKeys.publicKey());
 
     const txSource = account ? await server.loadAccount(destination) : sponsorAccount;
@@ -94,7 +161,7 @@ export async function POST(req: NextRequest) {
     const codes = e?.response?.data?.extras?.result_codes;
     const raw = codes ? JSON.stringify(codes) : String(e?.message || "");
     const error = /op_low_reserve|tx_insufficient_balance/i.test(raw)
-      ? "This wallet needs a little more XLM locked before it can receive dollars. Add some XLM, then tap Make ready again."
+      ? "Setup cover could not lock the XLM reserve for this wallet. The money is still waiting safely. Try again later."
       : /op_no_trust|trust/i.test(raw)
         ? "The dollar setup did not finish. Tap Make ready again and approve in your wallet."
         : /not found|404/i.test(raw)

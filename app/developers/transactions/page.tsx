@@ -11,7 +11,7 @@ export default function TransactionsPage() {
     <>
       <header className="topbar"><h1>Transactions</h1><div className="top-actions"><Link href="/wallet?tab=send" className="btn">New send</Link></div></header>
       <section className="tx">
-        <div className="tx-head"><h2>All sends</h2>
+        <div className="tx-head">
           <div className="tabs">{([["recent", "Recent"], ["waiting", "Waiting"], ["landed", "Landed"], ["returned", "Returned"]] as const).map(([value, name]) => (
             <button key={value} className={tab === value ? "on" : ""} onClick={() => setTab(value)}>{name}</button>
           ))}</div>

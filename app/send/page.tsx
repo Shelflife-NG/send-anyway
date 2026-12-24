@@ -115,12 +115,20 @@ function SendInner() {
         : source.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
       if (asset === "USDC" && !held) throw new Error("This wallet cannot hold dollars yet. Make it ready to receive dollars first. Nothing was sent.");
       if (!held || Number(held.balance) < Number(amount)) throw new Error(`Not enough ${asset} in this wallet. You have ${held?.balance || "0"} ${asset}. Nothing was sent.`);
+      // Sponsor cover pays the waiting-money reserve and fee in XLM,
+      // even when sending USDC.
+      let sponsorCover: string | null = null;
+      if (!ready) {
+        const status = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "status", network: live ? "mainnet" : "testnet" }) }).then((r) => r.json()).catch(() => null);
+        if (status?.available && status?.sponsor) sponsorCover = status.sponsor;
+      }
       const builder = new StellarSdk.TransactionBuilder(source, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase });
       const expiresAt = new Date(Date.now() + Number(expiry) * 60000);
       if (ready) {
         builder.addOperation(StellarSdk.Operation.payment({ destination, asset: assetObj, amount }));
       } else {
         const expirySec = Math.floor(expiresAt.getTime() / 1000).toString();
+        if (sponsorCover) builder.addOperation(StellarSdk.Operation.beginSponsoringFutureReserves({ sponsoredId: wallet, source: sponsorCover }));
         builder.addOperation(StellarSdk.Operation.createClaimableBalance({
           asset: assetObj, amount,
           claimants: [
@@ -128,14 +136,23 @@ function SendInner() {
             new StellarSdk.Claimant(wallet, StellarSdk.Claimant.predicateNot(StellarSdk.Claimant.predicateBeforeAbsoluteTime(expirySec))),
           ],
         }));
+        if (sponsorCover) builder.addOperation(StellarSdk.Operation.endSponsoringFutureReserves({ source: wallet }));
       }
       const tx = builder.setTimeout(900).build();
       const signedXdr = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve ${amount} ${asset} in ${displayName}.` : next === "approved" ? "Approved. Sending now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
       setStage("sending"); setStageMessage("Your approval is in. Sending on Stellar.");
-      const result: any = await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signedXdr, passphrase));
+      let result: any;
+      if (sponsorCover) {
+        const covered = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit-sponsored", xdr: signedXdr, network: live ? "mainnet" : "testnet" }) });
+        const coveredData = await covered.json();
+        if (!covered.ok) throw new Error(coveredData.error || "Send failed. Nothing was sent.");
+        result = coveredData;
+      } else {
+        result = await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signedXdr, passphrase));
+      }
       let balanceId: string | undefined;
       if (!ready) {
-        try { balanceId = StellarSdk.getClaimableBalanceIdFromResult(StellarSdk.xdr.TransactionResult.fromXdr(result.result_xdr, "base64"), 0); } catch {}
+        try { balanceId = StellarSdk.getClaimableBalanceIdFromResult(StellarSdk.xdr.TransactionResult.fromXdr(result.result_xdr, "base64"), sponsorCover ? 1 : 0); } catch {}
       }
       const send = {
         id: Math.random().toString(36).slice(2, 10), amount, asset: asset === "XLM" ? "XLM" : "USDC",
@@ -215,16 +232,14 @@ function SendInner() {
         <div className="app-head">
           <div>
             <p className="eyebrow">Anyway Send</p>
-            <h1>Send someone money, even if they are not ready.</h1>
-            <p>It lands, it waits, or it comes back.</p>
-          </div>
+            <h1>Send money</h1>
+            </div>
           <ModeTag />
         </div>
 
         {live && (
           <div className="live-warning">
-            <b>Live mode. This is real money.</b>
-            You approve every send in your wallet. Check the receiver carefully. Real-money payments cannot be reversed.
+            <b>Live · real money.</b> Check the receiver. Payments cannot be reversed.
           </div>
         )}
         <div className="app-grid">
@@ -232,7 +247,6 @@ function SendInner() {
             {!wallet ? (
               <>
                 <h2>Connect your wallet</h2>
-                <p className="muted">Connect your wallet to approve sends, or check a receiver first.</p>
                 <WalletPicker
                   onConnect={connect}
                   onReceiver={(receiver, nextAsset, result) => {
@@ -268,7 +282,7 @@ function SendInner() {
                   <input className="input" value={contact} onChange={(e) => { setContact(e.target.value); setCheck(null); }} placeholder="Email or wallet address" />
                   {contact.includes("@") && (
                     <>
-                      <div className="note-box"><b>Check this email twice.</b> The wrong inbox can claim.</div>
+                      <p className="muted small">Check this email twice. The wrong inbox can claim.</p>
                       <label>Type the email again</label>
                       <input className="input" value={confirmContact} onChange={(e) => setConfirmContact(e.target.value)} placeholder="ada@example.com" />
                     </>
@@ -293,8 +307,7 @@ function SendInner() {
                     <button className="btn-ghost" onClick={doCheck} disabled={busy !== "" || !contact.startsWith("G")}>{busy === "check" ? "Checking..." : "Check receiver"}</button>
                   </div>
                   <FlowStatus stage={stage} message={stageMessage} />
-                  {live && <p className="muted small">You approve in your wallet. Check the receiver before approving.</p>}
-                </div>
+                                  </div>
               </>
             )}
           </section>
@@ -303,7 +316,7 @@ function SendInner() {
             <section className="side-card">
               <h3>{wallet ? "Your wallet" : "Wallet balance"}</h3>
               {!wallet ? (
-                <p className="muted">Connect a wallet to see your balance and send.</p>
+                <p className="muted">No wallet connected.</p>
               ) : balances ? (
                 <>
                   <div className="balance-row"><span>{live ? "Dollars" : "Practice dollars"}</span><b className="num">{money(Number(balances.usdcBalance || 0))}</b></div>
@@ -314,12 +327,11 @@ function SendInner() {
                       {busy === "funds" ? "Adding practice dollars..." : "Get 100 practice dollars"}
                     </button>
                   )}
-                  {live && <p className="muted small">Dollar token: Circle USDC.</p>}
-                </>
+                                  </>
               ) : <p className="muted">Loading balance...</p>}
             </section>
             <section className="side-card">
-              <h3>Recent sends</h3>
+              <h3>Recent</h3>
               {history.length === 0 && <p className="muted">Nothing sent yet.</p>}
               {history.map((send) => (
                 <div key={send.id} className="history-row">
@@ -327,7 +339,7 @@ function SendInner() {
                   <div className="history-amt"><b className="num">{money(Number(send.amount))}</b><span className={`badge b-${send.status}`}>{send.status}</span></div>
                 </div>
               ))}
-              <Link href="/wallet?tab=activity" className="btn-link">See all in wallet</Link>
+              <Link href="/wallet?tab=activity" className="btn-link">See all</Link>
             </section>
           </aside>
         </div>
