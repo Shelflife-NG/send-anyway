@@ -149,13 +149,6 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     } else {
       rows.push({ at: new Date().toISOString(), action: "claim-link-resent", by: send.sender });
     }
-    await recordActivity({
-      wallet: send.sender, kind: "send",
-      title: body.action === "edit-email" ? "Receiver email fixed" : "Claim link resent",
-      detail: "Fresh claim link sent, old link dead",
-      amount: String(send.amount), asset: String(send.asset),
-      status: "waiting", network: send.network, sendId: send.id,
-    });
     const token = crypto.randomBytes(32).toString("base64url");
     send.claimTokenHash = hashValue(token);
     send.audit = JSON.stringify(rows.slice(-50));
@@ -163,7 +156,16 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const claimLink = `/claim/${send.id}#${token}.${packed}`;
     const creds = await emailCredsFor(send);
     await cancelReminder(send, creds);
-    Object.assign(send, await sendClaimEmails(send, `${base}${claimLink}`, creds));
+    Object.assign(send, await sendClaimEmails(send, `${base}${claimLink}`, creds, crypto.randomBytes(6).toString("hex")));
+    await recordActivity({
+      wallet: send.sender, kind: "send",
+      title: body.action === "edit-email" ? "Receiver email fixed" : "Claim link resent",
+      detail: send.emailStatus === "sent"
+        ? send.emailFallback ? "Fresh claim email sent through Brevo fallback, old link dead" : "Fresh claim email sent, old link dead"
+        : send.emailError || "Fresh claim link created, email did not go through. Copy it yourself.",
+      amount: String(send.amount), asset: String(send.asset),
+      status: "waiting", network: send.network, sendId: send.id,
+    });
     await saveStore(store);
     return NextResponse.json({ send: publicSend(send), claimLink });
   }

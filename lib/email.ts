@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Send } from "./stellar";
 import { baseUrl } from "./site-url";
 // @ts-ignore
-import { isEmail, escapeHtml, reminderTime, claimEmailText, parseSender, brevoCanSchedule } from "./email-core.mjs";
+import { isEmail, escapeHtml, reminderTime, claimEmailText, parseSender, brevoCanSchedule, claimEmailKeys, plainEmailError } from "./email-core.mjs";
 
 // Resend is the main sender. Brevo is the fallback for Anyway product email
 // only, used when Resend hits its daily/monthly limit or is down. Developer
@@ -163,27 +163,33 @@ async function sendViaBrevo(creds: EmailCreds, mail: Mail) {
 // config mistake in Resend still shows instead of being silently masked.
 // A network failure is ambiguous (the email may have gone), so a fallback
 // send after one can rarely duplicate; the claim link is the same either way.
-async function sendMail(creds: EmailCreds, mail: Mail) {
+type SentMail = { id: string; provider: "resend" | "brevo"; fallback: boolean };
+
+async function sendMail(creds: EmailCreds, mail: Mail): Promise<SentMail> {
   const hasResend = Boolean(creds.resendKey && creds.emailFrom);
   const hasBrevo = Boolean(creds.brevoKey && creds.brevoFrom);
-  if (!hasResend) return sendViaBrevo(creds, mail);
+  if (!hasResend) return { id: await sendViaBrevo(creds, mail), provider: "brevo", fallback: false };
   try {
-    return await sendViaResend(creds, mail);
+    return { id: await sendViaResend(creds, mail), provider: "resend", fallback: false };
   } catch (e: any) {
-    if (!hasBrevo || !(e?.emailLimit || e?.providerDown)) throw e;
+    // Any Resend rejection falls back to Brevo: limit, down, or a Resend
+    // config/domain problem Brevo does not share. An error response means
+    // Resend did not accept it, so this cannot double-send from Resend.
+    if (!hasBrevo) throw e;
     try {
       const id = await sendViaBrevo(creds, mail);
       console.error(`[Anyway email] Resend failed (${e?.message || e}); sent through Brevo fallback.`);
-      return id;
+      return { id, provider: "brevo", fallback: true };
     } catch (brevoError: any) {
       if (brevoError?.tooFar) throw e;
-      brevoError.emailLimit = Boolean(brevoError.emailLimit || e?.emailLimit);
+      brevoError.emailLimit = Boolean(brevoError.emailLimit && e?.emailLimit);
+      brevoError.message = `Resend: ${e?.message || e} Brevo: ${brevoError?.message || brevoError}`;
       throw brevoError;
     }
   }
 }
 
-export async function sendClaimEmails(send: Send, claimUrl: string, creds: EmailCreds | null = productEmailCreds()) {
+export async function sendClaimEmails(send: Send, claimUrl: string, creds: EmailCreds | null = productEmailCreds(), attempt = "") {
   if (send.status !== "waiting" || !isEmail(send.contact)) {
     return { emailStatus: "not-needed" as const };
   }
@@ -191,14 +197,15 @@ export async function sendClaimEmails(send: Send, claimUrl: string, creds: Email
     return { emailStatus: "not-configured" as const };
   }
   const asset = String(send.asset || "").replace(/ \(.*\)$/, "");
+  const keys = claimEmailKeys(send.id, attempt);
   try {
-    const emailId = await sendMail(creds, {
+    const sent = await sendMail(creds, {
       to: send.contact,
       subject: `${send.amount} ${asset} is waiting for you on Anyway`,
       html: claimHtml(send, claimUrl, false),
       text: claimEmailText(send, claimUrl, false),
       tags: [`send_id-${send.id}`, "kind-claim"],
-      idempotencyKey: `claim-${send.id}`,
+      idempotencyKey: keys.claim,
     });
     let reminderId: string | undefined;
     let reminderAt: string | undefined;
@@ -209,15 +216,15 @@ export async function sendClaimEmails(send: Send, claimUrl: string, creds: Email
         // cannot schedule it, so that reminder is skipped. The claim email
         // above still went; a self-scheduled reminder needs the claim link
         // stored encrypted, which is roadmap work in WHATS-LEFT.md.
-        reminderId = await sendMail(creds, {
+        reminderId = (await sendMail(creds, {
           to: send.contact,
           subject: `Reminder: ${send.amount} ${asset} is still waiting on Anyway`,
           html: claimHtml(send, claimUrl, true),
           text: claimEmailText(send, claimUrl, true),
           scheduledAt: when,
           tags: [`send_id-${send.id}`, "kind-reminder"],
-          idempotencyKey: `reminder-${send.id}`,
-        });
+          idempotencyKey: keys.reminder,
+        })).id;
         reminderAt = when;
       } catch (e: any) {
         console.error("[Anyway email] reminder not scheduled:", e?.message || e);
@@ -226,14 +233,17 @@ export async function sendClaimEmails(send: Send, claimUrl: string, creds: Email
     }
     return {
       emailStatus: "sent" as const,
-      emailId,
+      emailId: sent.id,
+      emailProvider: sent.provider,
+      emailFallback: sent.fallback,
+      emailError: undefined,
       emailSentAt: new Date().toISOString(),
       reminderId,
       reminderAt,
     };
   } catch (e: any) {
     console.error("[Anyway email]", e?.message || e);
-    return { emailStatus: e?.emailLimit ? "limit" as const : "failed" as const, emailError: String(e?.message || "Email failed") };
+    return { emailStatus: e?.emailLimit ? "limit" as const : "failed" as const, emailProvider: undefined, emailFallback: false, emailError: plainEmailError(e?.message) };
   }
 }
 

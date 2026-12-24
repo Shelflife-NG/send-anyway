@@ -21,7 +21,7 @@ export type Send = {
   createdAt: string; expiresAt: string;
   createTx?: string; claimTx?: string; balanceId?: string; claimPublic?: string;
   network?: string; sender?: string;
-  emailStatus?: string; emailId?: string; emailSentAt?: string;
+  emailStatus?: string; emailId?: string; emailSentAt?: string; emailProvider?: string; emailFallback?: boolean; emailError?: string;
   reminderId?: string; reminderAt?: string;
   escrowSecretEnc?: string; claimTokenHash?: string;
   owner?: string; viaApi?: boolean;
@@ -66,6 +66,9 @@ async function ensureSchema(sql: any) {
       await sql`alter table sends add column if not exists email_status text`;
       await sql`alter table sends add column if not exists email_id text`;
       await sql`alter table sends add column if not exists email_sent_at timestamptz`;
+      await sql`alter table sends add column if not exists email_provider text`;
+      await sql`alter table sends add column if not exists email_fallback boolean not null default false`;
+      await sql`alter table sends add column if not exists email_error text`;
       await sql`alter table sends add column if not exists reminder_id text`;
       await sql`alter table sends add column if not exists reminder_at timestamptz`;
       await sql`alter table sends add column if not exists escrow_secret_enc text`;
@@ -106,6 +109,8 @@ export async function loadStore(): Promise<{ sends: Send[]; webhooks: WebhookLog
       network: row.network, sender: row.sender || undefined,
       emailStatus: row.email_status || undefined, emailId: row.email_id || undefined,
       emailSentAt: row.email_sent_at ? new Date(row.email_sent_at).toISOString() : undefined,
+      emailProvider: row.email_provider || undefined, emailFallback: Boolean(row.email_fallback),
+      emailError: row.email_error || undefined,
       reminderId: row.reminder_id || undefined,
       reminderAt: row.reminder_at ? new Date(row.reminder_at).toISOString() : undefined,
       escrowSecretEnc: row.escrow_secret_enc || undefined, claimTokenHash: row.claim_token_hash || undefined,
@@ -126,9 +131,9 @@ export async function saveStore(store: { sends: Send[]; webhooks: WebhookLog[] }
   if (!sql) { saveLocalStore(store); return; }
   await ensureSchema(sql);
   for (const send of store.sends) {
-    await sql`insert into sends (id, amount, asset, issuer, destination, contact, note, route, status, created_at, expires_at, create_tx, claim_tx, balance_id, claim_public, network, sender, email_status, email_id, email_sent_at, reminder_id, reminder_at, escrow_secret_enc, claim_token_hash, otp_hash, otp_expires_at, otp_verified_at, audit, owner, via_api, updated_at)
-      values (${send.id}, ${send.amount}, ${send.asset}, ${send.issuer}, ${send.destination}, ${send.contact}, ${send.note || ""}, ${send.route}, ${send.status}, ${send.createdAt}, ${send.expiresAt}, ${send.createTx || null}, ${send.claimTx || null}, ${send.balanceId || null}, ${send.claimPublic || null}, ${send.network || "testnet"}, ${send.sender || null}, ${send.emailStatus || null}, ${send.emailId || null}, ${send.emailSentAt || null}, ${send.reminderId || null}, ${send.reminderAt || null}, ${send.escrowSecretEnc || null}, ${send.claimTokenHash || null}, ${send.otpHash || null}, ${send.otpExpiresAt || null}, ${send.otpVerifiedAt || null}, ${send.audit || null}, ${send.owner || send.sender || null}, ${Boolean(send.viaApi)}, now())
-      on conflict (id) do update set status = excluded.status, destination = excluded.destination, claim_tx = excluded.claim_tx, balance_id = excluded.balance_id, email_status = excluded.email_status, email_id = excluded.email_id, email_sent_at = excluded.email_sent_at, reminder_id = excluded.reminder_id, reminder_at = excluded.reminder_at, escrow_secret_enc = excluded.escrow_secret_enc, claim_token_hash = excluded.claim_token_hash, otp_hash = excluded.otp_hash, otp_expires_at = excluded.otp_expires_at, otp_verified_at = excluded.otp_verified_at, audit = excluded.audit, contact = excluded.contact, owner = excluded.owner, via_api = excluded.via_api, updated_at = now()`;
+    await sql`insert into sends (id, amount, asset, issuer, destination, contact, note, route, status, created_at, expires_at, create_tx, claim_tx, balance_id, claim_public, network, sender, email_status, email_id, email_sent_at, email_provider, email_fallback, email_error, reminder_id, reminder_at, escrow_secret_enc, claim_token_hash, otp_hash, otp_expires_at, otp_verified_at, audit, owner, via_api, updated_at)
+      values (${send.id}, ${send.amount}, ${send.asset}, ${send.issuer}, ${send.destination}, ${send.contact}, ${send.note || ""}, ${send.route}, ${send.status}, ${send.createdAt}, ${send.expiresAt}, ${send.createTx || null}, ${send.claimTx || null}, ${send.balanceId || null}, ${send.claimPublic || null}, ${send.network || "testnet"}, ${send.sender || null}, ${send.emailStatus || null}, ${send.emailId || null}, ${send.emailSentAt || null}, ${send.emailProvider || null}, ${Boolean(send.emailFallback)}, ${send.emailError || null}, ${send.reminderId || null}, ${send.reminderAt || null}, ${send.escrowSecretEnc || null}, ${send.claimTokenHash || null}, ${send.otpHash || null}, ${send.otpExpiresAt || null}, ${send.otpVerifiedAt || null}, ${send.audit || null}, ${send.owner || send.sender || null}, ${Boolean(send.viaApi)}, now())
+      on conflict (id) do update set status = excluded.status, destination = excluded.destination, claim_tx = excluded.claim_tx, balance_id = excluded.balance_id, email_status = excluded.email_status, email_id = excluded.email_id, email_sent_at = excluded.email_sent_at, email_provider = excluded.email_provider, email_fallback = excluded.email_fallback, email_error = excluded.email_error, reminder_id = excluded.reminder_id, reminder_at = excluded.reminder_at, escrow_secret_enc = excluded.escrow_secret_enc, claim_token_hash = excluded.claim_token_hash, otp_hash = excluded.otp_hash, otp_expires_at = excluded.otp_expires_at, otp_verified_at = excluded.otp_verified_at, audit = excluded.audit, contact = excluded.contact, owner = excluded.owner, via_api = excluded.via_api, updated_at = now()`;
     await sql`insert into receivers (contact, destination, send_count) values (${send.contact}, ${send.destination}, 1)
       on conflict (contact) do update set destination = excluded.destination, last_seen_at = now()`;
   }

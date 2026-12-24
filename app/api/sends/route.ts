@@ -71,6 +71,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "That send record is not valid. Check the amount, receiver and route." }, { status: 400 });
   }
   record.network = record.network === "mainnet" ? "mainnet" : "testnet";
+  record.contact = String(record.contact || "").trim();
   record.note = String(record.note || "");
 
   // Developer API calls carry a key; wallet sends do not. A wrong key fails.
@@ -82,8 +83,19 @@ export async function POST(req: NextRequest) {
   }
 
   const store = await loadStore();
-  const existing = store.sends.find((send) => send.id === record.id);
+  const existing: any = store.sends.find((send) => send.id === record.id);
   if (existing) {
+    // A retry of recording must not silently keep a failed email. If the
+    // claim email never went, try again now with a fresh attempt key.
+    const claimPath = String(body.claimLink || "");
+    if (existing.status === "waiting" && existing.emailStatus !== "sent"
+      && existing.sender === record.sender && existing.createTx === record.createTx
+      && claimPath.startsWith(`/claim/${existing.id}#`)) {
+      const base = baseUrl(new URL(req.url).origin);
+      const creds = await emailCredsFor(existing);
+      Object.assign(existing, await sendClaimEmails(existing, `${base}${claimPath}`, creds, `retry${Date.now()}`));
+      await saveStore(store);
+    }
     return NextResponse.json({ send: publicSend(existing), emailConfigured: emailConfigured() });
   }
 
@@ -116,7 +128,11 @@ export async function POST(req: NextRequest) {
   await recordActivity({
     wallet: record.sender, kind: "send",
     title: record.status === "landed" ? "Sent" : "Sent, waiting to be claimed",
-    detail: record.viaApi ? "Sent through Anyway Send API" : "Sent from Anyway Wallet",
+    detail: record.status === "waiting" && String(record.contact).includes("@")
+      ? record.emailStatus === "sent"
+        ? record.emailFallback ? "Claim email sent through Brevo fallback" : "Claim email sent"
+        : record.emailError || "Claim email did not go through. Copy the claim link."
+      : record.viaApi ? "Sent through Anyway Send API" : "Sent from Anyway Wallet",
     amount: String(record.amount), asset: String(record.asset),
     status: record.status, network: record.network,
     txHash: record.createTx, sendId: record.id,
