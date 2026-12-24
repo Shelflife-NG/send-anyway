@@ -12,7 +12,7 @@ export default function HeroPanel() {
       <div className="send-card product-card" aria-hidden="true">
         <div className="product-head">
           <span className="product-brand"><LogoMark /> Send money</span>
-          <span className="product-wallet"><Wallet size={16} weight="duotone" /> G…7K4P</span>
+          <span className="product-wallet"><Wallet size={16} weight="bold" /> G…7K4P</span>
         </div>
 
         <div className="product-amount">

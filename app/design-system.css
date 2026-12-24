@@ -508,3 +508,58 @@ html[data-theme="dark"] .connect-aside>p:not(.connect-kicker),html[data-theme="d
   html[data-theme="dark"] .dev-bottom-nav a,html[data-theme="dark"] .dev-bottom-nav button{color:var(--text-muted)}
   html[data-theme="dark"] .dev-bottom-nav a.on,html[data-theme="dark"] .dev-bottom-nav button.on{background:#2c2c26;color:#f5f3e8}
 }
+
+/* Contrast audit: pale ink must never sit on white, yellow only with near-black */
+:root{--body:#3f4140;--faint:#595b59;--text-muted:#3f4140;--text-faint:#595b59}
+.eyebrow{color:#3f4140}
+.eyebrow-light{color:var(--brand)}
+.strip .strip-icon{color:#171400}
+.strip-icon svg{color:#171400}
+.step-no{color:#7a5200}
+.builders .split-copy p,.cta-dark p,.plan.hot .per{color:#e8e2cc}
+.footer{color:#d8d2bd}
+.input::placeholder,textarea::placeholder{color:#595b59;opacity:1}
+.btn:disabled,.btn-ghost:disabled{opacity:.65}
+/* Hero product card stays a light card in both themes, with light-card text */
+.hero .product-card{background:#fff;color:#171400;border-color:rgba(23,20,0,.12)}
+.hero .product-brand{color:#171400}
+.hero .product-wallet{background:#fff;color:#171400;border-color:rgba(23,20,0,.18)}
+.hero .product-wallet svg{color:#171400}
+.hero .product-amount{background:#f7f6f0;border-color:rgba(23,20,0,.12)}
+.hero .product-amount>span,.hero .product-receiver small,.hero .product-rows span{color:#454745}
+.hero .product-amount em{background:var(--brand);color:#171400}
+.hero .product-avatar{background:#171400;color:#fff}
+.hero .product-steps span{color:#595b59}
+.hero .product-steps i{background:#fff;color:#454745;border-color:rgba(23,20,0,.18)}
+.hero .product-steps .done{color:#171400}
+.hero .product-steps .done i{background:#e9f5d8;color:#2f5711;border-color:#cfe5b8}
+.hero .product-rows b{color:#171400}
+.hero .badge.b-waiting{background:#fdf0c2;color:#7a5200}
+html[data-theme="dark"]{
+ --body:#d6d3c6;--faint:#b8b5a8;--text-muted:#d6d3c6;--text-faint:#b8b5a8;
+}
+html[data-theme="dark"] .eyebrow{color:#d6d3c6}
+html[data-theme="dark"] .eyebrow-light{color:var(--brand)}
+html[data-theme="dark"] .faq-wrap,html[data-theme="dark"] .story,html[data-theme="dark"] .strip,html[data-theme="dark"] .section,html[data-theme="dark"] .app-page{background:var(--surface);color:var(--text)}
+html[data-theme="dark"] .faq-wrap h2,html[data-theme="dark"] .faq summary,html[data-theme="dark"] .story h2,html[data-theme="dark"] .strip-item b{color:var(--text)}
+html[data-theme="dark"] .faq p,html[data-theme="dark"] .story-lead,html[data-theme="dark"] .story-grid p,html[data-theme="dark"] .strip-item span:last-child{color:var(--text-muted)}
+html[data-theme="dark"] .faq,html[data-theme="dark"] .faq details{border-color:var(--line)}
+html[data-theme="dark"] .step-no{color:var(--brand)}
+html[data-theme="dark"] .connect-shell,html[data-theme="dark"] .wallet-card,html[data-theme="dark"] .wc-wallet-row,html[data-theme="dark"] .claim-choices button,html[data-theme="dark"] .search,html[data-theme="dark"] .search-results,html[data-theme="dark"] .top-balance,html[data-theme="dark"] .icon-btn,html[data-theme="dark"] .shrink-btn,html[data-theme="dark"] .dash-top,html[data-theme="dark"] .receiver-steps i,html[data-theme="dark"] .wallet-activity-row>span,html[data-theme="dark"] .wallet-network-pill,html[data-theme="dark"] .backup-key{background:var(--surface-raised);color:var(--text);border-color:var(--line)}
+html[data-theme="dark"] .claim-choices button.on{background:#2c2700;color:var(--text);border-color:var(--brand)}
+html[data-theme="dark"] .backup-box{background:#242000;color:var(--text)}
+html[data-theme="dark"] .receiver-result.ready{background:#203312;color:var(--text);border-color:#3f621f}
+html[data-theme="dark"] .receiver-result.waiting,html[data-theme="dark"] .wallet-waiting{background:#3a3000;color:var(--text);border-color:#7a6200}
+html[data-theme="dark"] .wallet-waiting small{color:var(--text-muted)}
+html[data-theme="dark"] .live-warning{background:#3d1710;color:#ffd9d0;border-color:#7a2d1d}
+html[data-theme="dark"] .live-tag{background:#203312;color:#b7e28a}
+html[data-theme="dark"] .plan-select:focus{background:var(--surface-raised)}
+html[data-theme="dark"] .input::placeholder,html[data-theme="dark"] textarea::placeholder{color:#b8b5a8}
+html[data-theme="dark"] .timeline li::before{background:var(--surface-raised);border-color:#8a877b}
+html[data-theme="dark"] .asset-coin.xlm{background:var(--surface-raised);color:var(--text)}
+html[data-theme="dark"] .mode-toggle button.on{background:#f5f3e8;color:#171400}
+html[data-theme="dark"] .tabs button.on,html[data-theme="dark"] .seg button.on,html[data-theme="dark"] .receiver-assets button.on{background:#f5f3e8;color:#171400}
+html[data-theme="dark"] .profile,html[data-theme="dark"] .product-avatar{background:#f5f3e8;color:#171400}
+html[data-theme="dark"] .hero .product-avatar{background:#171400;color:#fff}
+html[data-theme="dark"] .wallet-balance-card .wallet-account-row,html[data-theme="dark"] .wallet-balance-card>p,html[data-theme="dark"] .wallet-xlm{color:#d6d3c6}
+html[data-theme="dark"] .connect-aside{background:var(--surface-muted);color:var(--text)}

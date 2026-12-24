@@ -41,9 +41,9 @@ export default function Landing() {
 
         <section className="strip">
           <div className="wrap strip-in">
-            <article className="strip-item"><span className="strip-icon"><ShieldCheck size={26} weight="duotone" /></span><b>Checked first</b><span>We check if they can receive it before money moves.</span></article>
-            <article className="strip-item"><span className="strip-icon"><LinkSimple size={26} weight="duotone" /></span><b>Waits safely</b><span>Not ready yet? They get a private claim link.</span></article>
-            <article className="strip-item"><span className="strip-icon"><ArrowUUpLeft size={26} weight="duotone" /></span><b>Returns itself</b><span>Unclaimed money comes back when time runs out.</span></article>
+            <article className="strip-item"><span className="strip-icon"><ShieldCheck size={26} weight="bold" /></span><b>Checked first</b><span>We check if they can receive it before money moves.</span></article>
+            <article className="strip-item"><span className="strip-icon"><LinkSimple size={26} weight="bold" /></span><b>Waits safely</b><span>Not ready yet? They get a private claim link.</span></article>
+            <article className="strip-item"><span className="strip-icon"><ArrowUUpLeft size={26} weight="bold" /></span><b>Returns itself</b><span>Unclaimed money comes back when time runs out.</span></article>
           </div>
         </section>
 
