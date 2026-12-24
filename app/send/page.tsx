@@ -9,6 +9,7 @@ import { FlowStatus, type FlowStage } from "../feedback";
 import { recordSendWithRetry, plainSendError } from "../send-record";
 import { useToast } from "../toast";
 import { recordActivity } from "../activity-client";
+import { AmountHint } from "../amount-hint";
 
 function SendInner() {
   const params = useSearchParams();
@@ -43,7 +44,7 @@ function SendInner() {
         const account: any = await horizon.loadAccount(wallet);
         const usdc = account.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === CIRCLE_USDC_ISSUER);
         const xlm = account.balances.find((b: any) => b.asset_type === "native");
-        setBalances({ accountExists: true, hasTrustline: Boolean(usdc), usdcBalance: usdc?.balance || "0", xlmBalance: xlm?.balance || "0" });
+        setBalances({ accountExists: true, hasTrustline: Boolean(usdc), usdcBalance: usdc?.balance || "0", xlmBalance: xlm?.balance || "0", reserveXlm: ((2 + (account.subentry_count || 0) + (account.num_sponsoring || 0) - (account.num_sponsored || 0)) * 0.5).toFixed(1) });
       } catch {
         setBalances({ accountExists: false, hasTrustline: false, usdcBalance: "0", xlmBalance: "0" });
       }
@@ -255,6 +256,13 @@ function SendInner() {
                   </div>
                   <label>Amount</label>
                   <input className="input amount-input num" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
+                  <AmountHint
+                    balance={balances ? Number(asset === "USDC" ? balances.usdcBalance || 0 : balances.xlmBalance || 0) : null}
+                    maxValue={balances ? (asset === "USDC" ? Number(balances.usdcBalance || 0) : Math.max(0, Number(balances.xlmBalance || 0) - Number(balances.reserveXlm || 1.5) - 0.01)) : null}
+                    asset={asset}
+                    value={amount}
+                    onMax={setAmount}
+                  />
                   <label>Who are you sending to?</label>
                   <input className="input" value={contact} onChange={(e) => { setContact(e.target.value); setCheck(null); }} placeholder="Email or wallet address" />
                   {contact.includes("@") && (

@@ -17,6 +17,7 @@ import { OnboardingSurvey } from "../onboarding";
 import { downloadTextFile } from "../download";
 import { useSends, SendsTable, useActivity } from "../dashboard/data";
 import { recordActivity } from "../activity-client";
+import { AmountHint } from "../amount-hint";
 
 export default function WalletApp() {
   const { wallet, kind, displayName, connect, disconnect } = useWallet();
@@ -138,9 +139,20 @@ export default function WalletApp() {
       const issuer = live ? CIRCLE_USDC_ISSUER : (await (await fetch("/api/sends")).json()).issuer;
       const usdc = account.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
       const xlm = account.balances.find((b: any) => b.asset_type === "native");
-      setBalances({ exists: true, usdc: usdc?.balance || "0", xlm: xlm?.balance || "0", trustline: Boolean(usdc) });
+      // XLM locked as reserve cannot move, so Max uses what is spendable.
+      const reserve = (2 + (account.subentry_count || 0) + (account.num_sponsoring || 0) - (account.num_sponsored || 0)) * 0.5;
+      const xlmSpendable = Math.max(0, Number(xlm?.balance || 0) - reserve - 0.01);
+      // Price XLM in dollars from the Stellar exchange itself, so the
+      // total balance is USDC plus what the XLM is worth right now.
+      let xlmUsd: number | null = null;
+      try {
+        const paths: any = await horizon.strictSendPaths(StellarSdk.Asset.native(), "10", [new StellarSdk.Asset("USDC", issuer)]).call();
+        const best = (paths.records || []).reduce((a: any, b: any) => (!a || Number(b.destination_amount) > Number(a.destination_amount) ? b : a), null);
+        if (best) xlmUsd = Number(best.destination_amount) / 10;
+      } catch {}
+      setBalances({ exists: true, usdc: usdc?.balance || "0", xlm: xlm?.balance || "0", trustline: Boolean(usdc), xlmUsd, xlmSpendable });
     } catch {
-      setBalances({ exists: false, usdc: "0", xlm: "0", trustline: false });
+      setBalances({ exists: false, usdc: "0", xlm: "0", trustline: false, xlmUsd: null, xlmSpendable: 0 });
     }
   }
   useEffect(() => { refresh(); }, [wallet, live]);
@@ -619,7 +631,8 @@ export default function WalletApp() {
                 <button type="button" onClick={() => { navigator.clipboard?.writeText(wallet); setMessage("Wallet address copied."); }}>{short(wallet)} <Copy size={15} weight="bold" /></button>
               </div>
               <p>Total balance</p>
-              <h1 className="num">{balances ? money(Number(balances.usdc)) : "…"} <small>USDC</small></h1>
+              <h1 className="num">{balances ? `$${money(Number(balances.usdc) + (balances.xlmUsd ? Number(balances.xlm) * balances.xlmUsd : 0))}` : "…"} <small>USD</small></h1>
+              {balances && <p className="wallet-balance-breakdown">{money(Number(balances.usdc))} USDC{balances.xlmUsd ? ` + ${money(Number(balances.xlm))} XLM (≈ $${money(Number(balances.xlm) * balances.xlmUsd)})` : ` + ${money(Number(balances.xlm))} XLM`}</p>}
               {balances && !balances.trustline && <button className="wallet-ready-btn" onClick={setupWallet} disabled={busy}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Finishing setup..." : "Opening wallet..." : "Make ready to receive dollars"}</button>}
               {balances && !balances.trustline && <FlowStatus stage={stage} message={stageMessage} label={stage === "sending" ? "Finishing setup" : undefined} />}
               <div className="wallet-actions">
@@ -635,7 +648,7 @@ export default function WalletApp() {
             <section className="wallet-section">
               <div className="wallet-section-head"><h2>Assets</h2><button type="button" onClick={refresh}>Refresh</button></div>
               <div className="wallet-asset"><span className="asset-coin usdc">$</span><div><b>USDC</b><small>{live ? "Dollars" : "Practice dollars"}</small></div><strong className="num">{balances ? money(Number(balances.usdc)) : "…"}</strong></div>
-              <div className="wallet-asset"><span className="asset-coin xlm">X</span><div><b>XLM</b><small>Stellar</small></div><strong className="num">{balances ? money(Number(balances.xlm)) : "…"}</strong></div>
+              <div className="wallet-asset"><span className="asset-coin xlm">X</span><div><b>XLM</b><small>{balances?.xlmUsd ? `Stellar · ≈ $${money(Number(balances.xlm) * balances.xlmUsd)}` : "Stellar"}</small></div><strong className="num">{balances ? money(Number(balances.xlm)) : "…"}</strong></div>
             </section>
 
             <section className="wallet-section">
@@ -660,6 +673,13 @@ export default function WalletApp() {
             </div>
             <label>Amount</label>
             <input className="input amount-input num" value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
+            <AmountHint
+              balance={balances ? Number(asset === "USDC" ? balances.usdc : balances.xlm) : null}
+              maxValue={balances ? (asset === "USDC" ? Number(balances.usdc) : balances.xlmSpendable ?? 0) : null}
+              asset={asset}
+              value={amount}
+              onMax={setAmount}
+            />
             <label>Who are you sending to?</label>
             <input className="input" value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Email or wallet address" />
             {contact.includes("@") && <>
@@ -669,7 +689,14 @@ export default function WalletApp() {
             </>}
             <details className="disclose"><summary>More options</summary><div className="disclose-body">
               <label className="reveal-check"><input type="checkbox" checked={coverCashOut} onChange={(e) => setCoverCashOut(e.target.checked)} /> Cover their cash-out fee</label>
-              {coverCashOut && <><label>Extra amount (estimate)</label><input className="input amount-input num" value={cashOutCover} onChange={(e) => setCashOutCover(e.target.value)} inputMode="decimal" /><p className="muted small">Cash out is coming soon. Total {(Number(amount) + Math.max(0, Number(cashOutCover) || 0)).toFixed(2)} {asset}.</p></>}
+              {coverCashOut && <><label>Extra amount (estimate)</label><input className="input amount-input num" value={cashOutCover} onChange={(e) => setCashOutCover(e.target.value)} inputMode="decimal" />
+              <AmountHint
+                balance={balances ? Math.max(0, (asset === "USDC" ? Number(balances.usdc) : balances.xlmSpendable ?? 0) - (Number(amount) || 0)) : null}
+                maxValue={balances ? Math.max(0, (asset === "USDC" ? Number(balances.usdc) : balances.xlmSpendable ?? 0) - (Number(amount) || 0)) : null}
+                asset={asset}
+                value={cashOutCover}
+                onMax={setCashOutCover}
+              /><p className="muted small">Cash out is coming soon. Total {(Number(amount) + Math.max(0, Number(cashOutCover) || 0)).toFixed(2)} {asset}.</p></>}
             </div></details>
             <button className="btn wallet-big-btn" onClick={sendMoney} disabled={busy || !contact || sentKey === `${asset}|${amount}|${contact}|${coverCashOut}|${cashOutCover}` || (contact.includes("@") && confirmContact.trim().toLowerCase() !== contact.trim().toLowerCase())}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Sending..." : "Preparing..." : sentKey === `${asset}|${amount}|${contact}|${coverCashOut}|${cashOutCover}` ? "Sent" : "Send anyway"}</button>
             <FlowStatus stage={stage} message={stageMessage} />
@@ -686,7 +713,13 @@ export default function WalletApp() {
                 <input className="input amount-input num" value={swapAmount} onChange={(e) => { setSwapAmount(e.target.value); setSwapQuote(null); }} inputMode="decimal" aria-label="Amount you pay" />
                 <strong>{swapFrom}</strong>
               </div>
-              <small>{balances ? `Balance ${money(Number(swapFrom === "USDC" ? balances.usdc : balances.xlm))} ${swapFrom}` : "Checking balance…"}</small>
+              <AmountHint
+                balance={balances ? Number(swapFrom === "USDC" ? balances.usdc : balances.xlm) : null}
+                maxValue={balances ? (swapFrom === "USDC" ? Number(balances.usdc) : balances.xlmSpendable ?? 0) : null}
+                asset={swapFrom}
+                value={swapAmount}
+                onMax={(next) => { setSwapAmount(next); setSwapQuote(null); }}
+              />
             </div>
             <button type="button" className="swap-flip" aria-label="Swap direction" onClick={() => { setSwapFrom(swapTo); setSwapQuote(null); }}><ArrowsLeftRight size={21} weight="bold" /></button>
             <div className="swap-box">
