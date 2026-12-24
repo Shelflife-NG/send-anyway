@@ -26,7 +26,7 @@ Non-functional:
 - No secrets in repo. Practice keys generated locally, gitignored.
 - Mobile layout checked. Human copy, no AI slop.
 
-Built since MVP: mainnet Circle USDC sends, Resend claim email/reminder/OTP on the verified sendanyway.treshtech.dev domain with Brevo fallback configured on anyway.treshtech.dev, developer API keys with Neon storage, developer own Resend/webhook config, sponsored reserves, swap, Anyway Wallet, Anyway Send developer dashboard, signing timeout and wrong-account/network checks, WalletConnect approval deep links. Pricing: first 20 claimed sends free. Still out: licensed cash-out (Owllet Pay Nigeria/Africa roadmap, button Coming soon), SMS, Soroban passkey smart wallet.
+Built since MVP: mainnet Circle USDC sends, Resend claim email/reminder/OTP on the verified sendanyway.treshtech.dev domain with Mailjet fallback built for anyway.treshtech.dev (Brevo closed the account 24 Dec 2026; Mailjet setup pending), developer API keys with Neon storage, developer own Resend/webhook config, sponsored reserves, swap, Anyway Wallet, Anyway Send developer dashboard, signing timeout and wrong-account/network checks, WalletConnect approval deep links. Pricing: first 20 claimed sends free. Still out: licensed cash-out (Owllet Pay Nigeria/Africa roadmap, button Coming soon), SMS, Soroban passkey smart wallet.
 
 ## 3. Architecture
 
@@ -48,7 +48,7 @@ Webhooks: HMAC SHA-256 signed payload, delivered to the developer webhook URL wi
 - Tomiwa review and approval.
 - Festus email, DoraHacks team add.
 - GitHub repo Shelflife-NG/send-anyway pushed, README and licence in repo.
-- Vercel Git deploy from main verified. Site domain changed 24 Dec 2026 to anyway.treshtech.dev; sendanyway.treshtech.dev web requests redirect there, Resend email stays on sendanyway.treshtech.dev, Brevo fallback sends from anyway.treshtech.dev (authenticated, env set, live email-status verified 24 Dec 2026).
+- Vercel Git deploy from main verified. Site domain changed 24 Dec 2026 to anyway.treshtech.dev; sendanyway.treshtech.dev web requests redirect there, Resend email stays on sendanyway.treshtech.dev, Mailjet fallback will send from anyway.treshtech.dev once the Mailjet account, domain authentication and env are set up.
 - Product video under 3 minutes.
 - DoraHacks BUIDL submit before 29 Dec 2026, 9:00pm WAT, AI assistance disclosed.
 

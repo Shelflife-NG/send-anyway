@@ -9,20 +9,20 @@ export async function GET() {
   const from = process.env.EMAIL_FROM || "";
   const hasEmailFrom = Boolean(from);
   const resendReady = hasResendKey && hasEmailFrom;
-  const hasBrevoKey = Boolean(process.env.BREVO_API_KEY);
-  const brevoFrom = process.env.BREVO_EMAIL_FROM || "";
-  const hasBrevoFrom = Boolean(brevoFrom);
-  const brevoReady = hasBrevoKey && hasBrevoFrom;
+  const hasMailjetKey = Boolean(process.env.MAILJET_API_KEY && process.env.MAILJET_SECRET_KEY);
+  const mailjetFrom = process.env.MAILJET_EMAIL_FROM || "";
+  const hasMailjetFrom = Boolean(mailjetFrom);
+  const mailjetReady = hasMailjetKey && hasMailjetFrom;
   return NextResponse.json({
-    configured: resendReady || brevoReady,
+    configured: resendReady || mailjetReady,
     hasResendKey,
     hasEmailFrom,
     fromDomain: domainOf(from),
-    brevo: {
-      configured: brevoReady,
-      hasBrevoKey,
-      hasBrevoEmailFrom: hasBrevoFrom,
-      fromDomain: domainOf(brevoFrom),
+    mailjet: {
+      configured: mailjetReady,
+      hasMailjetKeys: hasMailjetKey,
+      hasMailjetEmailFrom: hasMailjetFrom,
+      fromDomain: domainOf(mailjetFrom),
     },
     needed: [
       ...(!resendReady
@@ -31,13 +31,13 @@ export async function GET() {
             !hasEmailFrom && "EMAIL_FROM in Vercel Production env, on a Resend-verified domain",
           ]
         : []),
-      ...(!brevoReady
+      ...(!mailjetReady
         ? [
-            !hasBrevoKey && "BREVO_API_KEY in Vercel Production env for the email fallback",
-            !hasBrevoFrom && "BREVO_EMAIL_FROM in Vercel Production env, on a Brevo-authenticated domain",
+            !hasMailjetKey && "MAILJET_API_KEY and MAILJET_SECRET_KEY in Vercel Production env for the email fallback",
+            !hasMailjetFrom && "MAILJET_EMAIL_FROM in Vercel Production env, on a Mailjet-authenticated domain",
           ]
         : []),
-      ...(resendReady && brevoReady ? [] : ["Redeploy after adding env values"]),
+      ...(resendReady && mailjetReady ? [] : ["Redeploy after adding env values"]),
     ].filter(Boolean),
   });
 }

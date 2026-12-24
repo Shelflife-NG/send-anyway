@@ -1,37 +1,40 @@
-import { createHash } from "node:crypto";
 import type { Send } from "./stellar";
 import { baseUrl } from "./site-url";
 // @ts-ignore
-import { isEmail, escapeHtml, reminderTime, claimEmailText, parseSender, brevoCanSchedule, claimEmailKeys, plainEmailError } from "./email-core.mjs";
+import { isEmail, escapeHtml, reminderTime, claimEmailText, parseSender, claimEmailKeys, plainEmailError } from "./email-core.mjs";
 
-// Resend is the main sender. Brevo is the fallback for Anyway product email
-// only, used when Resend hits its daily/monthly limit or is down. Developer
-// creds never carry Brevo, so a developer's own Resend stays theirs alone.
+// Resend is the main sender. Mailjet is the fallback for Anyway product
+// email only, used when Resend hits its daily/monthly limit or is down.
+// Developer creds never carry Mailjet, so a developer's own Resend stays
+// theirs alone. (Brevo was the first fallback; Brevo closed the account
+// for sending on 24 Dec 2026, so Mailjet replaced it.)
 export type EmailCreds = {
   resendKey?: string;
   emailFrom?: string;
-  brevoKey?: string;
-  brevoFrom?: string;
+  mailjetKey?: string;
+  mailjetSecret?: string;
+  mailjetFrom?: string;
 };
 
 export function productEmailCreds(): EmailCreds | null {
   const creds: EmailCreds = {
     resendKey: process.env.RESEND_API_KEY || undefined,
     emailFrom: process.env.EMAIL_FROM || undefined,
-    brevoKey: process.env.BREVO_API_KEY || undefined,
-    brevoFrom: process.env.BREVO_EMAIL_FROM || undefined,
+    mailjetKey: process.env.MAILJET_API_KEY || undefined,
+    mailjetSecret: process.env.MAILJET_SECRET_KEY || undefined,
+    mailjetFrom: process.env.MAILJET_EMAIL_FROM || undefined,
   };
   return emailConfigured(creds) ? creds : null;
 }
 
 export function emailConfigured(creds?: EmailCreds | null) {
   const c = creds === undefined ? productEmailCreds() : creds;
-  return Boolean(c && ((c.resendKey && c.emailFrom) || (c.brevoKey && c.brevoFrom)));
+  return Boolean(c && ((c.resendKey && c.emailFrom) || (c.mailjetKey && c.mailjetSecret && c.mailjetFrom)));
 }
 
-export function brevoConfigured(creds?: EmailCreds | null) {
+export function mailjetConfigured(creds?: EmailCreds | null) {
   const c = creds === undefined ? productEmailCreds() : creds;
-  return Boolean(c?.brevoKey && c?.brevoFrom);
+  return Boolean(c?.mailjetKey && c?.mailjetSecret && c?.mailjetFrom);
 }
 
 function claimHtml(send: Send, claimUrl: string, reminder: boolean) {
@@ -112,95 +115,96 @@ async function sendViaResend(creds: EmailCreds, mail: Mail) {
   return data.id as string;
 }
 
-// Brevo idempotency keys must be UUIDs and only dedupe for 30 minutes.
-// Derive one from our stable key so a retry of the same send reuses it.
-function brevoIdempotencyKey(key: string) {
-  const hex = createHash("sha256").update(key).digest("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
-
-async function sendViaBrevo(creds: EmailCreds, mail: Mail) {
-  if (mail.scheduledAt && !brevoCanSchedule(mail.scheduledAt)) {
-    throw mailError("Brevo cannot schedule an email more than 72 hours ahead.", { tooFar: true });
+// Mailjet Send API v3.1: HTTP Basic auth, API key as username and secret
+// key as password. Mailjet cannot schedule transactional email, so a
+// scheduled reminder can never go through Mailjet; it stays Resend-only
+// and is skipped when Resend is limited.
+async function sendViaMailjet(creds: EmailCreds, mail: Mail) {
+  if (mail.scheduledAt) {
+    throw mailError("Mailjet cannot schedule an email for later.", { tooFar: true });
   }
+  const sender = parseSender(creds.mailjetFrom);
   let res: Response;
   try {
-    res = await fetch("https://api.brevo.com/v3/smtp/email", {
+    res = await fetch("https://api.mailjet.com/v3.1/send", {
       method: "POST",
       headers: {
-        "api-key": creds.brevoKey as string,
+        Authorization: `Basic ${Buffer.from(`${creds.mailjetKey}:${creds.mailjetSecret}`).toString("base64")}`,
         "Content-Type": "application/json",
         "User-Agent": "anyway/0.1",
       },
       body: JSON.stringify({
-        sender: parseSender(creds.brevoFrom),
-        to: [{ email: mail.to }],
-        subject: mail.subject,
-        htmlContent: mail.html,
-        textContent: mail.text,
-        ...(mail.scheduledAt ? { scheduledAt: mail.scheduledAt } : {}),
-        ...(mail.tags?.length ? { tags: mail.tags } : {}),
-        headers: { IdempotencyKey: brevoIdempotencyKey(mail.idempotencyKey) },
+        Messages: [{
+          From: { Email: sender.email, ...(sender.name ? { Name: sender.name } : {}) },
+          To: [{ Email: mail.to }],
+          Subject: mail.subject,
+          TextPart: mail.text,
+          HTMLPart: mail.html,
+          CustomID: mail.idempotencyKey.slice(0, 255),
+        }],
       }),
       signal: AbortSignal.timeout(10000),
     });
   } catch (e: any) {
-    throw mailError(`Brevo could not be reached: ${e?.message || e}`, { providerDown: true });
+    throw mailError(`Mailjet could not be reached: ${e?.message || e}`, { providerDown: true });
   }
   const data: any = await res.json().catch(() => ({}));
-  if (!res.ok || !data.messageId) {
-    const limit = res.status === 429 || /quota|limit/i.test(String(data.code || data.message || ""));
+  const message = data?.Messages?.[0];
+  const sentTo = message?.To?.[0];
+  if (!res.ok || message?.Status !== "success" || !sentTo?.MessageUUID) {
+    const detail = message?.Errors?.[0]?.ErrorMessage || data?.ErrorMessage || message?.Status || "check MAILJET_API_KEY, MAILJET_SECRET_KEY, MAILJET_EMAIL_FROM sender domain authentication in Mailjet, and that the account is approved for sending";
+    const limit = res.status === 429 || /quota|limit|credit/i.test(String(detail));
     throw mailError(limit
-      ? `${LIMIT_MESSAGE} Brevo said (${res.status} ${data.code || ""}): ${data.message || "limit"}`
-      : `Brevo rejected the send (${res.status}): ${data.message || data.code || "check BREVO_API_KEY, BREVO_EMAIL_FROM domain authentication in Brevo, and that the account is approved for sending"}`,
+      ? `${LIMIT_MESSAGE} Mailjet said (${res.status}): ${detail}`
+      : `Mailjet rejected the send (${res.status}): ${detail}`,
     { emailLimit: limit, providerDown: res.status >= 500 });
   }
-  // Prefix so reminder cancel and support know which provider sent it.
-  return `brevo:${data.messageId}`;
+  // Prefix so support knows which provider sent it.
+  return `mailjet:${sentTo.MessageUUID}`;
 }
 
-// Resend first. Brevo only when Resend says limit reached or is down, so a
+// Resend first. Mailjet only when Resend says limit reached or is down, so a
 // config mistake in Resend still shows instead of being silently masked.
 // A network failure is ambiguous (the email may have gone), so a fallback
 // send after one can rarely duplicate; the claim link is the same either way.
-type SentMail = { id: string; provider: "resend" | "brevo"; fallback: boolean };
+type SentMail = { id: string; provider: "resend" | "mailjet"; fallback: boolean };
 
-async function sendMail(creds: EmailCreds, mail: Mail, preferBrevo = false): Promise<SentMail> {
+async function sendMail(creds: EmailCreds, mail: Mail, preferMailjet = false): Promise<SentMail> {
   const hasResend = Boolean(creds.resendKey && creds.emailFrom);
-  const hasBrevo = Boolean(creds.brevoKey && creds.brevoFrom);
-  if (preferBrevo && hasBrevo) {
+  const hasMailjet = Boolean(creds.mailjetKey && creds.mailjetSecret && creds.mailjetFrom);
+  if (preferMailjet && hasMailjet) {
     try {
-      return { id: await sendViaBrevo(creds, mail), provider: "brevo", fallback: false };
+      return { id: await sendViaMailjet(creds, mail), provider: "mailjet", fallback: false };
     } catch (e: any) {
       if (!hasResend) throw e;
       try {
         const id = await sendViaResend(creds, mail);
-        console.error(`[Anyway email] Brevo failed (${e?.message || e}); sent through Resend fallback.`);
+        console.error(`[Anyway email] Mailjet failed (${e?.message || e}); sent through Resend fallback.`);
         return { id, provider: "resend", fallback: true };
       } catch (resendError: any) {
         resendError.emailLimit = Boolean(resendError.emailLimit && e?.emailLimit);
-        resendError.message = `Brevo: ${e?.message || e} Resend: ${resendError?.message || resendError}`;
+        resendError.message = `Mailjet: ${e?.message || e} Resend: ${resendError?.message || resendError}`;
         throw resendError;
       }
     }
   }
-  if (!hasResend) return { id: await sendViaBrevo(creds, mail), provider: "brevo", fallback: false };
+  if (!hasResend) return { id: await sendViaMailjet(creds, mail), provider: "mailjet", fallback: false };
   try {
     return { id: await sendViaResend(creds, mail), provider: "resend", fallback: false };
   } catch (e: any) {
-    // Any Resend rejection falls back to Brevo: limit, down, or a Resend
-    // config/domain problem Brevo does not share. An error response means
+    // Any Resend rejection falls back to Mailjet: limit, down, or a Resend
+    // config/domain problem Mailjet does not share. An error response means
     // Resend did not accept it, so this cannot double-send from Resend.
-    if (!hasBrevo) throw e;
+    if (!hasMailjet) throw e;
     try {
-      const id = await sendViaBrevo(creds, mail);
-      console.error(`[Anyway email] Resend failed (${e?.message || e}); sent through Brevo fallback.`);
-      return { id, provider: "brevo", fallback: true };
-    } catch (brevoError: any) {
-      if (brevoError?.tooFar) throw e;
-      brevoError.emailLimit = Boolean(brevoError.emailLimit && e?.emailLimit);
-      brevoError.message = `Resend: ${e?.message || e} Brevo: ${brevoError?.message || brevoError}`;
-      throw brevoError;
+      const id = await sendViaMailjet(creds, mail);
+      console.error(`[Anyway email] Resend failed (${e?.message || e}); sent through Mailjet fallback.`);
+      return { id, provider: "mailjet", fallback: true };
+    } catch (mailjetError: any) {
+      if (mailjetError?.tooFar) throw e;
+      mailjetError.emailLimit = Boolean(mailjetError.emailLimit && e?.emailLimit);
+      mailjetError.message = `Resend: ${e?.message || e} Mailjet: ${mailjetError?.message || mailjetError}`;
+      throw mailjetError;
     }
   }
 }
@@ -228,8 +232,8 @@ export async function sendClaimEmails(send: Send, claimUrl: string, creds: Email
     const when = reminderTime(send.expiresAt);
     if (when) {
       try {
-        // If Resend is limited and the reminder is over 72 hours out, Brevo
-        // cannot schedule it, so that reminder is skipped. The claim email
+        // Mailjet cannot schedule email at all, so if Resend is limited
+        // that reminder is skipped. The claim email
         // above still went; a self-scheduled reminder needs the claim link
         // stored encrypted, which is roadmap work in WHATS-LEFT.md.
         reminderId = (await sendMail(creds, {
@@ -266,16 +270,6 @@ export async function sendClaimEmails(send: Send, claimUrl: string, creds: Email
 export async function cancelReminder(send: Send, creds: EmailCreds | null = productEmailCreds()) {
   if (!send.reminderId || !creds) return false;
   try {
-    if (send.reminderId.startsWith("brevo:")) {
-      if (!creds.brevoKey) return false;
-      const messageId = send.reminderId.slice("brevo:".length);
-      const res = await fetch(`https://api.brevo.com/v3/smtp/email/${encodeURIComponent(messageId)}`, {
-        method: "DELETE",
-        headers: { "api-key": creds.brevoKey, "User-Agent": "anyway/0.1" },
-        signal: AbortSignal.timeout(10000),
-      });
-      return res.ok;
-    }
     if (!creds.resendKey) return false;
     const res = await fetch(`https://api.resend.com/emails/${encodeURIComponent(send.reminderId)}/cancel`, {
       method: "POST",
@@ -320,9 +314,9 @@ function codeHtml(code: string, kind: "claim" | "sign-in") {
 
 async function sendCodeEmail(creds: EmailCreds, mail: Mail) {
   try {
-    // Codes are time-sensitive. Brevo first when it is set up, because a
+    // Codes are time-sensitive. Mailjet first when it is set up, because a
     // Resend limit or suppression must not leave a receiver waiting; Resend
-    // is still the fallback if Brevo rejects the code.
+    // is still the fallback if Mailjet rejects the code.
     return await sendMail(creds, mail, true);
   } catch (e: any) {
     console.error(`[Anyway email] code send failed both providers: ${e?.message || e}`);

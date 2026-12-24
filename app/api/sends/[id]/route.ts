@@ -161,7 +161,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
       wallet: send.sender, kind: "send",
       title: body.action === "edit-email" ? "Receiver email fixed" : "Claim link resent",
       detail: send.emailStatus === "sent"
-        ? send.emailFallback ? "Fresh claim email sent through Brevo fallback, old link dead" : "Fresh claim email sent, old link dead"
+        ? send.emailFallback ? "Fresh claim email sent through Mailjet fallback, old link dead" : "Fresh claim email sent, old link dead"
         : send.emailError || "Fresh claim link created, email did not go through. Copy it yourself.",
       amount: String(send.amount), asset: String(send.asset),
       status: "waiting", network: send.network, sendId: send.id,

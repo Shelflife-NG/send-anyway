@@ -151,7 +151,7 @@ function SendInner() {
       setStageMessage(ready
         ? "Sent. Money landed in their wallet."
         : recorded?.send?.emailStatus === "sent"
-          ? recorded?.send?.emailFallback ? `Sent. Resend could not send, so the claim email went through Brevo fallback to ${contact}.` : `Sent. Claim email is on its way to ${contact}.`
+          ? recorded?.send?.emailFallback ? `Sent. Resend could not send, so the claim email went through Mailjet fallback to ${contact}.` : `Sent. Claim email is on its way to ${contact}.`
           : recorded?.send?.emailStatus === "limit"
             ? `Sent. Email limit reached today, so we could not email ${contact}. Copy the claim link below and send it to them yourself. Do not send the money again.`
             : `Sent on Stellar. ${recorded?.send?.emailError || "Claim email did not go through. Copy the claim link below and send it to them yourself."} Do not send the money again.`);
