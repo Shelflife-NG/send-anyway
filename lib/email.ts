@@ -165,9 +165,25 @@ async function sendViaBrevo(creds: EmailCreds, mail: Mail) {
 // send after one can rarely duplicate; the claim link is the same either way.
 type SentMail = { id: string; provider: "resend" | "brevo"; fallback: boolean };
 
-async function sendMail(creds: EmailCreds, mail: Mail): Promise<SentMail> {
+async function sendMail(creds: EmailCreds, mail: Mail, preferBrevo = false): Promise<SentMail> {
   const hasResend = Boolean(creds.resendKey && creds.emailFrom);
   const hasBrevo = Boolean(creds.brevoKey && creds.brevoFrom);
+  if (preferBrevo && hasBrevo) {
+    try {
+      return { id: await sendViaBrevo(creds, mail), provider: "brevo", fallback: false };
+    } catch (e: any) {
+      if (!hasResend) throw e;
+      try {
+        const id = await sendViaResend(creds, mail);
+        console.error(`[Anyway email] Brevo failed (${e?.message || e}); sent through Resend fallback.`);
+        return { id, provider: "resend", fallback: true };
+      } catch (resendError: any) {
+        resendError.emailLimit = Boolean(resendError.emailLimit && e?.emailLimit);
+        resendError.message = `Brevo: ${e?.message || e} Resend: ${resendError?.message || resendError}`;
+        throw resendError;
+      }
+    }
+  }
   if (!hasResend) return { id: await sendViaBrevo(creds, mail), provider: "brevo", fallback: false };
   try {
     return { id: await sendViaResend(creds, mail), provider: "resend", fallback: false };
@@ -304,7 +320,10 @@ function codeHtml(code: string, kind: "claim" | "sign-in") {
 
 async function sendCodeEmail(creds: EmailCreds, mail: Mail) {
   try {
-    await sendMail(creds, mail);
+    // Codes are time-sensitive. Brevo first when it is set up, because a
+    // Resend limit or suppression must not leave a receiver waiting; Resend
+    // is still the fallback if Brevo rejects the code.
+    return await sendMail(creds, mail, true);
   } catch (e: any) {
     if (e?.emailLimit) throw new Error("Email limit reached today on both senders. Wait for the daily reset, then ask for a new code.");
     throw new Error(plainEmailError(e?.message, "Then ask for a new code."));
@@ -312,7 +331,7 @@ async function sendCodeEmail(creds: EmailCreds, mail: Mail) {
 }
 
 export async function sendOtpEmail(send: Send, code: string, creds: EmailCreds) {
-  await sendCodeEmail(creds, {
+  return sendCodeEmail(creds, {
     to: send.contact,
     subject: `${code} is your Anyway claim code`,
     html: codeHtml(code, "claim"),
@@ -325,7 +344,7 @@ export async function sendOtpEmail(send: Send, code: string, creds: EmailCreds) 
 export async function sendSigninCodeEmail(email: string, code: string) {
   const creds = productEmailCreds();
   if (!creds) throw new Error("Email sign-in is not switched on yet. Email sending still needs setting up, so codes cannot send.");
-  await sendCodeEmail(creds, {
+  return sendCodeEmail(creds, {
     to: email,
     subject: `${code} is your Anyway sign-in code`,
     html: codeHtml(code, "sign-in"),

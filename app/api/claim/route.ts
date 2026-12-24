@@ -49,14 +49,21 @@ export async function POST(req: NextRequest) {
     send.otpHash = hashValue(`${send.id}:${code}`);
     send.otpExpiresAt = new Date(Date.now() + 10 * 60000).toISOString();
     send.otpVerifiedAt = undefined;
+    // Save the code before emailing it, so a delivered code always verifies
+    // even if a later write fails. A failed email is overwritten by the
+    // next code request.
+    await saveStore(store);
+    let sent;
     try {
-      await sendOtpEmail(send, code, creds);
+      sent = await sendOtpEmail(send, code, creds);
     } catch (e: any) {
+      console.error(`[Anyway email] claim OTP failed send=${send.id}: ${e?.message || e}`);
       return NextResponse.json({ error: e?.message || "Code email failed." }, { status: 502 });
     }
+    console.info(`[Anyway email] claim OTP sent send=${send.id} provider=${sent.provider} fallback=${sent.fallback}`);
     audit(send, "otp-sent", "receiver");
     await saveStore(store);
-    return NextResponse.json({ ok: true, emailConfigured: true });
+    return NextResponse.json({ ok: true, emailConfigured: true, provider: sent.provider, fallback: sent.fallback });
   }
 
   if (body.action === "otp-verify") {
