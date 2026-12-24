@@ -563,3 +563,9 @@ html[data-theme="dark"] .profile,html[data-theme="dark"] .product-avatar{backgro
 html[data-theme="dark"] .hero .product-avatar{background:#171400;color:#fff}
 html[data-theme="dark"] .wallet-balance-card .wallet-account-row,html[data-theme="dark"] .wallet-balance-card>p,html[data-theme="dark"] .wallet-xlm{color:#d6d3c6}
 html[data-theme="dark"] .connect-aside{background:var(--surface-muted);color:var(--text)}
+
+/* Wallet auth: no sidebar or dashboard chrome before sign-in */
+.wallet-auth-only .wallet-main{margin-left:0;width:100%;max-width:680px;margin-inline:auto;padding-bottom:56px}
+.auth-alt:has(>button:only-child){grid-template-columns:1fr}
+.auth-alt button{white-space:nowrap;min-width:0}
+@media(max-width:380px){.auth-alt button{font-size:13.5px;padding-inline:8px}}

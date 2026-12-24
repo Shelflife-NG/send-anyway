@@ -501,8 +501,8 @@ export default function WalletApp() {
   };
 
   return (
-    <div className="wallet-app">
-      <aside className="wallet-side">
+    <div className={wallet ? "wallet-app" : "wallet-app wallet-auth-only"}>
+      {wallet && <aside className="wallet-side">
         <Link href="/" className="wallet-brand"><LogoMark /><span>Anyway Wallet</span></Link>
         <nav aria-label="Wallet">
           {tabs.map((item) => { const Icon = item.icon; return <button key={item.id} type="button" className={tab === item.id ? "on" : ""} onClick={() => go(item.id)}><Icon size={21} weight="duotone" /><span>{item.name}</span>{item.id === "activity" && waiting.length > 0 && <em>{waiting.length}</em>}</button>; })}
@@ -512,7 +512,7 @@ export default function WalletApp() {
           <ModeToggle />
           <Link href="/developers" onClick={() => rememberEntry("developer")}><Code size={19} weight="duotone" /><span>Developers</span></Link>
         </div>
-      </aside>
+      </aside>}
 
       <main className="wallet-main">
         <div className="wallet-mini-top">
@@ -521,7 +521,7 @@ export default function WalletApp() {
           {wallet && <button type="button" className="wallet-avatar" aria-label="Wallet options" onClick={() => go("more")}>{wallet.slice(1, 3).toUpperCase()}</button>}
         </div>
 
-        {!wallet && tab !== "more" ? (
+        {!wallet ? (
           <section className="wallet-onboard auth-page">
             <h1>{authView === "create" ? "Create your wallet." : authView === "connect" ? "Connect your wallet." : authView === "import" ? "Import your wallet." : "Welcome back."}</h1>
             <p>{authView === "create"
@@ -796,7 +796,7 @@ export default function WalletApp() {
       </main>
 
       {showSurvey && wallet && <OnboardingSurvey email={linkedEmail || saved?.email || createEmail} publicKey={wallet} onDone={() => setShowSurvey(false)} />}
-      {actionsOpen && <>
+      {wallet && actionsOpen && <>
         <button type="button" className="actions-scrim" aria-label="Close actions" onClick={() => setActionsOpen(false)} />
         <section className="wallet-actions-popup" aria-label="Wallet actions">
           <button type="button" onClick={() => go("send")}><span><PaperPlaneTilt size={23} weight="duotone" /></span>Send</button>
