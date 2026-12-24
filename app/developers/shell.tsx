@@ -82,6 +82,7 @@ export function DeveloperShell({ children }: { children: React.ReactNode }) {
         </div>
       </aside>
       <div className="dev-body">
+        <main className="main dev-main">
         <header className="dev-mini-top">
           <button type="button" className="wallet-menu-btn" aria-label="Open developer menu" aria-expanded={menu} onClick={() => setMenu(true)}>
             <List size={22} weight="bold" />
@@ -92,7 +93,8 @@ export function DeveloperShell({ children }: { children: React.ReactNode }) {
             <span className="wallet-avatar" aria-hidden="true">{wallet ? wallet.slice(1, 3).toUpperCase() : "A"}</span>
           </Link>
         </header>
-        <main className="main dev-main">{children}</main>
+        {children}
+        </main>
       </div>
       {menu && (
         <>

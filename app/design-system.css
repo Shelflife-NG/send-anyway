@@ -491,3 +491,7 @@ html[data-theme="dark"] .connect-aside>p:not(.connect-kicker),html[data-theme="d
 .wallet-options .private-key-box .reveal-btn,.settings-group-body .private-key-box .reveal-btn{grid-column:1;grid-row:auto;justify-self:stretch;width:100%;min-height:52px;padding:12px 18px;border:1px solid var(--line);border-radius:999px;background:var(--surface-raised,var(--surface));color:var(--text,var(--ink));font-weight:800;text-align:center;white-space:normal}
 .wallet-options .private-key-box .reveal-btn:disabled,.settings-group-body .private-key-box .reveal-btn:disabled{opacity:.45;background:var(--surface-muted,transparent)}
 .wallet-options .private-key-box .btn-ghost,.settings-group-body .private-key-box .btn-ghost{min-height:48px;padding:10px 16px;text-align:center;white-space:normal}
+
+/* Developer navbar: same padded rhythm as wallet, never flush to the top edge */
+.dev-main{padding-top:28px}
+@media(max-width:900px){.dev-main{padding-top:calc(22px + env(safe-area-inset-top))}}
