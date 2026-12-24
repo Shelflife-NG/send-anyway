@@ -18,7 +18,13 @@ type Choice = "create" | "connect" | "paste";
 export default function ClaimPage() {
   const params = useParams();
   const id = String(params.id);
-  const { wallet, kind, connect } = useWallet();
+  const { wallet: sessionWallet, kind: sessionKind, connect } = useWallet();
+  // Connecting a wallet to claim is only for this transaction. It must not
+  // become the person's Anyway Wallet session, so the address and kind are
+  // kept on this page only and never saved as a sign-in.
+  const [claimWallet, setClaimWallet] = useState<{ address: string; kind: any } | null>(null);
+  const wallet = claimWallet?.address || (sessionKind !== "browser" ? sessionWallet : "");
+  const kind = claimWallet?.kind || sessionKind;
   const [send, setSend] = useState<any>(null);
   const [state, setState] = useState("loading");
   const [message, setMessageRaw] = useState("");
@@ -36,6 +42,7 @@ export default function ClaimPage() {
   const [otpNote, setOtpNote] = useState("");
   const [promo, setPromo] = useState(false);
   const [backupSaved, setBackupSaved] = useState(false);
+  const [claimedVia, setClaimedVia] = useState<Choice | "">("");
 
   useEffect(() => {
     savedBrowserWallet().then(setSavedWallet).catch(() => {});
@@ -139,6 +146,7 @@ export default function ClaimPage() {
   }
 
   async function claim() {
+    setClaimedVia(choice);
     setState("claiming"); setMessage("Getting your wallet ready...");
     try {
       const fragment0 = window.location.hash.slice(1).split(".")[0];
@@ -282,30 +290,44 @@ export default function ClaimPage() {
         {state !== "loading" && !send && <p><b>This payment link was not found.</b></p>}
         {send && (
           <>
-            <p className="from">Money is waiting for {send.contact}</p>
+            <p className="from">{send.status === "claimed" || state === "done" ? `Money claimed by ${send.contact}` : send.status === "returned" ? `Money returned to the sender` : `Money is waiting for ${send.contact}`}</p>
             <div className="claim-amount num">{Number(send.amount).toLocaleString()} <small>{send.asset}</small></div>
             {send.note && <p className="claim-note">{send.note}</p>}
             <div className="claim-rows">
               <div><span>For</span><b>{send.contact}</b></div>
-              <div><span>Claim before</span><b className="num">{when(send.expiresAt)}</b></div>
-              <div><span>If unclaimed</span><b>Returns to sender</b></div>
+              {send.status === "claimed" || state === "done"
+                ? <div><span>Status</span><b>Claimed</b></div>
+                : send.status === "returned"
+                ? <div><span>Status</span><b>Returned to sender</b></div>
+                : <><div><span>Claim before</span><b className="num">{when(send.expiresAt)}</b></div>
+              <div><span>If unclaimed</span><b>Returns to sender</b></div></>}
             </div>
 
             {state === "done" || send.status === "claimed" ? (
               <div className="claim-done">
                 <h2>Claimed into your wallet.</h2>
-                <p style={{ color: "var(--ink-2)", margin: 0 }}>
+                <p className="claim-done-text">
                   {claimedTo ? <>Money landed in <b className="mono">{short(claimedTo)}</b>. </> : null}
-                  {savedWallet ? "Your Anyway wallet is saved on this device. Open the app to see it and send from it." : "This is your receipt."}
+                  {claimedVia === "create" || (!claimedVia && savedWallet)
+                    ? "Your Anyway wallet is saved on this device. Open it to see your money and send from it."
+                    : "That is it, the money is in your wallet. You do not need an Anyway wallet. Keep this receipt for your records."}
                 </p>
-                <p className="mono" style={{ marginTop: 14 }}>{tx || send.claimTx}</p>
-                <a className="btn claim-btn" href="/wallet">Open my wallet</a>
+                {(tx || send.claimTx) && (
+                  <div className="claim-receipt">
+                    <span>Transaction</span>
+                    <b className="mono">{tx || send.claimTx}</b>
+                    <button type="button" className="btn-ghost" onClick={async () => { await navigator.clipboard?.writeText(tx || send.claimTx); toast("Transaction copied.", "ok"); }}>Copy</button>
+                  </div>
+                )}
+                {(claimedVia === "create" || (!claimedVia && savedWallet)) && (
+                  <a className="btn claim-btn" href="/wallet">Open my wallet</a>
+                )}
               </div>
             ) : send.status === "returned" ? (
               <div className="claim-done">
                 <h2>This money went back to the sender.</h2>
-                <p style={{ color: "var(--ink-2)", margin: 0 }}>It was not claimed in time. Ask the sender to send it again.</p>
-                {send.claimTx && <p className="mono" style={{ marginTop: 14 }}>{send.claimTx}</p>}
+                <p className="claim-done-text">It was not claimed in time. Ask the sender to send it again.</p>
+                {send.claimTx && <div className="claim-receipt"><span>Transaction</span><b className="mono">{send.claimTx}</b></div>}
               </div>
             ) : send.status === "waiting" ? (
               <>
@@ -330,7 +352,7 @@ export default function ClaimPage() {
                 <h2 className="claim-where">Where should it land?</h2>
                 <div className="claim-choices" role="tablist" aria-label="Claim destination">
                   <button type="button" className={choice === "create" ? "on" : ""} onClick={() => setChoice("create")}>
-                    <b>Create my wallet</b><span>No app to install. Easiest.</span>
+                    <b>{savedWallet ? "My Anyway wallet" : "Create my wallet"}</b><span>{savedWallet ? "Already saved on this device." : "No app to install. Easiest."}</span>
                   </button>
                   <button type="button" className={choice === "connect" ? "on" : ""} onClick={() => setChoice("connect")}>
                     <b>I have a wallet</b><span>Connect Varial, LOBSTR, mobile…</span>
@@ -372,8 +394,8 @@ export default function ClaimPage() {
                 {choice === "connect" && (
                   <div className="claim-panel">
                     {wallet
-                      ? <p>Connected: <b className="mono">{short(wallet)}</b>. Money will land there. If it cannot receive {send.asset} yet, we set that up with your approval.</p>
-                      : <WalletPicker onConnect={connect} compact />}
+                      ? <><p>Connected: <b className="mono">{short(wallet)}</b>. Money lands there, straight into your wallet. You do not need an Anyway wallet for this. If it cannot receive {send.asset} yet, we set that up with your approval.</p><button type="button" className="btn-ghost" onClick={() => setClaimWallet(null)}>Use a different wallet</button></>
+                      : <WalletPicker onConnect={(address, walletKind) => setClaimWallet({ address, kind: walletKind })} compact />}
                   </div>
                 )}
 
@@ -394,9 +416,9 @@ export default function ClaimPage() {
             )}
 
             {message && state !== "done" && (
-              <p style={{ marginTop: 16, fontWeight: 600, color: "var(--ink-2)" }}>{message}</p>
+              <p className="claim-message">{message}</p>
             )}
-            <p className="claim-foot">Keep this link private. Anyone with the full link can claim. The money waits on Stellar, not in our wallet.</p>
+            {send.status === "waiting" && state !== "done" && <p className="claim-foot">Keep this link private. Anyone with the full link can claim. The money waits on Stellar, not in our wallet.</p>}
           </>
         )}
       </main>

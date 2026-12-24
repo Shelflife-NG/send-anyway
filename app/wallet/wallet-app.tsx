@@ -54,6 +54,8 @@ export default function WalletApp() {
   const [pinNext, setPinNext] = useState("");
   const [pinAgain, setPinAgain] = useState("");
   const [showSurvey, setShowSurvey] = useState(false);
+  const [authView, setAuthView] = useState<"signin" | "create" | "connect" | "import">("signin");
+  const [savedChecked, setSavedChecked] = useState(false);
   const [createEmail, setCreateEmail] = useState("");
   const [createPromo, setCreatePromo] = useState(false);
   const [backupStatus, setBackupStatus] = useState<any>(null);
@@ -91,17 +93,41 @@ export default function WalletApp() {
     if (choice === "developer") localStorage.setItem("anyway-developer", "yes");
   };
   const connectPrevious = (value: string, nextKind: Parameters<typeof connect>[1]) => {
+    localStorage.removeItem("anyway-signed-out");
     rememberEntry("connect");
     connect(value, nextKind);
     recordActivity({ wallet: value, kind: "wallet", title: "Wallet connected", detail: "Connected to Anyway Wallet", network: live ? "mainnet" : "testnet" });
   };
   const disconnectWallet = () => {
-    recordActivity({ wallet, kind: "wallet", title: "Wallet disconnected", detail: displayName, network: live ? "mainnet" : "testnet" });
+    // Sign out ends the session only. An Anyway wallet stays encrypted on
+    // this device and is offered again on the sign-in page; it is never
+    // deleted by signing out.
+    recordActivity({ wallet, kind: "wallet", title: kind === "browser" ? "Signed out" : "Wallet disconnected", detail: displayName, network: live ? "mainnet" : "testnet" });
+    localStorage.setItem("anyway-signed-out", "1");
     disconnect();
+    setAuthView("signin");
+    go("home");
+    toast(kind === "browser" ? "Signed out. Your wallet stays saved on this device." : "Wallet disconnected.", "info");
+  };
+
+  const openSavedWallet = () => {
+    if (!saved?.publicKey) return;
+    localStorage.removeItem("anyway-signed-out");
+    rememberEntry("connect");
+    connect(saved.publicKey, "browser");
+    recordActivity({ wallet: saved.publicKey, kind: "wallet", title: "Signed in", detail: "Opened the Anyway wallet saved on this device", network: live ? "mainnet" : "testnet" });
   };
 
   async function refresh() {
-    setSaved(await savedBrowserWallet().catch(() => null));
+    const found = await savedBrowserWallet().catch(() => null);
+    setSaved(found);
+    setSavedChecked(true);
+    // A wallet created in the claim flow lives in this browser. Coming to
+    // /wallet should open it, not ask the person to create one again.
+    // Only an explicit sign-out stops the auto-open.
+    if (!wallet && found?.publicKey && !localStorage.getItem("anyway-signed-out")) {
+      connect(found.publicKey, "browser");
+    }
     if (!wallet) { setBalances(null); setQr(""); return; }
     setQr(await QRCode.toDataURL(wallet, { width: 220, margin: 1 }).catch(() => ""));
     try {
@@ -122,6 +148,7 @@ export default function WalletApp() {
     try {
       const email = createEmail.trim().toLowerCase();
       const made = await createBrowserWallet(email);
+      localStorage.removeItem("anyway-signed-out");
       rememberEntry("create");
       connect(made.publicKey, "browser");
       recordActivity({ wallet: made.publicKey, kind: "wallet", title: "Wallet created", detail: "Anyway wallet created on this device", network: live ? "mainnet" : "testnet" });
@@ -146,6 +173,7 @@ export default function WalletApp() {
     setBusy(true); setMessage("");
     try {
       const made = await importBrowserWallet(importSecret, "");
+      localStorage.removeItem("anyway-signed-out");
       rememberEntry("connect");
       connect(made.publicKey, "browser");
       recordActivity({ wallet: made.publicKey, kind: "wallet", title: "Wallet imported", detail: "Backup key imported on this device", network: live ? "mainnet" : "testnet" });
@@ -380,6 +408,7 @@ export default function WalletApp() {
         await setBrowserWalletPin(pin).catch(() => {});
         await setBrowserWalletEmail(email);
         setLinkedEmail(email);
+        localStorage.removeItem("anyway-signed-out");
         connect(made.publicKey, "browser");
         recordActivity({ wallet: made.publicKey, kind: "wallet", title: "Wallet restored", detail: "Restored with email code and PIN", network: live ? "mainnet" : "testnet" });
         setSigninNote(`Wallet restored for ${email}. Your money is here.`);
@@ -393,6 +422,7 @@ export default function WalletApp() {
       setLinkedEmail(email);
       await setBrowserWalletEmail(email);
       if (saved?.publicKey === data.publicKey) {
+        localStorage.removeItem("anyway-signed-out");
         connect(data.publicKey, "browser");
         setSigninNote(`Signed in as ${email}. This device wallet is linked to your email.`);
       } else if (wallet === data.publicKey) {
@@ -475,39 +505,95 @@ export default function WalletApp() {
         <div className="wallet-mini-top">
           <Link href="/" className="wallet-header-brand" aria-label="Anyway home"><LogoMark /><span>Anyway</span></Link>
           <ModePill />
-          <button type="button" className="wallet-avatar" aria-label="Wallet options" onClick={() => go("more")}>{wallet ? wallet.slice(1, 3).toUpperCase() : "A"}</button>
+          {wallet && <button type="button" className="wallet-avatar" aria-label="Wallet options" onClick={() => go("more")}>{wallet.slice(1, 3).toUpperCase()}</button>}
         </div>
 
         {!wallet && tab !== "more" ? (
-          <section className="wallet-onboard">
-            <LogoMark />
-            <h1>Your money,<br />ready when they are.</h1>
-            <p>Create a wallet here in seconds, or connect one you already have.</p>
-            <input className="input" type="email" value={createEmail} onChange={(e) => setCreateEmail(e.target.value)} placeholder="Email for sign-in and backup" autoComplete="email" />
-            <label className="consent-row">
-              <input type="checkbox" checked={createPromo} onChange={(e) => setCreatePromo(e.target.checked)} />
-              <span>Email me Anyway product updates and offers. Optional.</span>
-            </label>
-            <button className="btn wallet-big-btn" onClick={createWallet} disabled={busy}>{busy ? "Creating..." : "Create my wallet"}</button>
-            <details className="wallet-import"><summary>Restore with email and PIN</summary>
-              <input className="input" type="email" value={signinEmail} onChange={(e) => setSigninEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
-              {signinState === "sent" || signinState === "verifying" ? (
-                <div className="row">
-                  <input className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" />
-                  <button type="button" className="btn" onClick={verifySigninCode} disabled={signinState === "verifying" || signinCode.trim().length < 6}>Restore</button>
+          <section className="wallet-onboard auth-page">
+            <h1>{authView === "create" ? "Create your wallet." : authView === "connect" ? "Connect your wallet." : authView === "import" ? "Import your wallet." : "Welcome back."}</h1>
+            <p>{authView === "create"
+              ? "Your wallet lives on this device. Email is optional here, it only helps you sign back in on a new phone."
+              : authView === "connect"
+              ? "Use a wallet you already have. It stays your wallet, Anyway just signs with it."
+              : authView === "import"
+              ? "Paste your backup key once. It is saved encrypted on this device."
+              : saved?.publicKey
+              ? "Your Anyway wallet is saved on this browser. Open it, no setup again."
+              : "Sign in with your email code and PIN, or connect a wallet you already have."}</p>
+
+            {(authView === "signin" || authView === "create") && (
+              <div className="seg auth-tabs" role="tablist" aria-label="Sign in or create wallet">
+                <button type="button" role="tab" aria-selected={authView === "signin"} className={authView === "signin" ? "on" : ""} onClick={() => setAuthView("signin")}>Sign in</button>
+                <button type="button" role="tab" aria-selected={authView === "create"} className={authView === "create" ? "on" : ""} onClick={() => setAuthView("create")}>Create wallet</button>
+              </div>
+            )}
+
+            {authView === "signin" && (
+              <>
+                {!savedChecked && <p className="muted">Checking this browser for your wallet...</p>}
+                {savedChecked && saved?.publicKey && (
+                  <div className="auth-card">
+                    <span className="auth-card-label">Wallet on this device</span>
+                    <b>{saved.email || "Anyway wallet"}</b>
+                    <span className="mono">{short(saved.publicKey)}</span>
+                    <small>{saved.passkey ? "Passkey protected. Sends still ask you to approve." : saved.pinSet ? "PIN protected. Sends still ask you to approve." : "Saved encrypted on this device."}</small>
+                    <button type="button" className="btn wallet-big-btn" onClick={openSavedWallet}>Open my wallet</button>
+                  </div>
+                )}
+                <div className="auth-card">
+                  <span className="auth-card-label">{saved?.publicKey ? "New phone or different wallet?" : "Sign in with email"}</span>
+                  <small>Email code proves the inbox, your PIN opens the encrypted backup. Email alone cannot move money.</small>
+                  <input className="input" type="email" value={signinEmail} onChange={(e) => setSigninEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
+                  {signinState === "sent" || signinState === "verifying" ? (
+                    <div className="row">
+                      <input className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
+                      <button type="button" className="btn" onClick={verifySigninCode} disabled={signinState === "verifying" || signinCode.trim().length < 6}>{signinState === "verifying" ? "Checking..." : "Sign in"}</button>
+                    </div>
+                  ) : (
+                    <button type="button" className="btn-ghost" onClick={sendSigninCode} disabled={signinState === "sending" || !signinEmail.includes("@")}>{signinState === "sending" ? "Sending code..." : "Email me a code"}</button>
+                  )}
+                  {signinNote && <p className="muted small">{signinNote}</p>}
                 </div>
-              ) : (
-                <button type="button" className="btn-ghost" onClick={sendSigninCode} disabled={signinState === "sending"}>{signinState === "sending" ? "Sending code..." : "Email me a code"}</button>
-              )}
-              {signinNote && <p className="muted small">{signinNote}</p>}
-            </details>
-            <div className="wallet-or"><span>or connect</span></div>
-            <WalletPicker onConnect={connectPrevious} compact />
-            <details className="wallet-import"><summary>I have a backup key</summary>
-              <input className="input" value={importSecret} onChange={(e) => setImportSecret(e.target.value)} placeholder="S..." autoComplete="off" />
-              <button className="btn-ghost" onClick={importWallet} disabled={busy || !importSecret}>Import wallet</button>
-            </details>
-            <Link href="/developers" className="wallet-developer-entry" onClick={() => rememberEntry("developer")}><Code size={19} weight="duotone" /><span><b>Building an app?</b><small>Open Anyway Send for developers</small></span></Link>
+                <div className="auth-alt">
+                  <button type="button" onClick={() => setAuthView("connect")}>Connect a wallet</button>
+                  <button type="button" onClick={() => setAuthView("import")}>Use backup key</button>
+                </div>
+              </>
+            )}
+
+            {authView === "create" && (
+              <>
+                <input className="input" type="email" value={createEmail} onChange={(e) => setCreateEmail(e.target.value)} placeholder="Email for sign-in and backup (optional)" autoComplete="email" />
+                <label className="consent-row">
+                  <input type="checkbox" checked={createPromo} onChange={(e) => setCreatePromo(e.target.checked)} />
+                  <span>Email me Anyway product updates and offers. Optional.</span>
+                </label>
+                <button className="btn wallet-big-btn" onClick={createWallet} disabled={busy}>{busy ? "Creating..." : "Create my wallet"}</button>
+                <div className="auth-alt">
+                  <button type="button" onClick={() => setAuthView("signin")}>Already have a wallet? Sign in</button>
+                </div>
+              </>
+            )}
+
+            {authView === "connect" && (
+              <>
+                <WalletPicker onConnect={connectPrevious} compact />
+                <div className="auth-alt">
+                  <button type="button" onClick={() => setAuthView("signin")}>Back to sign in</button>
+                </div>
+              </>
+            )}
+
+            {authView === "import" && (
+              <>
+                <input className="input" value={importSecret} onChange={(e) => setImportSecret(e.target.value)} placeholder="Backup key, starts with S" autoComplete="off" />
+                <button className="btn wallet-big-btn" onClick={importWallet} disabled={busy || !importSecret}>{busy ? "Importing..." : "Import wallet"}</button>
+                <div className="auth-alt">
+                  <button type="button" onClick={() => setAuthView("signin")}>Back to sign in</button>
+                </div>
+              </>
+            )}
+
           </section>
         ) : tab === "home" ? (
           <>
@@ -629,7 +715,7 @@ export default function WalletApp() {
               <div><b>Money mode</b><span>{live ? "Live uses real money." : "Test uses practice money."}</span><ModeToggle /></div>
               <div><b>Appearance</b><span>Follow your phone, or choose light or dark.</span><ThemeToggle /></div>
               {wallet && <div><b>Wallet address</b><span>{displayName} · {short(wallet)}</span><button type="button" onClick={async () => { await navigator.clipboard?.writeText(wallet); toast("Wallet address copied.", "ok"); }}>Copy</button></div>}
-              {wallet && <div><b>Connected wallet</b><span>{displayName}</span><button type="button" onClick={disconnectWallet}>Disconnect</button></div>}
+              {wallet && <div><b>{kind === "browser" ? "Signed in" : "Connected wallet"}</b><span>{kind === "browser" ? "Signing out keeps this wallet saved on this device." : displayName}</span><button type="button" onClick={disconnectWallet}>{kind === "browser" ? "Sign out" : "Disconnect"}</button></div>}
               <div className="private-key-box">
                 <b>Email sign-in</b>
                 <span>{linkedEmail || saved?.email ? `Linked email: ${linkedEmail || saved.email}. ` : "Link your email so we recognise this wallet. "}Confirming an email never moves money. With your encrypted backup saved, email code plus PIN brings this wallet back on a new phone.</span>
@@ -705,13 +791,13 @@ export default function WalletApp() {
         </section>
       </>}
 
-      <nav className="wallet-bottom-nav" aria-label="Wallet">
+      {wallet && <nav className="wallet-bottom-nav" aria-label="Wallet">
         {tabs.filter((item) => ["home", "activity"].includes(item.id)).map((item) => { const Icon = item.icon; return <button key={item.id} type="button" className={tab === item.id ? "on" : ""} onClick={() => go(item.id)}><Icon size={22} weight={tab === item.id ? "fill" : "duotone"} /><span>{item.name}</span>{item.id === "activity" && waiting.length > 0 && <em>{waiting.length}</em>}</button>; })}
         <button type="button" className={`actions-centre${actionsOpen ? " on" : ""}`} aria-label="Open wallet actions" aria-expanded={actionsOpen} onClick={() => setActionsOpen(!actionsOpen)}>
           <span className="four-dots" aria-hidden="true"><i /><i /><i /><i /></span><span>Menu</span>
         </button>
         {tabs.filter((item) => ["receive", "more"].includes(item.id)).map((item) => { const Icon = item.icon; return <button key={item.id} type="button" className={tab === item.id ? "on" : ""} onClick={() => go(item.id)}><Icon size={22} weight={tab === item.id ? "fill" : "duotone"} /><span>{item.name}</span></button>; })}
-      </nav>
+      </nav>}
     </div>
   );
 }

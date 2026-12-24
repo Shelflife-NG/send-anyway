@@ -443,3 +443,31 @@ html[data-theme="dark"] .connect-aside>p:not(.connect-kicker),html[data-theme="d
 .onboarding-options{display:grid;gap:10px}
 .onboarding-options .btn-ghost{justify-content:flex-start;text-align:left;padding:15px 16px}
 .wallet-onboard .input,.wallet-onboard .consent-row{width:100%;max-width:420px}
+
+/* Wallet auth page: sign in / create, no dropdowns, one logo in header only */
+.auth-page{gap:18px}
+.auth-tabs{width:100%;max-width:420px}
+.auth-card{display:grid;gap:10px;width:100%;max-width:420px;padding:18px;border:1px solid var(--line);border-radius:20px;background:var(--surface-raised,#fff)}
+.auth-card b{font-size:17px;overflow-wrap:anywhere}
+.auth-card small{color:var(--text-muted);line-height:1.5}
+.auth-card .btn-ghost{justify-self:start}
+.auth-card-label{font-size:12px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted)}
+.auth-alt{display:flex;flex-wrap:wrap;gap:8px 20px}
+.auth-alt button{border:0;background:transparent;padding:8px 0;font:inherit;font-weight:800;color:var(--text);text-decoration:underline;text-underline-offset:4px;cursor:pointer}
+.wallet-onboard .wallet-developer-entry{width:100%;max-width:420px}
+
+/* Claim receipt spacing */
+.claim-done{display:grid;gap:16px;margin-top:28px}
+.claim-done h2{font-size:clamp(26px,6vw,32px);line-height:1.12;letter-spacing:-.02em;text-transform:none;margin:0}
+.claim-done-text{color:var(--ink-2);margin:0;line-height:1.6}
+.claim-receipt{display:grid;gap:6px;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--surface-muted)}
+.claim-receipt span{font-size:12px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;color:var(--text-muted)}
+.claim-receipt b{font-size:13px;line-height:1.55;overflow-wrap:anywhere;word-break:break-all}
+.claim-receipt .btn-ghost{justify-self:start;margin-top:6px}
+.claim-done .claim-btn{margin-top:4px}
+.claim-message{margin:18px 0 0;font-weight:650;color:var(--ink-2);line-height:1.55}
+.auth-page{width:min(460px,100%);margin-inline:auto}
+.auth-page .auth-tabs,.auth-page .auth-card,.auth-page .input,.auth-page .consent-row{max-width:none;width:100%}
+.auth-alt{display:grid;grid-template-columns:1fr 1fr;gap:12px;width:100%}
+.auth-alt button{border:1px solid var(--line);background:var(--surface-raised,#fff);border-radius:999px;padding:13px 10px;text-decoration:none;font-size:14px;text-align:center}
+@media(max-width:380px){.auth-alt{grid-template-columns:1fr}}
