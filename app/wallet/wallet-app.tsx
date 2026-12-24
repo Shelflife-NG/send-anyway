@@ -10,13 +10,15 @@ import { WalletPicker, useWallet, useMode, ModePill, ModeToggle, signWithWallet,
 import { LogoMark } from "../site";
 import { House, PaperPlaneTilt, QrCode, ClockCounterClockwise, DotsThree, Copy, CheckCircle, ArrowDownLeft, ArrowUpRight, ArrowsLeftRight, Gear, Code, Bank } from "@phosphor-icons/react";
 import { createBrowserWallet, importBrowserWallet, savedBrowserWallet, exportBrowserWalletSecret } from "@/lib/browser-wallet";
-import { useSends, SendsTable } from "../dashboard/data";
+import { useSends, SendsTable, useActivity } from "../dashboard/data";
+import { recordActivity } from "../activity-client";
 
 export default function WalletApp() {
   const { wallet, kind, displayName, connect, disconnect } = useWallet();
   const { mode } = useMode();
   const live = mode === "live";
-  const { sends } = useSends();
+  const { sends, refresh: refreshSends } = useSends();
+  const { activity, refreshActivity } = useActivity(sends);
   const [balances, setBalances] = useState<any>(null);
   const [qr, setQr] = useState("");
   const toast = useToast();
@@ -70,6 +72,11 @@ export default function WalletApp() {
   const connectPrevious = (value: string, nextKind: Parameters<typeof connect>[1]) => {
     rememberEntry("connect");
     connect(value, nextKind);
+    recordActivity({ wallet: value, kind: "wallet", title: "Wallet connected", detail: "Connected to Anyway Wallet", network: live ? "mainnet" : "testnet" });
+  };
+  const disconnectWallet = () => {
+    recordActivity({ wallet, kind: "wallet", title: "Wallet disconnected", detail: displayName, network: live ? "mainnet" : "testnet" });
+    disconnect();
   };
 
   async function refresh() {
@@ -95,6 +102,7 @@ export default function WalletApp() {
       const made = await createBrowserWallet("");
       rememberEntry("create");
       connect(made.publicKey, "browser");
+      recordActivity({ wallet: made.publicKey, kind: "wallet", title: "Wallet created", detail: "Anyway wallet created on this device", network: live ? "mainnet" : "testnet" });
       setBackup(made.secret);
       setMessage("Wallet created on this device. Save the backup key below now. We cannot recover it.");
     } catch (e: any) { setMessage(e?.message || "Could not create wallet."); }
@@ -107,6 +115,7 @@ export default function WalletApp() {
       const made = await importBrowserWallet(importSecret, "");
       rememberEntry("connect");
       connect(made.publicKey, "browser");
+      recordActivity({ wallet: made.publicKey, kind: "wallet", title: "Wallet imported", detail: "Backup key imported on this device", network: live ? "mainnet" : "testnet" });
       setImportSecret("");
       setMessage("Wallet imported and saved encrypted on this device.");
     } catch { setMessage("That backup key is not valid. It starts with S and is 56 characters."); }
@@ -130,6 +139,7 @@ export default function WalletApp() {
         const sub = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit", xdr: signed, network: live ? "mainnet" : "testnet" }) });
         const submitted = await sub.json();
         if (!sub.ok) throw new Error(submitted.error);
+        recordActivity({ wallet, kind: "ready", title: "Made ready to receive dollars", detail: "USDC trustline added", network: live ? "mainnet" : "testnet", txHash: submitted.hash });
       }
       setStage("done"); setStageMessage("This wallet can receive dollars now.");
       setMessage(data.selfPay ? "Wallet is ready to receive dollars. A little XLM stays locked for the dollar setup." : "Wallet is ready to receive dollars. Setup was covered for you.");
@@ -190,7 +200,7 @@ export default function WalletApp() {
       if (!ready) setLastClaimLink(`${window.location.origin}${claimLink}`);
       setMessage(ready ? "Landed in their wallet." : recorded?.send?.emailStatus === "sent" ? `Waiting safely. Claim email sent to ${contact}.` : "Waiting safely. Share the claim link below.");
       toast(ready ? "Money landed." : "Money is waiting safely.", "ok");
-      await refresh();
+      await refresh(); refreshSends(); refreshActivity();
     } catch (e: any) { setStage("failed"); setStageMessage(e?.message || "Send failed."); setMessage(e?.message || "Send failed."); }
     setBusy(false);
   }
@@ -248,12 +258,13 @@ export default function WalletApp() {
         .setTimeout(180).build();
       const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve the swap in ${displayName}.` : next === "approved" ? "Approved. Swapping now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
       setStage("sending"); setStageMessage("Your approval is in. Swapping on Stellar.");
-      await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signed, passphrase));
+      const swapResult: any = await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signed, passphrase));
+      recordActivity({ wallet, kind: "swap", title: "Swapped", detail: `${quote.amount} ${quote.from} to ${money(Number(quote.receive))} ${quote.to}`, amount: quote.receive, asset: quote.to, network: live ? "mainnet" : "testnet", txHash: swapResult.hash });
       setSwapQuote(null);
       setStage("done"); setStageMessage(`Swapped ${quote.amount} ${quote.from} for ${quote.to}.`);
       setMessage(`Swap done. ${quote.to} is in your wallet.`);
       toast("Swap done.", "ok");
-      await refresh();
+      await refresh(); refreshActivity();
     } catch (e: any) { setStage("failed"); setStageMessage(e?.message || "Swap failed."); setMessage(e?.message || "Swap failed."); }
     setBusy(false);
   }
@@ -290,6 +301,7 @@ export default function WalletApp() {
       const secret = await exportBrowserWalletSecret();
       setRevealedSecret(secret);
       setRevealPassword(""); setRevealPasswordAgain("");
+      recordActivity({ wallet, kind: "security", title: "Private key revealed", detail: "Revealed in wallet settings on this device", network: live ? "mainnet" : "testnet" });
       toast("Private key revealed. Hide it when you are done.", "info");
       window.setTimeout(() => setRevealedSecret(""), 60000);
     } catch (e: any) { setMessage(e?.message || "Could not reveal the private key."); }
@@ -302,6 +314,7 @@ export default function WalletApp() {
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
     const link = document.createElement("a");
     link.href = url; link.download = "anyway-wallet-backup.txt"; link.click();
+    recordActivity({ wallet, kind: "security", title: "Backup downloaded", detail: "Wallet backup file downloaded", network: live ? "mainnet" : "testnet" });
     URL.revokeObjectURL(url);
   }
 
@@ -318,7 +331,7 @@ export default function WalletApp() {
   const openClaim = () => {
     const value = claimLink.trim();
     if (!value) return;
-    try { const url = new URL(value, window.location.origin); window.location.href = url.pathname + url.hash; }
+    try { const url = new URL(value, window.location.origin); recordActivity({ wallet, kind: "claim", title: "Claim link opened", detail: "Opened from Receive", status: "waiting", network: live ? "mainnet" : "testnet" }); window.location.href = url.pathname + url.hash; }
     catch { setMessage("That claim link does not look right. Paste the full link from your email."); }
   };
 
@@ -387,12 +400,12 @@ export default function WalletApp() {
 
             <section className="wallet-section">
               <div className="wallet-section-head"><h2>Recent activity</h2><button type="button" onClick={() => go("activity")}>See all</button></div>
-              {history.length === 0 && <p className="wallet-empty">Nothing yet. Send money and it will show here.</p>}
-              {history.slice(0, 5).map((send: any) => (
-                <button type="button" key={send.id} className="wallet-activity-row" onClick={() => go("activity")}>
-                  <span>{send.sender === wallet ? <ArrowUpRight size={19} weight="bold" /> : <ArrowDownLeft size={19} weight="bold" />}</span>
-                  <div><b>{send.sender === wallet ? "Sent" : "Received"}</b><small>{send.contact?.startsWith("G") ? short(send.contact) : send.contact} · {send.status}</small></div>
-                  <strong className="num">{money(Number(send.amount))} {send.asset}</strong>
+              {activity.length === 0 && <p className="wallet-empty">Nothing yet. Swap, send, receive or claim and it will show here.</p>}
+              {activity.slice(0, 5).map((item) => (
+                <button type="button" key={item.id} className="wallet-activity-row" onClick={() => go("activity")}>
+                  <span>{item.kind === "swap" ? <ArrowsLeftRight size={19} weight="bold" /> : item.kind === "receive" || item.kind === "claim" ? <ArrowDownLeft size={19} weight="bold" /> : <ArrowUpRight size={19} weight="bold" />}</span>
+                  <div><b>{item.title}</b><small>{item.detail}</small></div>
+                  {item.amountText && <strong className="num">{item.amountText}</strong>}
                 </button>
               ))}
             </section>
@@ -456,7 +469,7 @@ export default function WalletApp() {
             <p className="wallet-panel-sub">Share your wallet address or QR code.</p>
             {qr && <img src={qr} alt="Wallet address QR code" width={220} height={220} />}
             <p className="mono wallet-address">{wallet}</p>
-            <button className="btn wallet-big-btn" onClick={() => { navigator.clipboard?.writeText(wallet); setMessage("Wallet address copied."); }}>Copy wallet address</button>
+            <button className="btn wallet-big-btn" onClick={() => { navigator.clipboard?.writeText(wallet); recordActivity({ wallet, kind: "receive", title: "Receive address copied", detail: "Wallet address copied to share", network: live ? "mainnet" : "testnet" }); setMessage("Wallet address copied."); }}>Copy wallet address</button>
             {balances && !balances.trustline && <button className="btn-ghost" onClick={setupWallet} disabled={busy}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Finishing setup..." : "Opening wallet..." : "Make ready to receive dollars"}</button>}
             <div className="wallet-claim-box">
               <h2>Have a claim link?</h2>
@@ -468,8 +481,8 @@ export default function WalletApp() {
         ) : tab === "activity" ? (
           <section className="wallet-panel wallet-activity-panel">
             <h1>Activity</h1>
-            <p className="wallet-panel-sub">Tap a waiting send to fix the email, resend the link, or cancel.</p>
-            <SendsTable rows={history} />
+            <p className="wallet-panel-sub">Everything in the app: swap, send, claim, receive, ready, cash out and developers. Tap a waiting send to fix the email, resend the link, or cancel.</p>
+            <SendsTable rows={history} activity={activity} />
           </section>
         ) : (
           <section className="wallet-panel">
@@ -478,7 +491,7 @@ export default function WalletApp() {
               <div><b>Money mode</b><span>{live ? "Live uses real money." : "Test uses practice money."}</span><ModeToggle /></div>
               <div><b>Appearance</b><span>Follow your phone, or choose light or dark.</span><ThemeToggle /></div>
               {wallet && <div><b>Wallet address</b><span>{displayName} · {short(wallet)}</span><button type="button" onClick={async () => { await navigator.clipboard?.writeText(wallet); toast("Wallet address copied.", "ok"); }}>Copy</button></div>}
-              {wallet && <div><b>Connected wallet</b><span>{displayName}</span><button type="button" onClick={disconnect}>Disconnect</button></div>}
+              {wallet && <div><b>Connected wallet</b><span>{displayName}</span><button type="button" onClick={disconnectWallet}>Disconnect</button></div>}
               {wallet && kind === "browser" && saved?.publicKey === wallet ? (
                 <div className="private-key-box">
                   <b>Private key</b>
@@ -519,7 +532,7 @@ export default function WalletApp() {
           <button type="button" onClick={() => go("receive")}><span><QrCode size={23} weight="duotone" /></span>Receive</button>
           <button type="button" onClick={() => go("receive")}><span><ArrowDownLeft size={23} weight="duotone" /></span>Claim</button>
           <button type="button" onClick={() => go("activity")}><span><ClockCounterClockwise size={23} weight="duotone" /></span>Activity</button>
-          <button type="button" disabled aria-disabled="true" title="Cash out is coming soon"><span><Bank size={23} weight="duotone" /></span>Cash out<small>Coming soon</small></button>
+          <button type="button" title="Cash out is coming soon" onClick={() => { recordActivity({ wallet, kind: "cashout", title: "Cash out", detail: "Cash out is coming soon with Owllet Pay", status: "waiting", network: live ? "mainnet" : "testnet" }); setActionsOpen(false); toast("Cash out is coming soon.", "info"); }}><span><Bank size={23} weight="duotone" /></span>Cash out<small>Coming soon</small></button>
           <Link href="/developers" onClick={() => { rememberEntry("developer"); setActionsOpen(false); }}><span><Code size={23} weight="duotone" /></span>Developers</Link>
         </section>
       </>}

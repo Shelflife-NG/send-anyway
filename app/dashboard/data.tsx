@@ -35,11 +35,114 @@ export function useSends() {
   return { sends, webhooks, issuer, emailConfigured, refresh };
 }
 
-export function SendsTable({ rows }: { rows: any[] }) {
+export type ActivityItem = {
+  id: string; kind: string; title: string; detail: string;
+  amountText: string; status: string; at: string; txHash: string;
+  network: string; send?: any;
+};
+
+const assetCode = (op: any, prefix = "") =>
+  op[`${prefix}asset_type`] === "native" ? "XLM" : op[`${prefix}asset_code`] || "XLM";
+
+// Everything that happened in the app, in one list: Anyway sends, recorded
+// app actions (swap, claim, ready, cash out, developers, wallet), and the
+// wallet's own Stellar history from Horizon, so swaps and receives from
+// before activity recording existed still show. Deduped by transaction.
+export function useActivity(sends: any[]) {
+  const { wallet } = useWallet();
+  const { mode } = useMode();
+  const [recorded, setRecorded] = useState<any[]>([]);
+  const [chain, setChain] = useState<any[]>([]);
+  const live = mode === "live";
+
+  async function refreshActivity() {
+    if (!wallet) { setRecorded([]); setChain([]); return; }
+    fetch(`/api/activity?wallet=${wallet}`)
+      .then((r) => r.json()).then((d) => setRecorded(d.activity || [])).catch(() => {});
+    try {
+      const horizon = new StellarSdk.Horizon.Server(live ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
+      const result: any = await horizon.operations().forAccount(wallet).limit(50).order("desc").call();
+      setChain(result.records || []);
+    } catch { setChain([]); }
+  }
+  useEffect(() => { refreshActivity(); }, [wallet, live]);
+
+  const items: ActivityItem[] = [];
+  const seenTx = new Set<string>();
+  const network = live ? "mainnet" : "testnet";
+
+  for (const send of sends) {
+    if (!wallet || (send.sender !== wallet && send.destination !== wallet)) continue;
+    const mine = send.sender === wallet;
+    items.push({
+      id: `send-${send.id}`, kind: mine ? "send" : "receive",
+      title: mine ? "Sent" : "Received",
+      detail: `${send.contact?.startsWith("G") && send.contact.length > 20 ? short(send.contact) : send.contact || ""} · ${label[send.status] || send.status}`,
+      amountText: `${mine ? "-" : "+"}${money(Number(send.amount))} ${String(send.asset).replace(/ \(.*\)$/, "")}`,
+      status: send.status, at: send.createdAt, txHash: send.createTx || "",
+      network: send.network || network, send,
+    });
+    if (send.createTx) seenTx.add(send.createTx);
+    if (send.claimTx) seenTx.add(send.claimTx);
+  }
+
+  for (const row of recorded) {
+    if (row.network && row.network !== network && row.kind !== "developer" && row.kind !== "wallet") continue;
+    items.push({
+      id: `act-${row.id}`, kind: row.kind, title: row.title,
+      detail: row.detail || "",
+      amountText: row.amount ? `${money(Number(row.amount))} ${row.asset}`.trim() : "",
+      status: row.status || "done", at: row.createdAt, txHash: row.txHash || "",
+      network: row.network || network,
+    });
+    if (row.txHash) seenTx.add(row.txHash);
+  }
+
+  for (const op of chain) {
+    const hash = op.transaction_hash || "";
+    if (hash && seenTx.has(hash)) continue;
+    const at = op.created_at;
+    const base = { id: `op-${op.id}`, status: "done", at, txHash: hash, network };
+    if (op.type === "path_payment_strict_send" || op.type === "path_payment_strict_receive") {
+      items.push({ ...base, kind: "swap", title: "Swapped",
+        detail: `${money(Number(op.source_amount))} ${assetCode(op, "source_")} to ${money(Number(op.amount))} ${assetCode(op)}`,
+        amountText: `+${money(Number(op.amount))} ${assetCode(op)}` });
+    } else if (op.type === "payment") {
+      const incoming = op.to === wallet;
+      items.push({ ...base, kind: incoming ? "receive" : "send", title: incoming ? "Received" : "Sent",
+        detail: short(incoming ? op.from : op.to),
+        amountText: `${incoming ? "+" : "-"}${money(Number(op.amount))} ${assetCode(op)}` });
+    } else if (op.type === "create_claimable_balance") {
+      items.push({ ...base, kind: "send", title: "Sent, waiting to be claimed",
+        detail: "Money waits safely behind a claim link",
+        amountText: `-${money(Number(op.amount))} ${assetCode(op)}`, status: "waiting" });
+    } else if (op.type === "claim_claimable_balance") {
+      items.push({ ...base, kind: "claim", title: "Claimed", detail: "Claimable balance claimed into this wallet", amountText: "" });
+    } else if (op.type === "change_trust") {
+      const removed = Number(op.limit) === 0;
+      items.push({ ...base, kind: "ready",
+        title: removed ? "Removed dollar setup" : "Made ready to receive dollars",
+        detail: `${assetCode(op)} trustline ${removed ? "removed" : "added"}`, amountText: "" });
+    } else if (op.type === "create_account" && op.account === wallet) {
+      items.push({ ...base, kind: "receive", title: "Wallet funded",
+        detail: `From ${short(op.funder || "")}`,
+        amountText: `+${money(Number(op.starting_balance))} XLM` });
+    } else {
+      continue;
+    }
+    if (hash) seenTx.add(hash);
+  }
+
+  items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  return { activity: items, refreshActivity };
+}
+
+export function SendsTable({ rows, activity }: { rows: any[]; activity?: ActivityItem[] }) {
   const toast = useToast();
   const { wallet, kind, displayName } = useWallet();
   const { mode } = useMode();
   const [sel, setSel] = useState<any>(null);
+  const [selActivity, setSelActivity] = useState<ActivityItem | null>(null);
   const [copied, setCopied] = useState("");
   const [returning, setReturning] = useState(false);
   const [returnError, setReturnError] = useState("");
@@ -106,8 +209,29 @@ export function SendsTable({ rows }: { rows: any[] }) {
     setCopied(text);
     setTimeout(() => setCopied(""), 1600);
   }
+  const kindMark: Record<string, string> = {
+    swap: "⇄", send: "↗", receive: "↙", claim: "✓", ready: "$",
+    cashout: "₦", developer: "</>", wallet: "◎", security: "⚿",
+    return: "↩", cancel: "×", "test-funds": "+",
+  };
   return (
     <>
+      {activity ? (
+        <div className="activity-list">
+          {activity.length === 0 && <p className="wallet-empty">Nothing yet. Swap, send, receive or claim and it will show here.</p>}
+          {activity.map((item) => (
+            <button type="button" key={item.id} className="wallet-activity-row activity-row"
+              onClick={() => item.send ? setSel(item.send) : setSelActivity(item)}>
+              <span aria-hidden="true">{kindMark[item.kind] || "•"}</span>
+              <div>
+                <b>{item.title}</b>
+                <small>{item.detail ? `${item.detail} · ` : ""}{when(item.at)}{item.network === "mainnet" ? " · Live" : " · Test"}</small>
+              </div>
+              {item.amountText && <strong className="num">{item.amountText}</strong>}
+            </button>
+          ))}
+        </div>
+      ) : (
       <table className="sends">
         <thead><tr><th>Date</th><th>Receiver</th><th>Status</th><th>Route</th><th className="r">Amount</th></tr></thead>
         <tbody>
@@ -123,6 +247,30 @@ export function SendsTable({ rows }: { rows: any[] }) {
           {rows.length === 0 && <tr><td colSpan={5} className="empty">Nothing here yet.</td></tr>}
         </tbody>
       </table>
+      )}
+      {selActivity && (
+        <>
+          <div className="scrim" onClick={() => setSelActivity(null)} />
+          <aside className="drawer">
+            <button className="close" onClick={() => setSelActivity(null)} aria-label="Close">×</button>
+            <p className="muted">{selActivity.network === "mainnet" ? "Live · Real money" : "Test · Practice money"}</p>
+            <h2>{selActivity.title}</h2>
+            {selActivity.amountText && <div className="drawer-amount num">{selActivity.amountText}</div>}
+            <dl className="kv">
+              {selActivity.detail && <><dt>Detail</dt><dd>{selActivity.detail}</dd></>}
+              <dt>When</dt><dd className="num">{when(selActivity.at)}</dd>
+              <dt>Status</dt><dd>{label[selActivity.status] || selActivity.status}</dd>
+              {selActivity.txHash && <><dt>Transaction</dt><dd><span className="mono">{short(selActivity.txHash)}</span><button className="copy-btn" onClick={() => copy(selActivity.txHash)}>{copied === selActivity.txHash ? "Copied" : "Copy"}</button></dd></>}
+            </dl>
+            {selActivity.txHash && (
+              <a className="btn wide" target="_blank" rel="noreferrer"
+                href={`https://stellar.expert/explorer/${selActivity.network === "mainnet" ? "public" : "testnet"}/tx/${selActivity.txHash}`}>
+                View on Stellar explorer
+              </a>
+            )}
+          </aside>
+        </>
+      )}
       {sel && (
         <>
           <div className="scrim" onClick={() => setSel(null)} />

@@ -209,7 +209,7 @@ export type SignStage = "opening" | "waiting" | "returned" | "approved";
 function withSignTimeout<T>(work: Promise<T>, name: string): Promise<T> {
   return Promise.race([
     work,
-    new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${name} did not approve in time. Nothing was sent. Open the wallet, check the request, then try again.`)), 175000)),
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${name} did not approve in time. Nothing was sent. Open the wallet, check the request, then try again.`)), 295000)),
   ]);
 }
 
@@ -311,18 +311,35 @@ async function signWithWalletInner(
     if (!methods.includes("stellar_signXDR")) {
       throw new Error("This wallet connection cannot approve sends. Disconnect it in More, then connect again.");
     }
-    // SignClient opens the chosen wallet itself with requestId + sessionTopic.
-    // Opening only the app scheme here races it, steals focus, and Scopuly
-    // lands on its home screen with no approval popup.
-    rememberWalletDeepLink(
-      localStorage.getItem("sa-wc-native") || session.peer?.metadata?.redirect?.native || "",
-      localStorage.getItem("sa-wc-universal") || session.peer?.metadata?.redirect?.universal || "",
-    );
+    // SignClient opens its deep link in parallel with publishing the
+    // request, so the wallet can receive requestId before the relay
+    // delivers the request and show "request not found or has expired"
+    // even though approval then arrives. Suppress the automatic deep
+    // link, wait until the request is published, then open the wallet
+    // once with that exact requestId + sessionTopic.
+    const href = (localStorage.getItem("sa-wc-native")
+      || session.peer?.metadata?.redirect?.native
+      || localStorage.getItem("sa-wc-universal")
+      || session.peer?.metadata?.redirect?.universal
+      || "").replace(/\/wc\/?$/, "");
+    localStorage.removeItem("WALLETCONNECT_DEEPLINK_CHOICE");
     sessionStorage.setItem("anyway-pending-approval", JSON.stringify({ at: Date.now(), wallet: cleanWalletName(localStorage.getItem("sa-wc-wallet-name")) }));
     const onReturn = () => { if (document.visibilityState === "visible") onStage?.("returned"); };
     document.addEventListener("visibilitychange", onReturn);
     window.addEventListener("focus", onReturn);
     onStage?.("waiting");
+    let openedRequestId = "";
+    const openWalletOnce = (event: any) => {
+      if (!href || !event?.id || event.topic !== topic || openedRequestId) return;
+      openedRequestId = String(event.id);
+      // Small grace so the relay message lands in the wallet before the
+      // deep link asks it to show that request.
+      setTimeout(() => {
+        if (document.visibilityState !== "visible") return;
+        window.location.href = `${href}/wc?requestId=${encodeURIComponent(openedRequestId)}&sessionTopic=${encodeURIComponent(topic)}`;
+      }, 900);
+    };
+    client.on("session_request_sent", openWalletOnce);
     const request = client.request({
       topic,
       chainId: chain,
@@ -336,11 +353,12 @@ async function signWithWalletInner(
     try {
       result = await Promise.race([
         request,
-        new Promise((_, reject) => setTimeout(() => reject(new Error("Wallet approval timed out. Nothing was sent. Open the wallet to check for a pending request, then try again.")), 175000)),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("Wallet approval timed out. Nothing was sent. Open the wallet to check for a pending request, then try again.")), 295000)),
       ]);
     } catch (error) {
       throw new Error(walletConnectError(error, localStorage.getItem("sa-wc-wallet-name") || "Your wallet", mode));
     } finally {
+      client.off?.("session_request_sent", openWalletOnce);
       document.removeEventListener("visibilitychange", onReturn);
       window.removeEventListener("focus", onReturn);
       sessionStorage.removeItem("anyway-pending-approval");
@@ -353,6 +371,7 @@ async function signWithWalletInner(
   throw new Error("This connection cannot approve sends. Connect Varial, xBull, LOBSTR, or a mobile wallet.");
 }
 
+let signInFlight = false;
 export async function signWithWallet(
   kind: WalletKind,
   xdr: string,
@@ -361,14 +380,25 @@ export async function signWithWallet(
   mode: Mode,
   onStage?: (stage: SignStage) => void,
 ) {
-  const name = kind === "walletconnect" ? cleanWalletName(typeof localStorage !== "undefined" ? localStorage.getItem("sa-wc-wallet-name") : "") : walletName[kind];
-  const signed = await withSignTimeout(
-    signWithWalletInner(kind, xdr, passphrase, address, mode, (stage) => { if (stage !== "approved") onStage?.(stage); }),
-    name,
-  );
-  await verifySignedXdr(signed, passphrase, address, name);
-  onStage?.("approved");
-  return signed;
+  // One approval at a time. A double tap or a second flow starting while
+  // the wallet is open must not create a duplicate WalletConnect request,
+  // which is how stale "request not found" prompts pile up in the wallet.
+  if (signInFlight) {
+    throw new Error("A wallet approval is already open. Approve or reject it in your wallet first, then try again.");
+  }
+  signInFlight = true;
+  try {
+    const name = kind === "walletconnect" ? cleanWalletName(typeof localStorage !== "undefined" ? localStorage.getItem("sa-wc-wallet-name") : "") : walletName[kind];
+    const signed = await withSignTimeout(
+      signWithWalletInner(kind, xdr, passphrase, address, mode, (stage) => { if (stage !== "approved") onStage?.(stage); }),
+      name,
+    );
+    await verifySignedXdr(signed, passphrase, address, name);
+    onStage?.("approved");
+    return signed;
+  } finally {
+    signInFlight = false;
+  }
 }
 
 type WalletOption = {

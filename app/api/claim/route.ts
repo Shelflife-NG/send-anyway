@@ -8,6 +8,7 @@ import {
 import { decryptSecret, hashValue } from "@/lib/vault";
 import { emailCredsFor, sendOtpEmail, cancelReminder } from "@/lib/email";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
+import { recordActivity } from "@/lib/activity";
 
 async function findSend(id: string, token: string) {
   const store = await loadStore();
@@ -133,6 +134,12 @@ export async function POST(req: NextRequest) {
       send.destination = destination;
       send.claimTokenHash = undefined;
       audit(send, "claimed", destination);
+      await recordActivity({
+        wallet: destination, kind: "claim", title: "Claimed",
+        detail: "Money claimed into this wallet",
+        amount: String(send.amount), asset: String(send.asset),
+        status: "claimed", network: send.network, txHash: hash, sendId: send.id,
+      });
       await cancelReminder(send, creds);
       await saveStore(store);
       await fireWebhook("send.claimed", send);

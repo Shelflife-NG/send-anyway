@@ -407,3 +407,4 @@ html[data-theme="dark"] .connect-aside>p:not(.connect-kicker),html[data-theme="d
 }
 
 .product-button{pointer-events:auto;display:flex;align-items:center;justify-content:center;text-decoration:none}
+.activity-list{display:grid}.activity-row strong{flex:none;white-space:nowrap}.activity-row small{white-space:normal}

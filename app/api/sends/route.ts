@@ -5,6 +5,7 @@ import { encryptSecret, hashValue, publicSend, maskedSend } from "@/lib/vault";
 import { authenticateKey, presentedKey } from "@/lib/api-keys";
 import { requestOwner } from "@/lib/owner-auth";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
+import { recordActivity } from "@/lib/activity";
 
 // Reads are scoped. API key or owner session: your full sends and webhook
 // log. No proof: only the named sender's sends, receiver details masked,
@@ -111,6 +112,23 @@ export async function POST(req: NextRequest) {
   }
 
   await saveStore(store);
+  await recordActivity({
+    wallet: record.sender, kind: "send",
+    title: record.status === "landed" ? "Sent" : "Sent, waiting to be claimed",
+    detail: record.viaApi ? "Sent through Anyway Send API" : "Sent from Anyway Wallet",
+    amount: String(record.amount), asset: String(record.asset),
+    status: record.status, network: record.network,
+    txHash: record.createTx, sendId: record.id,
+  });
+  if (record.status === "landed" && /^G[A-Z2-7]{55}$/.test(String(record.destination))) {
+    await recordActivity({
+      wallet: record.destination, kind: "receive", title: "Received",
+      detail: "Money landed in this wallet",
+      amount: String(record.amount), asset: String(record.asset),
+      status: "landed", network: record.network,
+      txHash: record.createTx, sendId: record.id,
+    });
+  }
   await fireWebhook(record.status === "landed" ? "send.landed" : "send.waiting", record);
   const creds = await emailCredsFor(record);
   return NextResponse.json({ send: publicSend(record), emailConfigured: emailConfigured(creds) });

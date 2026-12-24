@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkDestination, fundTestWallet } from "@/lib/stellar";
+import { recordActivity } from "@/lib/activity";
 
 export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => ({}));
@@ -18,5 +19,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: true, balance: check.usdcBalance, message: "This wallet already has test USDC." });
   }
   const result: any = await fundTestWallet(destination);
+  await recordActivity({ wallet: destination, kind: "test-funds", title: "Practice dollars added", detail: "100 test USDC added", amount: "100", asset: "USDC", network: "testnet", txHash: result.hash });
   return NextResponse.json({ ok: true, tx: result.hash, message: "100 test USDC sent to your wallet." });
 }

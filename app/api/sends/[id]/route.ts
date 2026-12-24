@@ -10,6 +10,7 @@ import { decryptSecret, hashValue, verifySenderProof, publicSend, maskedSend } f
 import { authenticateKey, presentedKey } from "@/lib/api-keys";
 import { requestOwner } from "@/lib/owner-auth";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
+import { recordActivity } from "@/lib/activity";
 
 async function canSeeFull(req: NextRequest, send: any) {
   const key = presentedKey(req);
@@ -59,6 +60,15 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
     send.status = body.action === "claimed" ? "claimed" : "returned";
     send.claimTx = hash;
+    await recordActivity({
+      wallet: body.action === "claimed" && /^G[A-Z2-7]{55}$/.test(String(body.destination || ""))
+        ? String(body.destination) : send.sender,
+      kind: body.action === "claimed" ? "claim" : "return",
+      title: body.action === "claimed" ? "Claimed" : "Money returned",
+      detail: body.action === "claimed" ? "Money claimed into this wallet" : "Unclaimed money returned to sender",
+      amount: String(send.amount), asset: String(send.asset),
+      status: send.status, network: send.network, txHash: hash, sendId: send.id,
+    });
     if (body.action === "claimed" && /^G[A-Z2-7]{55}$/.test(String(body.destination || ""))) {
       send.destination = String(body.destination);
     }
@@ -111,6 +121,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         return NextResponse.json({ error: detail ? `Cancel failed: ${JSON.stringify(detail)}` : e?.message || "Cancel failed" }, { status: 400 });
       }
       send.status = "cancelled";
+      await recordActivity({
+        wallet: send.sender, kind: "cancel", title: "Send cancelled",
+        detail: "Money back in sender wallet, old claim link dead",
+        amount: String(send.amount), asset: String(send.asset),
+        status: "cancelled", network: send.network, txHash: send.claimTx, sendId: send.id,
+      });
       send.claimTokenHash = undefined;
       rows.push({ at: new Date().toISOString(), action: "cancelled-by-sender", by: send.sender });
       send.audit = JSON.stringify(rows.slice(-50));
@@ -132,6 +148,13 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     } else {
       rows.push({ at: new Date().toISOString(), action: "claim-link-resent", by: send.sender });
     }
+    await recordActivity({
+      wallet: send.sender, kind: "send",
+      title: body.action === "edit-email" ? "Receiver email fixed" : "Claim link resent",
+      detail: "Fresh claim link sent, old link dead",
+      amount: String(send.amount), asset: String(send.asset),
+      status: "waiting", network: send.network, sendId: send.id,
+    });
     const token = crypto.randomBytes(32).toString("base64url");
     send.claimTokenHash = hashValue(token);
     send.audit = JSON.stringify(rows.slice(-50));

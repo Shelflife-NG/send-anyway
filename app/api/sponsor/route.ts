@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { testIssuer } from "@/lib/stellar";
+import { recordActivity } from "@/lib/activity";
 
 const CIRCLE = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
 
@@ -27,6 +28,15 @@ export async function POST(req: NextRequest) {
       const tx = StellarSdk.TransactionBuilder.fromXDR(String(body.xdr || ""), passphrase) as StellarSdk.Transaction;
       if (sponsorKeys) tx.sign(sponsorKeys);
       const result: any = await server.submitTransaction(tx);
+      const trustOp: any = (tx.operations || []).find((op: any) => op.type === "changeTrust");
+      const readyWallet = trustOp?.source || tx.source;
+      if (/^G[A-Z2-7]{55}$/.test(String(readyWallet || ""))) {
+        await recordActivity({
+          wallet: readyWallet, kind: "ready", title: "Made ready to receive dollars",
+          detail: "USDC trustline added", network: mainnet ? "mainnet" : "testnet",
+          txHash: result.hash,
+        });
+      }
       return NextResponse.json({ hash: result.hash });
     }
 

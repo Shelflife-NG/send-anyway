@@ -3,6 +3,7 @@ import { getDevConfig, saveDevConfig, publicDevConfig } from "@/lib/dev-config";
 import { verifySenderProof } from "@/lib/vault";
 import { requestOwner } from "@/lib/owner-auth";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
+import { recordActivity } from "@/lib/activity";
 
 // Reading or saving a developer's config needs their owner session token or
 // a fresh wallet signature. Knowing the public address is not enough.
@@ -45,5 +46,6 @@ export async function POST(req: NextRequest) {
     walletConnectProjectId: String(body.walletConnectProjectId || ""),
     webhookSecret: String(body.webhookSecret || ""),
   });
+  await recordActivity({ wallet: owner, kind: "developer", title: "Developer settings saved", detail: "Anyway Send app config updated", network });
   return NextResponse.json({ ok: true, config: publicDevConfig(saved) });
 }

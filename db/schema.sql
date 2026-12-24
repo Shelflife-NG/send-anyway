@@ -78,3 +78,21 @@ create index if not exists sends_owner_idx on sends (owner);
 create index if not exists sends_sender_idx on sends (sender);
 create index if not exists webhooks_at_idx on webhooks (at desc);
 create index if not exists api_keys_owner_idx on api_keys (owner);
+
+create table if not exists wallet_activity (
+  id text primary key,
+  wallet text not null,
+  kind text not null,
+  title text not null,
+  detail text not null default '',
+  amount text not null default '',
+  asset text not null default '',
+  status text not null default 'done',
+  network text not null default 'testnet',
+  tx_hash text not null default '',
+  send_id text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists wallet_activity_wallet_idx on wallet_activity (wallet, created_at desc);
+create unique index if not exists wallet_activity_tx_idx on wallet_activity (wallet, kind, tx_hash) where tx_hash <> '';

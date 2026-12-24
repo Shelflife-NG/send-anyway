@@ -6,6 +6,7 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 import { Logo } from "../../site";
 import { WalletPicker, useWallet, signWithWallet, short } from "../../wallet";
 import { createBrowserWallet, savedBrowserWallet, unlockBrowserWallet } from "@/lib/browser-wallet";
+import { recordActivity } from "../../activity-client";
 
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -104,6 +105,7 @@ export default function ClaimPage() {
       setCreated(made);
       setSavedWallet({ publicKey: made.publicKey, passkey: made.passkey });
       connect(made.publicKey, "browser");
+      recordActivity({ wallet: made.publicKey, kind: "wallet", title: "Wallet created", detail: "Created to claim money", network: send?.network });
       setState("ready");
     } catch (e: any) {
       setState("ready");

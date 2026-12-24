@@ -7,6 +7,7 @@ import { WalletPicker, useWallet, useMode, ModeTag, CIRCLE_USDC_ISSUER, short, m
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { FlowStatus, FlowSteps, type FlowStage } from "../feedback";
 import { useToast } from "../toast";
+import { recordActivity } from "../activity-client";
 
 function SendInner() {
   const params = useSearchParams();
@@ -174,7 +175,8 @@ function SendInner() {
           .setTimeout(180)
           .build();
         const signed = await signWithWallet(kind, trustTx.toXDR(), StellarSdk.Networks.TESTNET, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve wallet setup in ${displayName}.` : ""); });
-        await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signed, StellarSdk.Networks.TESTNET));
+        const trustResult: any = await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signed, StellarSdk.Networks.TESTNET));
+        recordActivity({ wallet, kind: "ready", title: "Made ready to receive dollars", detail: "USDC trustline added", network: "testnet", txHash: trustResult.hash });
       }
       const res = await fetch("/api/test-funds", {
         method: "POST",
