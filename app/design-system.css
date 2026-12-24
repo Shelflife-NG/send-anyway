@@ -401,8 +401,8 @@ html[data-theme="dark"] .connect-aside>p:not(.connect-kicker),html[data-theme="d
   .wallet-panel{margin-bottom:8px}
   .wallet-options>div,.wallet-options>a{grid-template-columns:minmax(0,1fr) auto;min-height:76px;padding:16px 2px}
   .wallet-options>div:has(.theme-toggle),.wallet-options>div:has(.mode-toggle){display:grid}
-  .wallet-options .theme-toggle,.wallet-options .mode-toggle{grid-column:1/-1;width:min(100%,340px);margin-top:12px}
-  .wallet-options .theme-toggle button,.wallet-options .mode-toggle button{flex:1;justify-content:center;min-width:0}
+  .wallet-options .theme-toggle,.wallet-options .mode-toggle{grid-column:1/-1;display:flex;width:100%;margin-top:12px}
+  .wallet-options .theme-toggle button,.wallet-options .mode-toggle button{flex:1 1 0;justify-content:center;min-width:0;text-align:center}
   .wallet-options button,.wallet-options strong{align-self:center}
 }
 

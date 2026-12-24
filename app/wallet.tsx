@@ -326,7 +326,7 @@ async function signWithWalletInner(
     const request = client.request({
       topic,
       chainId: chain,
-      expiry: 180,
+      expiry: 300,
       request: {
         method: "stellar_signXDR",
         params: { xdr, chain, account: `${chain}:${address}` },

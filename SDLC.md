@@ -1,11 +1,11 @@
 # Anyway, SDLC
 
-Team: Tomiwa Sanni and Festus. Stellar Hacks: Full Orbit, deadline 29 Dec 2026, 9:00pm WAT.
+Team: Tomiwa Sanni, Festus and Faith Ojo (roles and DoraHacks accounts to confirm). Stellar Hacks: Full Orbit, deadline 29 Dec 2026, 9:00pm WAT.
 Status: working product, Test (testnet) and Live (mainnet) modes, wallet-signed sends.
 
 ## 1. Problem, from research
 
-Send dollars to someone even if their Stellar account is not ready. Money waits safely, or it comes back.
+Hero wording: Send money by email, even if they are not on Stellar. Send page wording: send someone money, even if they are not ready. Money waits safely, or it comes back.
 
 A Stellar USDC receiver needs an account plus a trustline to the exact issuer before a normal payment works, 1.5 XLM locked unless sponsored. No trustline fails, no account fails. Apps keep rebuilding send-to-email-or-phone with claimable balances and return. PayPal proved the behaviour mainstream: send to a person without an account, claim by opening one, unclaimed money returns. Full research: ../stellar-research/universal-stellar-infrastructure.md
 
@@ -15,7 +15,7 @@ Functional, MVP:
 - Check a destination: account exists, trustline to exact asset issuer, XLM reserve headroom, plain verdict ready or not ready with reasons.
 - Send: direct payment when ready. Claimable balance when not ready, receiver claimant before expiry, sender reclaim after expiry.
 - Claim link: receiver opens link, account is made ready on testnet, claims, money lands.
-- Dashboard: waiting, claimed, returned, cancelled, with transaction hashes.
+- Anyway Wallet for normal people (balance, send, swap, receive, claim, activity, More with private-key reveal and backup, cash out Coming soon) and Anyway Send for builders (gate, overview, API keys, webhooks, transactions, receivers, own Resend/WalletConnect/webhook settings, API docs), waiting, claimed, returned and cancelled sends with transaction hashes.
 - Cancel a waiting send by reclaiming after expiry, short expiry option available.
 - Signed webhooks on status change, delivery log visible.
 - TypeScript SDK snippet and API docs page.
@@ -26,7 +26,7 @@ Non-functional:
 - No secrets in repo. Practice keys generated locally, gitignored.
 - Mobile layout checked. Human copy, no AI slop.
 
-Built since MVP: mainnet Circle USDC sends, Resend claim email/reminder/OTP, developer API keys with Neon storage, developer own Resend/webhook config, sponsored reserves, swap, Anyway Wallet. Still out: licensed cash-out (Owllet Pay roadmap), SMS, Soroban passkey smart wallet.
+Built since MVP: mainnet Circle USDC sends, Resend claim email/reminder/OTP on the verified sendanyway.treshtech.dev domain, developer API keys with Neon storage, developer own Resend/webhook config, sponsored reserves, swap, Anyway Wallet, Anyway Send developer dashboard, signing timeout and wrong-account/network checks, WalletConnect approval deep links. Pricing: first 20 claimed sends free. Still out: licensed cash-out (Owllet Pay Nigeria/Africa roadmap, button Coming soon), SMS, Soroban passkey smart wallet.
 
 ## 3. Architecture
 
@@ -47,8 +47,8 @@ Webhooks: HMAC SHA-256 signed payload, delivered to the developer webhook URL wi
 
 - Tomiwa review and approval.
 - Festus email, DoraHacks team add.
-- Public GitHub repo, README, licence.
-- Deploy live link.
+- GitHub repo Shelflife-NG/send-anyway pushed, README and licence in repo.
+- Vercel Git deploy from main to sendanyway.treshtech.dev verified.
 - Product video under 3 minutes.
 - DoraHacks BUIDL submit before 29 Dec 2026, 9:00pm WAT, AI assistance disclosed.
 
@@ -60,3 +60,7 @@ Webhooks: HMAC SHA-256 signed payload, delivered to the developer webhook URL wi
 - Claimable create, reclaim test: 94b68e4ee2cbdafb652c7eb79a285f16b228af2407aa4d250f503aa75ff69f55
 - Reclaim after expiry, money returned: b40976b862940fd6fd6b9902a57b47b384538b491595701c9ab1c86096f1568b
 - Webhooks delivered: send.waiting, send.claimed, send.landed, send.returned
+
+## Brand
+
+Brand yellow #fdda24, near-black #171400, warm neutral #efede3. Strong yellow landing nav, hero and call-to-action band; restrained yellow accents in Anyway Wallet and Anyway Send; neutral dark surfaces with yellow accent in dark mode. Yellow always carries near-black text. Exact generated A send-sign logo file everywhere, never redrawn as SVG. Bricolage Grotesque display, Archivo body, Phosphor duotone icons.

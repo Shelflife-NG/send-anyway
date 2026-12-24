@@ -38,3 +38,14 @@ Cash out is inactive and marked Coming soon. Plan: Owllet Pay Nigeria and wider 
 - Developer Resend and webhook secrets are encrypted at rest and never returned to the browser. Developer sends use developer config; wallet sends use Anyway product config.
 - Basic rate limits cover check, record, claim, OTP, keys and config calls. They are per server instance, not a hard global quota.
 - Still open before public launch: Resend bounce and complaint webhooks, monitoring and alerts, privacy and terms pages, support contact and data deletion path, sponsor reserve abuse limits and replenishment alerts.
+
+## Signing safety
+
+- Sends, swaps, claims, make-ready trustline setup, cancel, edit-email, resend, returns and developer approvals all sign in the user's own wallet. Anyway never holds sender secret keys.
+- WalletConnect requests deep-link into the chosen wallet app with the request and session, so the approval screen opens. Opening only the app home screen was a bug and is fixed.
+- WalletConnect requests expire after 300 seconds (the protocol minimum) and the local signing wait times out after about 175 seconds with a plain message that nothing was sent, instead of waiting forever.
+- Every returned signature is checked before use: right network (Test or Live) and valid signature from the connected address. Wrong account or wrong network is rejected and nothing is submitted.
+- LOBSTR is mainnet-only, so it is blocked in Test at connect and signing with a plain reason.
+- Developer pages never pop a signing request on page open. Approval happens only from a tapped button.
+- Claim page sets Test/Live from the claim itself before connecting a wallet, so a live claim cannot sign on testnet by mistake.
+- Wallet access is the account: a wallet signature proves ownership, sends are recorded against that wallet address, and no email signup is needed. Email stays optional later for recovery, alerts, billing and support.

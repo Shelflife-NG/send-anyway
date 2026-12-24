@@ -1,6 +1,8 @@
 # Anyway
 
-Send dollars to someone even if their Stellar account is not ready. Money waits safely, or it comes back to you.
+Send money by email, even if they are not on Stellar.
+
+Send dollars to an email or wallet. No setup needed first. They claim with a link, or it returns to you.
 
 Guaranteed delivery infrastructure for Stellar payments: destination check, direct or claimable routing, claim link that makes the receiver ready, expiry refund, signed webhooks, TypeScript SDK. Built for Stellar Hacks: Full Orbit by Tomiwa Sanni, Festus and Faith Ojo.
 
@@ -47,7 +49,7 @@ npm run build
 
 ## Honest status
 
-Test and Live both sign in the user wallet. Test mode uses Stellar testnet and an internal test USDC issuer, not Circle USDC. Live mode uses Stellar mainnet and Circle USDC. Sponsored reserves cover account plus trustline at claim; testnet sponsor is the test issuer, live needs the funded SPONSOR_SECRET wallet. Neon Postgres is used when DATABASE_URL is set, otherwise local files. Resend claim email, reminder and OTP code are built; delivery needs RESEND_API_KEY, EMAIL_FROM and a verified sending domain. Licensed cash-out is not built; the wallet button says Coming soon, Owllet Pay Nigeria/Africa is the roadmap plan.
+Test and Live both sign in the user wallet. Test mode uses Stellar testnet and an internal test USDC issuer, not Circle USDC. Live mode uses Stellar mainnet and Circle USDC. Sponsored reserves cover account plus trustline at claim; testnet sponsor is the test issuer, live needs the funded SPONSOR_SECRET wallet. Neon Postgres is used when DATABASE_URL is set, otherwise local files. Resend claim email, reminder and OTP are live: the sendanyway.treshtech.dev sending domain is verified and claim email plus OTP delivery were tested in a real inbox on 24 Dec 2026. Licensed cash-out is not built; the wallet button says Coming soon, Owllet Pay Nigeria/Africa is the roadmap plan.
 
 AI assistance was used for research, coding and documentation, disclosed for Stellar Hacks. Team understands and can explain the implementation.
 
@@ -69,9 +71,10 @@ WalletConnect modal package check: `@walletconnect/modal` is deprecated and repl
 
 ## Wallet, claim onboarding, email confirm, mistake flow
 
-- Dashboard Wallet: create passkey/browser wallet (key encrypted on device, backup shown once), import backup, connect Varial/xBull/LOBSTR/WalletConnect, balances, send, receive QR, history, sponsored USDC setup. Developers section holds API keys and webhooks separately.
+- Anyway Wallet (/wallet, normal people): create passkey/browser wallet (key encrypted on device, backup and private-key reveal in More with passkey/password confirm), import backup, connect Varial/xBull/LOBSTR/WalletConnect, balances, send, swap USDC/XLM, receive QR, claim link, activity, sponsored USDC setup, cash out Coming soon. Mobile bottom nav: Home, Activity, 4-dot Menu (Send, Swap, Receive, Claim, Activity, Developers), Receive, More. No menu drawer; header shows the Anyway logo, Test/Live pill in the middle, profile on the right.
+- Anyway Send (/developers, builders only): developer gate on first entry, overview, API keys, webhooks, transactions, receivers, settings with the developer's own Resend, email-from, WalletConnect project ID and webhook config, plus API docs under Resources. Normal people never see developer clutter, and developer approval only happens from a tapped button.
 - Claim lands in the receiver's own wallet: create here, connect existing, or paste address. Sponsored reserves cover account plus trustline; fee bump covers claim fees. Testnet sponsor is the test issuer. Live needs funded `SPONSOR_SECRET` mainnet sponsor, set in Vercel only.
-- Email confirm: 6-digit OTP to receiver email before claim when Resend delivery works. Env values are set in production; the sending domain still needs Resend verification (SPF/DKIM/DMARC DNS) before mail delivers. Until then claim links are copy/share and OTP cannot send.
+- Email confirm: 6-digit OTP to receiver email before claim. Resend domain sendanyway.treshtech.dev is verified (DKIM/SPF/MX in DNS); claim email and OTP delivered to a real inbox in testing. Sender is Anyway <no-reply@sendanyway.treshtech.dev>; no mailbox is needed to send.
 - Mistake email: sender confirms receiver email twice before send. Before claim, sender signs to edit receiver email, resend fresh link, or cancel for refund in Transactions. Token rotates, old link dies, audit log records created/otp/email-confirmed/edited/resent/cancelled/claimed. Expiry return unchanged.
 - Escrow key is encrypted server-side with `CLAIM_VAULT_KEY` (falls back to `WEBHOOK_SECRET`). Set a dedicated long random `CLAIM_VAULT_KEY` in Vercel before live money. Claim token is hashed at rest; secrets never returned by the sends API.
 - Recovery honest: browser wallet loss plus backup loss is unrecoverable. Support can audit a send and, before claim, help the sender edit/cancel with sender signature. Support cannot recover a receiver wallet or reverse a claimed payment.
@@ -85,3 +88,20 @@ Normal people use `/wallet`: balance, assets, send, receive, claim link, activit
 ## Roadmap: cash out in Nigeria
 
 Cash out button is in Anyway Wallet, inactive and marked Coming soon. Plan: partner with Owllet Pay for a Nigeria and wider Africa off-ramp so receivers can turn USDC into Naira and other local currency in a bank or mobile money account. Before launch: confirm Owllet Pay Stellar USDC support, KYC, limits, fees, settlement time, refunds, and support path. No cash out is live yet. Later, research other free API off-ramp routes for Nigeria and Africa and compare fees, KYC, limits, and settlement before choosing.
+
+## Brand and colour
+
+- Logo: exact generated send sign made into an upright A, black on yellow, `public/anyway-logo.png`. Use that file everywhere. Do not redraw it as SVG.
+- Brand yellow `#fdda24` (hover `#ffe45c`), near-black `#171400`, ink `#0e0f0c`, warm neutral `#efede3`, wash `#f7f6f0`.
+- Landing keeps the strong yellow nav, hero and call-to-action band. Wallet and developers use yellow with restraint: accents, active states and the 4-dot menu, on calm light surfaces. Dark mode uses neutral dark surfaces with yellow as accent only.
+- Yellow always carries near-black text, never white text on yellow.
+- Type: Bricolage Grotesque for display, Archivo for body. Icons: Phosphor duotone.
+- Hero wording, chosen by Tomiwa: "Send money by email, even if they are not on Stellar." Hero buttons are short actions: Open wallet, Developers. The send page keeps "Send someone money, even if they are not ready" and its button says Send anyway.
+
+## Signing
+
+Every send, swap, claim, make-ready, cancel, edit-email, resend, return and developer approval signs in the user's own wallet. WalletConnect deep-links open the chosen wallet app with the approval request (requestId and session topic), not just the app home screen. WalletConnect requests expire after 300 seconds (the protocol minimum) and the local signing wait times out after about 175 seconds and say plainly that nothing was sent. Returned signatures are checked for the right account and right Test/Live network before anything is submitted. LOBSTR is mainnet-only and is blocked in Test with a plain reason. Coming back from a wallet app shows a checking status instead of silent waiting.
+
+## Repo and deploy
+
+Source: https://github.com/Shelflife-NG/send-anyway (main). Vercel project send-anyway is connected to that repo, so a push to main deploys production to https://sendanyway.treshtech.dev. Public logo images live in `public/` in the repo. Secrets stay in Vercel env only, never in the repo.

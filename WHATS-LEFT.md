@@ -13,46 +13,26 @@ Live: https://sendanyway.treshtech.dev
 - Send reads are scoped and masked without proof. Recorded sends, claims and returns are verified on Stellar.
 - Basic rate limits on check, record, claim, OTP, keys and config.
 
+## Done since the last check
+
+- Resend domain sendanyway.treshtech.dev verified in DNS. Claim email and OTP delivered to a real inbox. Sender Anyway <no-reply@sendanyway.treshtech.dev>.
+- Domain DNS fixed: CNAME sendanyway to cname.vercel-dns.com. Site and claim links open on https://sendanyway.treshtech.dev.
+- Old demo env vars deleted in Vercel. Code reads TEST_ISSUER_SECRET only for practice money.
+- Source pushed to https://github.com/Shelflife-NG/send-anyway with public logo images. Vercel Git connected; push to main deploys production.
+- Full platform test passed on testnet: wallet, send, claim, email, OTP, swap, developers API, webhooks, docs, pricing, landing.
+- Signing audit done everywhere: approval deep links, timeout, wrong account/network rejection, LOBSTR blocked in Test, developer approval only from a tapped button.
+- Hero wording chosen: "Send money by email, even if they are not on Stellar." Buttons Open wallet and Developers.
+- Pricing free allowance is first 20 claimed sends. Cash out button is Coming soon; Owllet Pay Nigeria/Africa is the off-ramp roadmap.
+
 ## Tomiwa must do
 
-### 1. Verify the Resend domain, so email and OTP deliver
+### 1. Fund the live sponsor wallet when money is available
 
-Env values are already set, but Resend rejects mail because sendanyway.treshtech.dev is not verified.
+Testnet sponsoring works with practice XLM. Live brand-new receivers still need the sponsor wallet funded with real XLM: about 1.5 XLM locked per new receiver, plus fee buffer. SPONSOR_SECRET is already set in Vercel. Fund the separate sponsor wallet on mainnet, confirm the balance on an explorer, then a tiny live test only with Tomiwa approval. Until then, live receivers who already have a funded wallet and trustline can still receive.
 
-1. Open resend.com, sign in, go to Domains, Add domain.
-2. Enter sendanyway.treshtech.dev.
-3. Resend shows DNS records, usually DKIM TXT/CNAME records, an SPF TXT record and an MX record for the sending subdomain. Copy each record exactly.
-4. Open the DNS host for treshtech.dev, add every record Resend gave, with the exact name, type and value. Do not change existing records for other services.
-5. Add a DMARC TXT record if Resend asks, or _dmarc with v=DMARC1; p=none; rua=mailto:your real email.
-6. Back in Resend, click Verify. DNS can take minutes to a few hours.
-7. Confirm EMAIL_FROM in Vercel is on that verified domain, for example Anyway <no-reply@sendanyway.treshtech.dev>. No mailbox is needed to send; set reply-to to a real inbox in Resend or the app later if replies matter.
-8. Redeploy, then test: send to your own email in Test mode, check inbox and spam, open the claim link, request the 6-digit code, claim.
+### 2. Real phone retest
 
-### 2. Fund the live sponsor wallet
-
-SPONSOR_SECRET is set, but the sponsor account does not exist or is not funded on mainnet, so brand-new live receivers cannot be set up yet.
-
-1. Open the sponsor wallet in a Stellar wallet app. Use a separate wallet only for sponsoring, never your personal wallet.
-2. Buy or send XLM to its public address on mainnet. Each new receiver locks about 1.5 XLM, so fund for the number of new receivers expected, plus a buffer for fees. Example: 100 new receivers need about 150 XLM locked.
-3. Confirm the balance shows on a Stellar explorer.
-4. Tell Muse it is funded. Muse will run a build-only check first. A tiny live test send happens only with your approval.
-
-### 3. Delete the two old env vars in Vercel
-
-Code no longer reads them, and the connector cannot delete sensitive vars.
-
-1. Open vercel.com, project send-anyway, Settings, Environment Variables.
-2. Delete DEMO_ISSUER_SECRET and DEMO_SENDER_SECRET.
-3. Keep TEST_ISSUER_SECRET. It is the practice-money issuer only.
-4. Redeploy after deleting, or wait for the next deploy.
-
-### 4. GitHub push and Vercel Git link
-
-Public repo Tresh/send-anyway exists but only has a README. Muse push is blocked until the repo is selected for Muse write access.
-
-1. Open https://github.com/apps/meta-muse-ai/installations/new
-2. Choose your account, then select the send-anyway repository, save.
-3. Tell Muse it is selected. Muse will refresh the clean pack, secret-scan it, push source with package-lock.json, clone it fresh, run install, tests, build and dev, then connect the repo to the Vercel project and verify a push deploys to the domain.
+Scopuly send and swap approval popup, approve and return. Reject any old pending Scopuly request first. Also Varial, xBull and LOBSTR approval where available, QR connect, make-ready approval.
 
 ## Still to build or decide
 
@@ -71,6 +51,5 @@ Public repo Tresh/send-anyway exists but only has a README. Muse push is blocked
 - Festus email, role and DoraHacks account.
 - Faith role and DoraHacks account.
 - Product video recorded and uploaded.
-- Public GitHub repo pushed and verified, linked in the draft.
 - Exact DoraHacks text approved by Tomiwa before registering or submitting.
 - Deadline: 29 Dec 2026, 9:00pm WAT. Target well before.
