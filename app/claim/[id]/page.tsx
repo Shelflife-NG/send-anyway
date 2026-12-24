@@ -259,7 +259,7 @@ export default function ClaimPage() {
   async function sendOtp() {
     setOtpState("sending"); setOtpNote("");
     const fragment = window.location.hash.slice(1).split(".")[0];
-    const res = await fetch("/api/claim", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "otp-send", id, token: fragment }) });
+    const res = await fetch("/api/claim", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "otp-send", id, token: fragment }) });
     const data = await res.json();
     if (!res.ok) { setOtpState("unavailable"); setOtpNote(data.error || "Code could not send."); return; }
     setOtpState("sent");
