@@ -306,8 +306,8 @@ async function sendCodeEmail(creds: EmailCreds, mail: Mail) {
   try {
     await sendMail(creds, mail);
   } catch (e: any) {
-    if (e?.emailLimit) throw new Error("Email limit reached for today. Wait for the daily reset, then ask for a new code.");
-    throw e;
+    if (e?.emailLimit) throw new Error("Email limit reached today on both senders. Wait for the daily reset, then ask for a new code.");
+    throw new Error(plainEmailError(e?.message, "Then ask for a new code."));
   }
 }
 
