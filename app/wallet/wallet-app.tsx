@@ -523,7 +523,8 @@ export default function WalletApp() {
 
         {!wallet ? (
           <section className="wallet-onboard auth-page">
-            <h1>{authView === "create" ? "Create your wallet." : authView === "connect" ? "Connect your wallet." : authView === "import" ? "Import your wallet." : "Welcome back."}</h1>
+            <span className="auth-eyebrow">Anyway Wallet</span>
+            <h1>{authView === "create" ? "Create your wallet" : authView === "connect" ? "Connect your wallet" : authView === "import" ? "Import your wallet" : "Sign in"}</h1>
             <p>{authView === "create"
               ? "Your wallet lives on this device. Email is optional here, it only helps you sign back in on a new phone."
               : authView === "connect"
@@ -554,16 +555,16 @@ export default function WalletApp() {
                   </div>
                 )}
                 <div className="auth-card">
-                  <span className="auth-card-label">{saved?.publicKey ? "New phone or different wallet?" : "Sign in with email"}</span>
-                  <small>Email code proves the inbox, your PIN opens the encrypted backup. Email alone cannot move money.</small>
+                  <span className="auth-card-label">{saved?.publicKey ? "New phone or different wallet?" : "Email address"}</span>
                   <input className="input" type="email" value={signinEmail} onChange={(e) => setSigninEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
+                  <small>We email you a code. Your PIN then opens your encrypted backup. Email alone cannot move money.</small>
                   {signinState === "sent" || signinState === "verifying" ? (
                     <div className="row">
                       <input className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
                       <button type="button" className="btn" onClick={verifySigninCode} disabled={signinState === "verifying" || signinCode.trim().length < 6}>{signinState === "verifying" ? "Checking..." : "Sign in"}</button>
                     </div>
                   ) : (
-                    <button type="button" className="btn-ghost" onClick={sendSigninCode} disabled={signinState === "sending" || !signinEmail.includes("@")}>{signinState === "sending" ? "Sending code..." : "Email me a code"}</button>
+                    <button type="button" className="btn wallet-big-btn" onClick={sendSigninCode} disabled={signinState === "sending" || !signinEmail.includes("@")}>{signinState === "sending" ? "Sending code..." : "Email me a code"}</button>
                   )}
                   {signinNote && <p className="muted small">{signinNote}</p>}
                 </div>

@@ -660,3 +660,31 @@ html[data-theme="dark"] .btn-ghost,html[data-theme="dark"] .auth-alt button{bord
   .wallet-app:not(.wallet-auth-only) .wallet-main{max-width:1400px}
 }
 html[data-theme="dark"] .wallet-home .wallet-section{background:var(--surface-raised,#1e1e19)}
+
+/* Sign-in page: one centred fintech card, clear sign in / create / connect.
+   No sidebar, no dashboard chrome, buttons full width and one line. */
+.wallet-auth-only .wallet-main{max-width:560px}
+.auth-page{
+  width:min(460px,100%);margin:4vh auto 0;gap:16px;
+  background:var(--surface,#fff);border:1px solid var(--line);
+  border-radius:28px;padding:34px 32px 30px;box-shadow:var(--shadow-card);
+}
+.auth-eyebrow{font-size:12px;font-weight:900;letter-spacing:.1em;text-transform:uppercase;color:var(--text-muted,#6b6a5e)}
+.auth-page h1{margin:0;font-size:36px;line-height:1.05;letter-spacing:-.03em}
+.auth-page>p{margin:0;font-size:15.5px;line-height:1.55;color:var(--text-muted,#55544a)}
+.auth-page .auth-tabs{width:100%}
+.auth-page .auth-card{
+  border:0;background:transparent;padding:0;border-radius:0;box-shadow:none;
+}
+.auth-page .auth-card+.auth-card{border-top:1px solid var(--line);padding-top:18px}
+.auth-page .auth-card-label{letter-spacing:.02em;text-transform:none;font-size:14px;font-weight:800;color:var(--text,inherit)}
+.auth-page .input{width:100%;max-width:none}
+.auth-page .btn,.auth-page .btn-ghost{width:100%}
+.auth-page .auth-alt{grid-template-columns:1fr 1fr}
+.auth-page .auth-alt:has(>button:only-child){grid-template-columns:1fr}
+html[data-theme="dark"] .auth-page{background:var(--surface-raised,#1e1e19)}
+@media(max-width:560px){
+  .auth-page{padding:26px 20px 22px;border-radius:24px;margin-top:2vh}
+  .auth-page h1{font-size:31px}
+  .auth-page .auth-alt{grid-template-columns:1fr}
+}
