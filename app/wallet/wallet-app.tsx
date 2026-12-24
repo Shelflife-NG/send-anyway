@@ -721,11 +721,16 @@ export default function WalletApp() {
         ) : (
           <section className="wallet-panel">
             <h1>More</h1>
-            <div className="wallet-options">
+            <div className="wallet-options settings-groups">
+              <details className="settings-group"><summary><b>Preferences</b><span>Money mode and appearance</span></summary><div className="settings-group-body">
               <div><b>Money mode</b><span>{live ? "Live uses real money." : "Test uses practice money."}</span><ModeToggle /></div>
               <div><b>Appearance</b><span>Follow your phone, or choose light or dark.</span><ThemeToggle /></div>
+              </div></details>
+              <details className="settings-group" open><summary><b>Wallet</b><span>Address and sign-in</span></summary><div className="settings-group-body">
               {wallet && <div><b>Wallet address</b><span>{displayName} · {short(wallet)}</span><button type="button" onClick={async () => { await navigator.clipboard?.writeText(wallet); toast("Wallet address copied.", "ok"); }}>Copy</button></div>}
               {wallet && <div><b>{kind === "browser" ? "Signed in" : "Connected wallet"}</b><span>{kind === "browser" ? "Signing out keeps this wallet saved on this device." : displayName}</span><button type="button" onClick={disconnectWallet}>{kind === "browser" ? "Sign out" : "Disconnect"}</button></div>}
+              </div></details>
+              <details className="settings-group"><summary><b>Security and backup</b><span>Email, PIN, passkey and private key</span></summary><div className="settings-group-body">
               <div className="private-key-box">
                 <b>Email sign-in</b>
                 <span>{linkedEmail || saved?.email ? `Linked email: ${linkedEmail || saved.email}. ` : "Link your email so we recognise this wallet. "}Confirming an email never moves money. With your encrypted backup saved, email code plus PIN brings this wallet back on a new phone.</span>
@@ -780,6 +785,7 @@ export default function WalletApp() {
               ) : wallet ? (
                 <div><b>Private key</b><span>Anyway cannot reveal this key. It stays in {displayName}. Open that wallet app and check its security or backup settings.</span></div>
               ) : null}
+              </div></details>
               <Link href="/developers" onClick={() => rememberEntry("developer")}><b>Anyway Send</b><span>Developer API keys and webhooks live separately.</span><strong>Open</strong></Link>
             </div>
             <p className="muted small wallet-security">Your Anyway wallet is locked on this device. Email code plus PIN restores it only if your encrypted backup is saved. Lose your PIN and backup key and nobody can recover it, including us. For large real-money amounts, use a separate wallet app.</p>

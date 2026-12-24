@@ -38,7 +38,7 @@ export function useSends() {
 export type ActivityItem = {
   id: string; kind: string; title: string; detail: string;
   amountText: string; status: string; at: string; txHash: string;
-  network: string; send?: any;
+  network: string; send?: any; sender?: string; receiver?: string;
 };
 
 const assetCode = (op: any, prefix = "") =>
@@ -80,7 +80,7 @@ export function useActivity(sends: any[]) {
       detail: `${send.contact?.startsWith("G") && send.contact.length > 20 ? short(send.contact) : send.contact || ""} · ${label[send.status] || send.status}`,
       amountText: `${mine ? "-" : "+"}${money(Number(send.amount))} ${String(send.asset).replace(/ \(.*\)$/, "")}`,
       status: send.status, at: send.createdAt, txHash: send.createTx || "",
-      network: send.network || network, send,
+      network: send.network || network, send, sender: send.sender || "", receiver: send.contact || send.destination || "",
     });
     if (send.createTx) seenTx.add(send.createTx);
     if (send.claimTx) seenTx.add(send.claimTx);
@@ -110,7 +110,7 @@ export function useActivity(sends: any[]) {
     } else if (op.type === "payment") {
       const incoming = op.to === wallet;
       items.push({ ...base, kind: incoming ? "receive" : "send", title: incoming ? "Received" : "Sent",
-        detail: short(incoming ? op.from : op.to),
+        detail: short(incoming ? op.from : op.to), sender: op.from || "", receiver: op.to || "",
         amountText: `${incoming ? "+" : "-"}${money(Number(op.amount))} ${assetCode(op)}` });
     } else if (op.type === "create_claimable_balance") {
       items.push({ ...base, kind: "send", title: "Sent, waiting to be claimed",
@@ -257,6 +257,9 @@ export function SendsTable({ rows, activity }: { rows: any[]; activity?: Activit
             <h2>{selActivity.title}</h2>
             {selActivity.amountText && <div className="drawer-amount num">{selActivity.amountText}</div>}
             <dl className="kv">
+              {selActivity.receiver && <><dt>Receiver</dt><dd>{selActivity.receiver.startsWith("G") && selActivity.receiver.length > 20 ? short(selActivity.receiver) : selActivity.receiver}</dd></>}
+              {selActivity.sender && <><dt>Sender</dt><dd className="mono">{short(selActivity.sender)}</dd></>}
+              {selActivity.amountText && <><dt>Amount</dt><dd className="num">{selActivity.amountText}</dd></>}
               {selActivity.detail && <><dt>Detail</dt><dd>{selActivity.detail}</dd></>}
               <dt>When</dt><dd className="num">{when(selActivity.at)}</dd>
               <dt>Status</dt><dd>{label[selActivity.status] || selActivity.status}</dd>
@@ -280,6 +283,10 @@ export function SendsTable({ rows, activity }: { rows: any[]; activity?: Activit
             <div className="drawer-amount num">{money(Number(sel.amount))} <small>{String(sel.asset).replace(/ \(.*\)$/, "")}</small></div>
             <span className={`badge b-${sel.status}`}>{label[sel.status] || sel.status}</span>
             <dl className="kv">
+              <dt>{sel.contact.includes("@") ? "Receiver email" : "Receiver"}</dt><dd>{sel.contact.startsWith("G") && sel.contact.length > 20 ? short(sel.contact) : sel.contact}</dd>
+              {sel.sender && <><dt>Sender wallet</dt><dd className="mono">{short(sel.sender)}</dd></>}
+              <dt>Amount</dt><dd className="num">{money(Number(sel.amount))} {String(sel.asset).replace(/ \(.*\)$/, "")}</dd>
+              <dt>Status</dt><dd>{label[sel.status] || sel.status}</dd>
               <dt>Route</dt><dd>{sel.route === "direct" ? "Direct payment" : "Claimable balance"}</dd>
               <dt>Note</dt><dd>{sel.note || "No note"}</dd>
               <dt>Sent</dt><dd className="num">{when(sel.createdAt)}</dd>
