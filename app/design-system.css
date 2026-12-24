@@ -569,3 +569,49 @@ html[data-theme="dark"] .connect-aside{background:var(--surface-muted);color:var
 .auth-alt:has(>button:only-child){grid-template-columns:1fr}
 .auth-alt button{white-space:nowrap;min-width:0}
 @media(max-width:380px){.auth-alt button{font-size:13.5px;padding-inline:8px}}
+
+/* Button system: one height, one line, equal pairs everywhere */
+.btn,.btn-ghost,.btn-dark,.btn-light,.wallet-big-btn,.claim-btn,.send-btn,.wallet-ready-btn,.auth-alt button{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  min-height:52px;padding:12px 22px;border-radius:999px;
+  font-size:15px;font-weight:800;line-height:1.2;text-align:center;
+  white-space:nowrap;overflow-wrap:normal;word-break:normal;cursor:pointer;
+}
+.btn svg,.btn-ghost svg,.btn-dark svg,.btn-light svg,.auth-alt button svg{flex:none}
+.btn:disabled,.btn-ghost:disabled,.btn-dark:disabled,.btn-light:disabled{cursor:not-allowed;transform:none;box-shadow:none}
+.wallet-big-btn,.btn.wide,.btn-ghost.wide,.claim-btn{width:100%}
+.site-actions .btn,.top-actions .btn,.top-actions .btn-ghost,.balance-actions .btn,.balance-actions .btn-ghost,.dev-head .btn-ghost{min-height:44px;padding:10px 18px;font-size:14.5px}
+.row,.success-actions,.wc-actions,.receiver-actions,.hero-cta,.approval-sheet .row{
+  display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:12px;align-items:stretch;width:100%;
+}
+.row>.btn,.row>.btn-ghost,.success-actions>.btn,.success-actions>.btn-ghost,.wc-actions>.btn,.wc-actions>.btn-ghost,.receiver-actions>.btn,.receiver-actions>.btn-ghost,.hero-cta>.btn,.hero-cta>.btn-ghost{width:100%;min-width:0;height:100%}
+.row:has(>.input),.form .row:has(>.input),.keys-form-row{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch}
+.row:has(>.input)>.input,.keys-form-row>.input{flex:2 1 180px;min-width:0}
+.row:has(>.input)>.btn,.row:has(>.input)>.btn-ghost{flex:1 1 140px;min-width:0}
+.keys-form-row>.btn{flex:none}
+.auth-alt button{width:100%;min-height:52px}
+.tabs button,.seg button,.mode-toggle button,.theme-toggle button,.receiver-assets button{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  min-height:40px;padding:8px 14px;white-space:nowrap;line-height:1.2;cursor:pointer;
+}
+.seg button,.tabs button{flex:1 1 0;min-width:0}
+.btn-link,.copy-btn{display:inline-flex;align-items:center;gap:6px;min-height:36px;white-space:nowrap;cursor:pointer}
+.icon-btn,.wallet-menu-btn,.mobile-menu-btn,.docs-menu-btn,.swap-flip{flex:none;width:44px;height:44px;min-width:44px;display:grid;place-items:center;cursor:pointer}
+.close,.wc-close,.toast .toast-close{flex:none;width:40px;height:40px;display:grid;place-items:center;line-height:1;cursor:pointer}
+.claim-choices button,.onboarding-options .btn-ghost{
+  display:flex;align-items:center;gap:10px;width:100%;min-height:56px;
+  padding:14px 16px;text-align:left;white-space:normal;line-height:1.35;cursor:pointer;
+}
+.wallet-bottom-nav button,.wallet-actions-popup button,.wallet-actions-popup a{min-width:0;white-space:nowrap}
+html[data-theme="dark"] .btn-ghost,html[data-theme="dark"] .auth-alt button{border-color:rgba(245,243,232,.28)}
+@media(max-width:560px){
+  .btn,.btn-ghost,.btn-dark,.btn-light,.wallet-big-btn,.claim-btn,.send-btn,.wallet-ready-btn,.auth-alt button{min-height:50px;padding:11px 14px;font-size:14px}
+  .row,.success-actions,.wc-actions,.receiver-actions,.hero-cta{gap:10px}
+  .tabs button,.seg button{padding-inline:6px;font-size:13px}
+}
+@media(max-width:380px){
+  .btn,.btn-ghost,.btn-dark,.btn-light,.auth-alt button{padding-inline:10px;font-size:13.5px}
+}
+@media(max-width:340px){
+  .row,.success-actions,.wc-actions,.receiver-actions{grid-auto-flow:row;grid-auto-columns:1fr}
+}
