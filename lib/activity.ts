@@ -130,6 +130,32 @@ export async function recordActivity(input: {
   return row;
 }
 
+export async function getActivityByTx(txHash: string): Promise<ActivityRow | null> {
+  const hash = String(txHash || "").toLowerCase();
+  if (!/^[a-f0-9]{64}$/.test(hash)) return null;
+  try {
+    const sql = db();
+    if (sql) {
+      await ensureSchema(sql);
+      const rows = await sql`select * from wallet_activity where lower(tx_hash) = ${hash}
+        order by created_at desc limit 1`;
+      if (rows.length) {
+        const r = rows[0];
+        return {
+          id: r.id, wallet: r.wallet, kind: r.kind, title: r.title, detail: r.detail,
+          amount: r.amount, asset: r.asset, status: r.status, network: r.network,
+          txHash: r.tx_hash, sendId: r.send_id,
+          createdAt: new Date(r.created_at).toISOString(),
+        };
+      }
+      return null;
+    }
+  } catch {}
+  let saved: ActivityRow[] = [];
+  try { saved = JSON.parse(fs.readFileSync(FILE, "utf8")); } catch {}
+  return [...memory, ...saved].find((r) => r.txHash.toLowerCase() === hash) || null;
+}
+
 export async function listActivity(wallet: string, limit = 100): Promise<ActivityRow[]> {
   if (!/^G[A-Z2-7]{55}$/.test(wallet)) return [];
   try {

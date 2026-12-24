@@ -839,3 +839,13 @@ html[data-theme="dark"] .amount-hint{color:var(--text-muted)}
 .howto-sheet h2{margin:0}
 .howto-kicker{margin:0;font-size:13px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--text-muted,var(--body))}
 .wallet-panel .disclose-body p{margin:0;line-height:1.55}
+
+/* Receipt: minimal fintech, one amount, few rows, share link */
+.receipt-wrap{max-width:560px;margin:0 auto}
+.receipt-card{display:grid;gap:14px}
+.receipt-title{margin:0;font-size:13px;font-weight:800;letter-spacing:.04em;text-transform:uppercase;color:var(--text-muted,var(--body))}
+.receipt-detail{margin:0}
+.receipt-kv{margin:6px 0 2px}
+.receipt-actions{margin-top:4px}
+.receipt-explorer{display:flex;align-items:center;justify-content:center;min-height:50px}
+.receipt-card .claim-amount{margin:0}

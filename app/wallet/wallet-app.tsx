@@ -19,6 +19,7 @@ import { useSends, SendsTable, useActivity } from "../dashboard/data";
 import { recordActivity } from "../activity-client";
 import { AmountHint } from "../amount-hint";
 import { ClaimShareActions } from "../claim-share";
+import { ReceiptActions } from "../receipt-actions";
 import { HowTo } from "../how-to";
 
 export default function WalletApp() {
@@ -46,6 +47,8 @@ export default function WalletApp() {
   const [stageMessage, setStageMessage] = useState("");
   const [lastClaimLink, setLastClaimLink] = useState("");
   const [lastClaim, setLastClaim] = useState<any>(null);
+  const [lastReceipt, setLastReceipt] = useState("");
+  const [swapReceipt, setSwapReceipt] = useState("");
   const [sentKey, setSentKey] = useState("");
   const [actionsOpen, setActionsOpen] = useState(false);
   const [revealedSecret, setRevealedSecret] = useState("");
@@ -334,7 +337,8 @@ export default function WalletApp() {
       const recorded = await recordSendWithRetry({ record: send, claimLink, escrowSecret: claimKeys?.secret(), claimToken });
       setSentKey(`${asset}|${amount}|${contact}|${coverCashOut}|${cashOutCover}`);
       setStage("done");
-      if (!ready) { setLastClaimLink(`${window.location.origin}${claimLink}`); setLastClaim({ email: contact, amount: sendAmount, asset }); }
+      setLastReceipt(send.id);
+      if (!ready) { setLastClaimLink(`${window.location.origin}${claimLink}`); setLastClaim({ email: contact, amount: sendAmount, asset }); } else { setLastClaimLink(""); setLastClaim(null); }
       setStageMessage(ready
         ? "Sent. Money landed in their wallet."
         : recorded?.send?.emailStatus === "sent"
@@ -404,6 +408,7 @@ export default function WalletApp() {
       const swapResult: any = await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signed, passphrase));
       recordActivity({ wallet, kind: "swap", title: "Swapped", detail: `${quote.amount} ${quote.from} to ${money(Number(quote.receive))} ${quote.to}`, amount: quote.receive, asset: quote.to, network: live ? "mainnet" : "testnet", txHash: swapResult.hash });
       setSwapQuote(null);
+      setSwapReceipt(`tx-${swapResult.hash}${live ? "?n=mainnet" : ""}`);
       setStage("done"); setStageMessage(`Swapped ${quote.amount} ${quote.from} for ${quote.to}.`);
       setMessage(`Swap done. ${quote.to} is in your wallet.`);
       toast("Swap done.", "ok");
@@ -689,8 +694,7 @@ export default function WalletApp() {
               </div>
               <p>Total balance</p>
               <h1 className="num">{balances ? `$${money(Number(balances.usdc) + (balances.xlmUsd ? Number(balances.xlm) * balances.xlmUsd : 0))}` : "…"} <small>USD</small></h1>
-              {balances && <p className="wallet-balance-breakdown">{money(Number(balances.usdc))} USDC{balances.xlmUsd ? ` + ${money(Number(balances.xlm))} XLM (≈ $${money(Number(balances.xlm) * balances.xlmUsd)})` : ` + ${money(Number(balances.xlm))} XLM`}</p>}
-              {balances && !balances.trustline && <button className="wallet-ready-btn" onClick={setupWallet} disabled={busy}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Finishing setup..." : "Opening wallet..." : "Make ready to receive dollars"}</button>}
+                            {balances && !balances.trustline && <button className="wallet-ready-btn" onClick={setupWallet} disabled={busy}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Finishing setup..." : "Opening wallet..." : "Make ready to receive dollars"}</button>}
               {balances && !balances.trustline && <FlowStatus stage={stage} message={stageMessage} label={stage === "sending" ? "Finishing setup" : undefined} />}
               <div className="wallet-actions">
                 <button type="button" onClick={() => go("send")}><span><ArrowUpRight size={23} weight="bold" /></span>Send</button>
@@ -756,6 +760,7 @@ export default function WalletApp() {
             </div></details>
             <button className="btn wallet-big-btn" onClick={sendMoney} disabled={busy || !contact || sentKey === `${asset}|${amount}|${contact}|${coverCashOut}|${cashOutCover}` || (contact.includes("@") && confirmContact.trim().toLowerCase() !== contact.trim().toLowerCase())}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Sending..." : "Preparing..." : sentKey === `${asset}|${amount}|${contact}|${coverCashOut}|${cashOutCover}` ? "Sent" : "Send anyway"}</button>
             <FlowStatus stage={stage} message={stageMessage} />
+            {stage === "done" && lastReceipt && <ReceiptActions id={lastReceipt} />}
             {lastClaimLink && <ClaimShareActions link={lastClaimLink} email={lastClaim?.email} amount={lastClaim?.amount} asset={lastClaim?.asset} onCopied={() => toast("Claim link copied.", "ok")} />}
             {!live && asset === "USDC" && balances && Number(balances.usdc) < (Number(amount) || 0) && (
               <button type="button" className="btn-ghost" onClick={getPracticeDollars} disabled={busy}>
@@ -816,6 +821,7 @@ export default function WalletApp() {
             {balances && !balances.trustline && <button className="btn-ghost" onClick={setupWallet} disabled={busy}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : "Opening wallet..." : "Make ready to receive dollars first"}</button>}
             <button className="btn wallet-big-btn" onClick={swapQuote ? doSwap : getSwapQuote} disabled={busy || !swapAmount}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : "Checking price..." : swapQuote ? `Swap ${swapFrom} to ${swapTo}` : "Get quote"}</button>
             <FlowStatus stage={stage} message={stageMessage} label={stage === "sending" ? "Swapping on Stellar" : undefined} />
+            {stage === "done" && swapReceipt && <ReceiptActions id={swapReceipt} />}
             {swapQuote && <button type="button" className="btn-ghost" onClick={getSwapQuote} disabled={busy}>Refresh quote</button>}
           </section>
         ) : tab === "receive" ? (

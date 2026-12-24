@@ -5,6 +5,7 @@ import { cachedOwnerToken } from "../owner-session";
 import { useToast } from "../toast";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { ClaimShareActions } from "../claim-share";
+import { ReceiptActions } from "../receipt-actions";
 
 export { money, short };
 export const label: Record<string, string> = { waiting: "Waiting", claimed: "Claimed", landed: "Landed", returned: "Returned", cancelled: "Cancelled", expired: "Expired", failed: "Failed" };
@@ -39,7 +40,7 @@ export function useSends() {
 export type ActivityItem = {
   id: string; kind: string; title: string; detail: string;
   amountText: string; status: string; at: string; txHash: string;
-  network: string; send?: any; sender?: string; receiver?: string;
+  network: string; send?: any; sender?: string; receiver?: string; sendId?: string;
 };
 
 const assetCode = (op: any, prefix = "") =>
@@ -94,7 +95,7 @@ export function useActivity(sends: any[]) {
       detail: String(row.detail || "").replace(/ through (SendPulse|Resend)( fallback)?/gi, "").replace(/Email limit reached[^.]*\./gi, "We could not email the receiver."),
       amountText: row.amount ? `${money(Number(row.amount))} ${row.asset}`.trim() : "",
       status: row.status || "done", at: row.createdAt, txHash: row.txHash || "",
-      network: row.network || network,
+      network: row.network || network, sendId: row.sendId || "",
     });
     if (row.txHash) seenTx.add(row.txHash);
   }
@@ -268,8 +269,9 @@ export function SendsTable({ rows, activity }: { rows: any[]; activity?: Activit
               <dt>Status</dt><dd>{label[selActivity.status] || selActivity.status}</dd>
               {selActivity.txHash && <><dt>Transaction</dt><dd><span className="mono">{short(selActivity.txHash)}</span><button className="copy-btn" onClick={() => copy(selActivity.txHash)}>{copied === selActivity.txHash ? "Copied" : "Copy"}</button></dd></>}
             </dl>
+            {(selActivity.sendId || selActivity.txHash) && <ReceiptActions id={selActivity.sendId || `tx-${selActivity.txHash}${selActivity.network === "mainnet" ? "?n=mainnet" : ""}`} />}
             {selActivity.txHash && (
-              <a className="btn wide" target="_blank" rel="noreferrer"
+              <a className="btn-ghost wide" target="_blank" rel="noreferrer"
                 href={`https://stellar.expert/explorer/${selActivity.network === "mainnet" ? "public" : "testnet"}/tx/${selActivity.txHash}`}>
                 View on Stellar explorer
               </a>
@@ -290,20 +292,13 @@ export function SendsTable({ rows, activity }: { rows: any[]; activity?: Activit
               {sel.sender && <><dt>Sender wallet</dt><dd className="mono">{short(sel.sender)}</dd></>}
               <dt>Amount</dt><dd className="num">{money(Number(sel.amount))} {String(sel.asset).replace(/ \(.*\)$/, "")}</dd>
               <dt>Status</dt><dd>{label[sel.status] || sel.status}</dd>
-              <dt>Route</dt><dd>{sel.route === "direct" ? "Direct payment" : "Claimable balance"}</dd>
-              <dt>Note</dt><dd>{sel.note || "No note"}</dd>
               <dt>Sent</dt><dd className="num">{when(sel.createdAt)}</dd>
               <dt>Expires</dt><dd className="num">{when(sel.expiresAt)}</dd>
               <dt>Email</dt><dd>{sel.emailStatus === "sent" ? `Claim email sent${sel.emailSentAt ? ` at ${when(sel.emailSentAt)}` : ""}${sel.reminderAt ? `, reminder ${when(sel.reminderAt)}` : ""}` : sel.emailStatus === "limit" || sel.emailStatus === "failed" || sel.emailStatus === "not-configured" ? "We could not email the receiver. Create a fresh claim link below and send it to them yourself" : "No claim email needed"}</dd>
               <dt>Send tx</dt><dd><span className="mono">{short(sel.createTx || "")}</span><button className="copy-btn" onClick={() => copy(sel.createTx)}>{copied === sel.createTx ? "Copied" : "Copy"}</button></dd>
               {sel.claimTx && <><dt>{sel.status === "returned" ? "Return tx" : "Claim tx"}</dt><dd><span className="mono">{short(sel.claimTx)}</span><button className="copy-btn" onClick={() => copy(sel.claimTx)}>{copied === sel.claimTx ? "Copied" : "Copy"}</button></dd></>}
             </dl>
-            <h3>Timeline</h3>
-            <ul className="timeline">
-              <li className="done"><b>Sent on Stellar</b><span className="num">{when(sel.createdAt)}</span></li>
-              {sel.route !== "direct" && <li className={sel.status !== "waiting" ? "done" : ""}><b>{sel.status === "waiting" ? "Waiting for receiver to claim" : "Receiver account made ready"}</b><span>Account and trustline set up at claim</span></li>}
-              <li className={sel.status !== "waiting" ? "done" : ""}><b>{sel.status === "returned" ? "Returned to sender" : sel.status === "waiting" ? "Lands, or returns after expiry" : "Money landed"}</b><span>{sel.status === "waiting" ? `Returns ${when(sel.expiresAt)} if unclaimed` : "Proof hash above"}</span></li>
-            </ul>
+            <ReceiptActions id={sel.id} />
             {sel.status === "waiting" && (
               <div className="claim-panel">
                 <h3>{sel.emailStatus === "limit" || sel.emailStatus === "failed" ? "Email failed" : "Wrong email or need to stop it?"}</h3>
@@ -317,8 +312,7 @@ export function SendsTable({ rows, activity }: { rows: any[]; activity?: Activit
                 <button type="button" className="btn wide" onClick={() => senderAction("cancel")} disabled={acting !== ""}>{acting === "cancel" ? "Cancelling..." : "Cancel send, money back to me"}</button>
                 {actionNote && <p className="note-box">{actionNote}</p>}
                 {freshClaimLink && <ClaimShareActions link={freshClaimLink} email={sel.contact} amount={sel.amount} asset={sel.asset} />}
-                {sel.audit && <><h3>Audit</h3><ul className="timeline">{JSON.parse(sel.audit).map((row: any, i: number) => <li key={i} className="done"><b>{row.action}</b><span className="num">{when(row.at)}</span></li>)}</ul></>}
-              </div>
+                              </div>
             )}
             {sel.status === "waiting" && sel.balanceId && Date.now() >= new Date(sel.expiresAt).getTime() && (
               <>

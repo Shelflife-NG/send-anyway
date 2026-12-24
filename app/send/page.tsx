@@ -11,6 +11,7 @@ import { useToast } from "../toast";
 import { recordActivity } from "../activity-client";
 import { AmountHint } from "../amount-hint";
 import { ClaimShareActions } from "../claim-share";
+import { ReceiptActions } from "../receipt-actions";
 
 function SendInner() {
   const params = useSearchParams();
@@ -298,6 +299,7 @@ function SendInner() {
                     </select>
                   </div></details>
                   {check && <div className="note-box"><b>{check.route === "direct" ? "Ready." : "Not ready."}</b> {check.reason}</div>}
+                  {result?.send?.id && <ReceiptActions id={result.send.id} />}
                   {result?.send?.status === "waiting" && result.claimLink && (
                     <ClaimShareActions link={`${window.location.origin}${result.claimLink}`} email={result.send.contact} amount={result.send.amount} asset={result.send.asset} onCopied={() => toast("Claim link copied.", "ok")} />
                   )}

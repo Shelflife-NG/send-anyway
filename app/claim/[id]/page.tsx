@@ -11,6 +11,7 @@ import { askWalletPin } from "../../approval-gate";
 import { recordActivity } from "../../activity-client";
 import { FlowStatus } from "../../feedback";
 import { HowTo } from "../../how-to";
+import { ReceiptActions } from "../../receipt-actions";
 
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -305,19 +306,8 @@ export default function ClaimPage() {
             {state === "done" || send.status === "claimed" ? (
               <div className="claim-done">
                 <h2>Claimed into your wallet.</h2>
-                <p className="claim-done-text">
-                  {claimedTo ? <>Money landed in <b className="mono">{short(claimedTo)}</b>. </> : null}
-                  {claimedVia === "create" || (!claimedVia && savedWallet)
-                    ? "Your Anyway wallet is saved on this device. Open it to see your money and send from it."
-                    : "That is it, the money is in your wallet. You do not need an Anyway wallet. Keep this receipt for your records."}
-                </p>
-                {(tx || send.claimTx) && (
-                  <div className="claim-receipt">
-                    <span>Transaction</span>
-                    <b className="mono">{tx || send.claimTx}</b>
-                    <button type="button" className="btn-ghost" onClick={async () => { await navigator.clipboard?.writeText(tx || send.claimTx); toast("Transaction copied.", "ok"); }}>Copy</button>
-                  </div>
-                )}
+                {claimedTo && <p className="claim-done-text">Landed in <b className="mono">{short(claimedTo)}</b>.</p>}
+                <ReceiptActions id={send.id} />
                 {(claimedVia === "create" || (!claimedVia && savedWallet)) && (
                   <a className="btn claim-btn" href="/wallet">Open my wallet</a>
                 )}
@@ -325,8 +315,8 @@ export default function ClaimPage() {
             ) : send.status === "returned" ? (
               <div className="claim-done">
                 <h2>This money went back to the sender.</h2>
-                <p className="claim-done-text">It was not claimed in time. Ask the sender to send it again.</p>
-                {send.claimTx && <div className="claim-receipt"><span>Transaction</span><b className="mono">{send.claimTx}</b></div>}
+                <p className="claim-done-text">Ask the sender to send it again.</p>
+                <ReceiptActions id={send.id} />
               </div>
             ) : send.status === "waiting" ? (
               <>
