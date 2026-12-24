@@ -105,7 +105,7 @@ async function sendViaResend(creds: EmailCreds, mail: Mail) {
   if (!res.ok || !data.id) {
     const limit = res.status === 429 || /quota/i.test(String(data.name || ""));
     throw mailError(limit
-      ? LIMIT_MESSAGE
+      ? `${LIMIT_MESSAGE} Resend said (${res.status}): ${data.message || data.name || "quota"}`
       : `Resend rejected the send (${res.status}): ${data.message || data.name || "check RESEND_API_KEY, EMAIL_FROM domain verification in Resend, and that the domain DNS records are verified"}`,
     { emailLimit: limit, providerDown: res.status >= 500 });
   }
@@ -151,7 +151,7 @@ async function sendViaBrevo(creds: EmailCreds, mail: Mail) {
   if (!res.ok || !data.messageId) {
     const limit = res.status === 429 || /quota|limit/i.test(String(data.code || data.message || ""));
     throw mailError(limit
-      ? LIMIT_MESSAGE
+      ? `${LIMIT_MESSAGE} Brevo said (${res.status} ${data.code || ""}): ${data.message || "limit"}`
       : `Brevo rejected the send (${res.status}): ${data.message || data.code || "check BREVO_API_KEY, BREVO_EMAIL_FROM domain authentication in Brevo, and that the account is approved for sending"}`,
     { emailLimit: limit, providerDown: res.status >= 500 });
   }
@@ -325,6 +325,7 @@ async function sendCodeEmail(creds: EmailCreds, mail: Mail) {
     // is still the fallback if Brevo rejects the code.
     return await sendMail(creds, mail, true);
   } catch (e: any) {
+    console.error(`[Anyway email] code send failed both providers: ${e?.message || e}`);
     if (e?.emailLimit) throw new Error("Email limit reached today on both senders. Wait for the daily reset, then ask for a new code.");
     throw new Error(plainEmailError(e?.message, "Then ask for a new code."));
   }
