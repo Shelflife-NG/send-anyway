@@ -16,7 +16,7 @@ Anyway is that layer as infrastructure. One API checks the destination, routes d
 
 What works now, on Stellar testnet with real transactions: destination check, direct payment, claimable balance send to email or address, claim page that creates the account and trustline then claims, expiry reclaim, signed webhooks, dashboard with send detail and webhook log, TypeScript SDK, API docs, pricing page, and wallet-signed sends from Varial (formerly Freighter), xBull, LOBSTR, or a mobile wallet.
 
-Honest status: Test and Live both sign in the user wallet. Test USDC comes from an internal testnet issuer, not Circle USDC. Live mode uses Circle USDC on Stellar mainnet. Sponsored reserves make new receivers ready at claim; live sponsoring needs the sponsor wallet funded with XLM. Builder API keys, developer Resend and webhook settings are built. Claim email and OTP delivery are live through Resend on the verified sendanyway.treshtech.dev domain, tested in a real inbox, with SendPulse fallback built for when Resend hits its limit or is down (Brevo closed the account for sending on 24 Dec 2026); SendPulse account/domain/env setup is still pending, the same branded templates serve both, and a real SendPulse-delivered email is not proven yet. Licensed cash-out is not built yet; Owllet Pay is the Nigeria/Africa roadmap plan.
+Honest status: Test and Live both sign in the user wallet. Test USDC comes from an internal testnet issuer, not Circle USDC. Live mode uses Circle USDC on Stellar mainnet. Sponsored reserves make new receivers ready at claim; live sponsoring needs the sponsor wallet funded with XLM. Builder API keys, developer Resend and webhook settings are built. Claim email and OTP delivery are live through Resend on the verified sendanyway.treshtech.dev domain, tested in a real inbox, with SendPulse fallback built for when Resend hits its limit or is down (Brevo closed the account for sending on 24 Dec 2026); SendPulse account/domain/env setup is still pending, the same branded templates serve both, and a real SendPulse-delivered email is not proven yet. Licensed cash-out is not built yet; Owllet Pay is the Nigeria/Africa roadmap plan. Privacy and Terms pages are live; legal review, support/data deletion, monitoring/incident process, billing enforcement, sponsor alerts and independent security review remain in the prioritised finalisation plan before public live-money launch.
 
 Pricing: first 20 claimed sends free, then $0.10 per claimed send, or monthly plans from $29 for 500 included. Only landed or claimed sends are billed.
 
@@ -66,6 +66,8 @@ Record at 1440 wide, wallet connected, claim link copied before recording. Say t
 - [ ] Product video recorded and uploaded
 - [ ] DoraHacks BUIDL filled from exact preview above
 - [ ] Tomiwa approves exact submission, then submit before 29 Dec 9:00pm WAT
+- [x] Privacy Policy and Terms pages live at /privacy and /terms, footer-linked
+- [ ] Finalisation P0 launch gate understood: legal review, support/data deletion, monitoring/incident, billing enforcement, sponsor alerts/caps, security review, backups/restore, domain/email deliverability, accessibility. Full list in WHATS-LEFT.md. Hackathon submission must not claim these are complete until they are.
 
 ## Wallet, claim onboarding, email confirm, mistake flow
 

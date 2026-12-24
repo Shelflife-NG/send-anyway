@@ -61,6 +61,16 @@ Webhooks: HMAC SHA-256 signed payload, delivered to the developer webhook URL wi
 - Reclaim after expiry, money returned: b40976b862940fd6fd6b9902a57b47b384538b491595701c9ab1c86096f1568b
 - Webhooks delivered: send.waiting, send.claimed, send.landed, send.returned
 
+## 7. Finalisation gate, before public live money
+
+Added 24 Dec 2026 after Tomiwa flagged privacy and terms. Privacy (/privacy) and Terms (/terms) pages are live and footer-linked; legal review and the rest below are not thereby complete. Full prioritised checklist: WHATS-LEFT.md, "Finalisation plan, prioritised".
+
+Gate rule: testnet/hackathon work can continue, but Anyway is not final for public live money until P0 is complete or Tomiwa accepts a named risk in writing.
+
+P0 covers: qualified legal/compliance review (operator/entity, custody/escrow, money transmission, sanctions/AML/KYC, consumer, developer liability); data map, fixed retention, deletion/export, unsubscribe and subprocessor list; security review/pen test, key rotation, MFA/least privilege, audit logs, phishing/abuse controls; chain-to-database reconciliation, expiry sweeper, webhook dead-letter, idempotency and live-send kill switch; sponsor caps, low-balance/drain alerts and replenishment; billing enforcement for first 20 claimed free, pay per use and monthly plans with invoices/tax/dunning/refunds; monitored support mailbox, help/FAQ, incident/status process and runbooks; uptime/error/provider/sponsor monitoring; Neon backup and restore drill, DNS/env-name inventory, rollback; registrar lock/auto-renew, SPF/DKIM/DMARC, bounce/complaint/suppression handling and quota alerts; WCAG 2.2 AA accessibility and device/browser matrix.
+
+P1 covers privacy-preserving analytics, developer trust pack (API versioning, changelog, disclosure policy, DPA/SLA), compliance operations, performance/localisation and brand/trademark/licence checks. P2 covers formal audit/certification, insurance, redundancy, advanced fraud, formal accessibility audit and annual legal/security review.
+
 ## Brand
 
 Brand yellow #fdda24, near-black #171400, warm neutral #efede3. Strong yellow landing nav, hero and call-to-action band; restrained yellow accents in Anyway Wallet and Anyway Send; neutral dark surfaces with yellow accent in dark mode. Yellow always carries near-black text. Exact generated A send-sign logo file everywhere, never redrawn as SVG. Bricolage Grotesque display, Archivo body, Phosphor duotone icons.
