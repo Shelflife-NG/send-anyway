@@ -1,0 +1,62 @@
+# Anyway, SDLC
+
+Team: Tomiwa Sanni and Festus. Stellar Hacks: Full Orbit, deadline 29 Dec 2026, 9:00pm WAT.
+Status: working product, Test (testnet) and Live (mainnet) modes, wallet-signed sends.
+
+## 1. Problem, from research
+
+Send dollars to someone even if their Stellar account is not ready. Money waits safely, or it comes back.
+
+A Stellar USDC receiver needs an account plus a trustline to the exact issuer before a normal payment works, 1.5 XLM locked unless sponsored. No trustline fails, no account fails. Apps keep rebuilding send-to-email-or-phone with claimable balances and return. PayPal proved the behaviour mainstream: send to a person without an account, claim by opening one, unclaimed money returns. Full research: ../stellar-research/universal-stellar-infrastructure.md
+
+## 2. Requirements
+
+Functional, MVP:
+- Check a destination: account exists, trustline to exact asset issuer, XLM reserve headroom, plain verdict ready or not ready with reasons.
+- Send: direct payment when ready. Claimable balance when not ready, receiver claimant before expiry, sender reclaim after expiry.
+- Claim link: receiver opens link, account is made ready on testnet, claims, money lands.
+- Dashboard: waiting, claimed, returned, cancelled, with transaction hashes.
+- Cancel a waiting send by reclaiming after expiry, short expiry option available.
+- Signed webhooks on status change, delivery log visible.
+- TypeScript SDK snippet and API docs page.
+- 
+Non-functional:
+- Testnet clearly labelled everywhere. Practice asset is test USDC from our practice issuer, not Circle USDC, said plainly.
+- No custody claim: claim secret lives in link fragment, server never stores it.
+- No secrets in repo. Practice keys generated locally, gitignored.
+- Mobile layout checked. Human copy, no AI slop.
+
+Built since MVP: mainnet Circle USDC sends, Resend claim email/reminder/OTP, developer API keys with Neon storage, developer own Resend/webhook config, sponsored reserves, swap, Anyway Wallet. Still out: licensed cash-out (Owllet Pay roadmap), SMS, Soroban passkey smart wallet.
+
+## 3. Architecture
+
+Next.js app, API routes, official @stellar/stellar-sdk, Horizon testnet, Friendbot testnet funding.
+Store: Neon Postgres in production (sends, webhooks, receivers, api_keys, dev_config), local JSON fallback for development.
+Routing decision: check destination, ready means payment operation, not ready means createClaimableBalance with two claimants, receiver before expiry and sender after expiry.
+Claim: claim link fragment carries a token; escrow key is encrypted server-side. Receiver creates or connects a wallet, sponsored reserves make account plus trustline ready, escrow claims and pays the receiver wallet. Fresh escrow accounts are sponsored automatically at claim and cancel.
+Webhooks: HMAC SHA-256 signed payload, delivered to the developer webhook URL with their secret and retries, logged with attempts and target host.
+
+## 4. Test plan
+
+- Unit: routing decision, status transitions, expiry logic. npm test.
+- Build and lint pass.
+- Live testnet: direct send hash, claimable create hash, claim hash, reclaim path with short expiry where time allows.
+- Screenshots desktop and mobile, dashboard, claim, docs.
+
+## 5. Submission checklist, remaining
+
+- Tomiwa review and approval.
+- Festus email, DoraHacks team add.
+- Public GitHub repo, README, licence.
+- Deploy live link.
+- Product video under 3 minutes.
+- DoraHacks BUIDL submit before 29 Dec 2026, 9:00pm WAT, AI assistance disclosed.
+
+## 6. Testnet evidence, 23 Dec 2026
+
+- Claimable create, 25 test USDC to ada@example.com: 36f9db3c405c67b37f49d29676aaceddb991946a5c21065c796374be743972f4
+- Claim, receiver account made ready then claimed: c73a6798811a5f7054000e57e284b96797974782866938fbf56ddd8606faab88
+- Direct payment, 10 test USDC to ready account: dd79b0589191c67b110b5905dfc2cd53841b6d928a342acd208346266c73c742
+- Claimable create, reclaim test: 94b68e4ee2cbdafb652c7eb79a285f16b228af2407aa4d250f503aa75ff69f55
+- Reclaim after expiry, money returned: b40976b862940fd6fd6b9902a57b47b384538b491595701c9ab1c86096f1568b
+- Webhooks delivered: send.waiting, send.claimed, send.landed, send.returned

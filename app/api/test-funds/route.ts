@@ -1,0 +1,22 @@
+import { NextRequest, NextResponse } from "next/server";
+import { checkDestination, fundTestWallet } from "@/lib/stellar";
+
+export async function POST(req: NextRequest) {
+  const body = await req.json().catch(() => ({}));
+  const destination = String(body.destination || "").trim();
+  if (!/^G[A-Z2-7]{55}$/.test(destination)) {
+    return NextResponse.json({ error: "Connect a Stellar wallet first." }, { status: 400 });
+  }
+  const check = await checkDestination(destination, "USDC");
+  if (!check.accountExists) {
+    return NextResponse.json({ error: "Fund this testnet account with Friendbot first, then add the USDC trustline." }, { status: 400 });
+  }
+  if (!check.hasTrustline) {
+    return NextResponse.json({ error: "Add the USDC trustline in your wallet first." }, { status: 400 });
+  }
+  if (Number(check.usdcBalance) >= 100) {
+    return NextResponse.json({ ok: true, balance: check.usdcBalance, message: "This wallet already has test USDC." });
+  }
+  const result: any = await fundTestWallet(destination);
+  return NextResponse.json({ ok: true, tx: result.hash, message: "100 test USDC sent to your wallet." });
+}

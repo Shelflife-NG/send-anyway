@@ -1,0 +1,49 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getDevConfig, saveDevConfig, publicDevConfig } from "@/lib/dev-config";
+import { verifySenderProof } from "@/lib/vault";
+import { requestOwner } from "@/lib/owner-auth";
+import { rateLimited, clientKey } from "@/lib/rate-limit";
+
+// Reading or saving a developer's config needs their owner session token or
+// a fresh wallet signature. Knowing the public address is not enough.
+export async function GET(req: NextRequest) {
+  const owner = requestOwner(req);
+  if (!owner) return NextResponse.json({ error: "Approve in your wallet to view your settings." }, { status: 401 });
+  return NextResponse.json({ config: publicDevConfig(await getDevConfig(owner)) });
+}
+
+export async function POST(req: NextRequest) {
+  if (rateLimited(clientKey(req, "dev-config"), 30)) {
+    return NextResponse.json({ error: "Too many tries. Wait a minute." }, { status: 429 });
+  }
+  const body = await req.json().catch(() => ({}));
+  const owner = String(body.owner || "");
+  if (!/^G[A-Z2-7]{55}$/.test(owner)) {
+    return NextResponse.json({ error: "Connect your wallet first." }, { status: 400 });
+  }
+  const sessionOwner = requestOwner(req);
+  const network = body.network === "mainnet" ? "mainnet" : "testnet";
+  const proofOk = verifySenderProof({ sender: owner, network }, String(body.proofXdr || ""), {
+    name: "anyway-dev-config",
+    maxAgeMs: 5 * 60000,
+  });
+  if (sessionOwner !== owner && !proofOk) {
+    return NextResponse.json({ error: "Approve in your wallet to save these settings." }, { status: 401 });
+  }
+  const emailFrom = String(body.emailFrom || "").trim();
+  if (emailFrom && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailFrom.replace(/^.*<|>.*$/g, ""))) {
+    return NextResponse.json({ error: "Email from must be an email address on your verified Resend domain." }, { status: 400 });
+  }
+  const webhookUrl = String(body.webhookUrl || "").trim();
+  if (webhookUrl && !/^https:\/\//.test(webhookUrl)) {
+    return NextResponse.json({ error: "Webhook URL must start with https://." }, { status: 400 });
+  }
+  const saved = await saveDevConfig(owner, {
+    emailFrom,
+    webhookUrl,
+    resendKey: String(body.resendKey || ""),
+    walletConnectProjectId: String(body.walletConnectProjectId || ""),
+    webhookSecret: String(body.webhookSecret || ""),
+  });
+  return NextResponse.json({ ok: true, config: publicDevConfig(saved) });
+}

@@ -1,0 +1,376 @@
+"use client";
+import { useEffect, useState } from "react";
+import { useToast } from "../../toast";
+import { useParams } from "next/navigation";
+import * as StellarSdk from "@stellar/stellar-sdk";
+import { Logo } from "../../site";
+import { WalletPicker, useWallet, signWithWallet, short } from "../../wallet";
+import { createBrowserWallet, savedBrowserWallet, unlockBrowserWallet } from "@/lib/browser-wallet";
+
+const when = (iso: string) =>
+  new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+type Choice = "create" | "connect" | "paste";
+
+export default function ClaimPage() {
+  const params = useParams();
+  const id = String(params.id);
+  const { wallet, kind, connect } = useWallet();
+  const [send, setSend] = useState<any>(null);
+  const [state, setState] = useState("loading");
+  const [message, setMessageRaw] = useState("");
+  const toast = useToast();
+  const setMessage = (text: string) => { setMessageRaw(text); if (text) toast(text, /fail|error|not valid|could not|wrong/i.test(text) ? "err" : "info"); };
+  const [tx, setTx] = useState("");
+  const [choice, setChoice] = useState<Choice>("create");
+  const [paste, setPaste] = useState("");
+  const [created, setCreated] = useState<any>(null);
+  const [savedWallet, setSavedWallet] = useState<any>(null);
+  const [backupSaved, setBackupSaved] = useState(false);
+  const [showBackup, setShowBackup] = useState(false);
+  const [claimedTo, setClaimedTo] = useState("");
+  const [otp, setOtp] = useState("");
+  const [otpState, setOtpState] = useState("idle");
+  const [otpNote, setOtpNote] = useState("");
+
+  useEffect(() => {
+    savedBrowserWallet().then(setSavedWallet).catch(() => {});
+    const claimToken = window.location.hash.slice(1).split(".")[0];
+    fetch(`/api/sends/${id}`, { headers: claimToken ? { "x-claim-token": claimToken } : {} }).then((r) => r.json()).then((d) => {
+      if (d.send) { setSend(d.send); setState("ready"); return; }
+      const packed = window.location.hash.split(".")[1];
+      if (packed) {
+        try {
+          const decoded = JSON.parse(atob(packed.replace(/-/g, "+").replace(/_/g, "/")));
+          setSend(decoded); setState("ready"); return;
+        } catch {}
+      }
+      setState("error");
+    }).catch(() => setState("error"));
+  }, [id]);
+
+  const mainnet = send?.network === "mainnet";
+  const passphrase = mainnet ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
+  const server = () => new StellarSdk.Horizon.Server(mainnet ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
+  const assetObj = () => String(send.asset || "").startsWith("XLM") ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", send.issuer);
+
+  async function sponsorSetup(destination: string, sign: ((xdr: string) => Promise<string>) | null) {
+    const res = await fetch("/api/sponsor", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ destination, issuer: send.issuer, asset: send.asset, network: send.network }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Could not make this wallet ready.");
+    if (data.ready) return;
+    if (!sign) {
+      throw new Error("That address is not ready to receive yet and a pasted address cannot approve setup. Connect that wallet, or create a wallet here and we set it up for you.");
+    }
+    setMessage("Setting up your wallet. We cover the Stellar reserve, you buy no XLM...");
+    const signed = await sign(data.xdr);
+    const submit = await fetch("/api/sponsor", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "submit", xdr: signed, network: send.network }),
+    });
+    const submitted = await submit.json();
+    if (!submit.ok) throw new Error(submitted.error || "Wallet setup failed.");
+  }
+
+  async function submitWithFeeHelp(tx: StellarSdk.Transaction) {
+    try {
+      const result: any = await server().submitTransaction(tx);
+      return result.hash as string;
+    } catch (e: any) {
+      const codes = JSON.stringify(e?.response?.data?.extras?.result_codes || "");
+      if (!/tx_insufficient_balance|op_underfunded|tx_bad_auth|insufficient/i.test(codes + (e?.message || ""))) throw e;
+      const res = await fetch("/api/sponsor", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "feebump", xdr: tx.toXDR(), network: send.network }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not cover the network fee.");
+      return data.hash as string;
+    }
+  }
+
+  async function makeWallet() {
+    setState("creating"); setMessage("");
+    try {
+      const made = await createBrowserWallet(send?.contact || "");
+      setCreated(made);
+      setSavedWallet({ publicKey: made.publicKey, passkey: made.passkey });
+      connect(made.publicKey, "browser");
+      setState("ready");
+    } catch (e: any) {
+      setState("ready");
+      setMessage(e?.message || "Could not create a wallet on this device.");
+    }
+  }
+
+  async function claim() {
+    setState("claiming"); setMessage("Getting your wallet ready...");
+    try {
+      const secret = window.location.hash.slice(1).split(".")[0];
+      if (!secret) throw new Error("This claim link is missing its key. Ask the sender for the full link.");
+      const escrow = StellarSdk.Keypair.fromSecret(secret);
+
+      let destination = "";
+      let sign: ((xdr: string) => Promise<string>) | null = null;
+      if (choice === "create") {
+        const keys = created ? StellarSdk.Keypair.fromSecret(created.secret) : await unlockBrowserWallet();
+        destination = keys.publicKey();
+        sign = async (xdr: string) => {
+          const tx = StellarSdk.TransactionBuilder.fromXDR(xdr, passphrase) as StellarSdk.Transaction;
+          tx.sign(keys);
+          return tx.toXDR();
+        };
+      } else if (choice === "connect") {
+        if (!wallet) throw new Error("Connect your wallet first, then claim.");
+        destination = wallet;
+        sign = (xdr: string) => signWithWallet(kind, xdr, passphrase, wallet, mainnet ? "live" : "test", (next) => { if (next === "waiting") toast("Approve in your wallet, then come back here.", "info"); });
+      } else {
+        destination = paste.trim();
+        if (!/^G[A-Z2-7]{55}$/.test(destination)) throw new Error("Paste a valid wallet address starting with G.");
+      }
+
+      await sponsorSetup(destination, sign);
+
+      const fragment = window.location.hash.slice(1).split(".")[0];
+      const legacySecret = /^S[A-Z2-7]{55}$/.test(fragment);
+      // Sent straight to a wallet address: that wallet claims the balance
+      // itself, signed here. No escrow, no server claim.
+      if (!fragment && send.balanceId && destination === send.destination && sign) {
+        setMessage("Wallet ready. Claiming your money into it...");
+        const account = await server().loadAccount(destination);
+        const claimTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
+          .addOperation(StellarSdk.Operation.claimClaimableBalance({ balanceId: send.balanceId }))
+          .setTimeout(120).build();
+        const signed = await sign(claimTx.toXDR());
+        const hash = await submitWithFeeHelp(StellarSdk.TransactionBuilder.fromXDR(signed, passphrase) as StellarSdk.Transaction);
+        setTx(hash);
+        setClaimedTo(destination);
+        await fetch(`/api/sends/${id}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "claimed", claimTx: hash, destination }),
+        });
+        setState("done");
+        return;
+      }
+      if (!fragment) {
+        throw new Error("This money was sent to a wallet address. Connect that exact wallet, then claim.");
+      }
+      if (!legacySecret) {
+        setMessage("Wallet ready. Claiming your money into it...");
+        const res = await fetch("/api/claim", {
+          method: "POST", headers: { "content-type": "application/json" },
+          body: JSON.stringify({ action: "execute", id, token: fragment, destination }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Claim failed. Money still waiting safely.");
+        setTx(data.hash);
+        setClaimedTo(destination);
+        setState("done");
+        return;
+      }
+
+      setMessage("Wallet ready. Claiming your money into it...");
+      await sponsorSetup(escrow.publicKey(), async (xdr: string) => {
+        const tx = StellarSdk.TransactionBuilder.fromXDR(xdr, passphrase) as StellarSdk.Transaction;
+        tx.sign(escrow);
+        return tx.toXDR();
+      });
+
+      let account: any = await server().loadAccount(escrow.publicKey());
+      const claimTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
+        .addOperation(StellarSdk.Operation.claimClaimableBalance({ balanceId: send.balanceId }))
+        .setTimeout(120).build();
+      claimTx.sign(escrow);
+      await submitWithFeeHelp(claimTx);
+
+      account = await server().loadAccount(escrow.publicKey());
+      const payTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
+        .addOperation(StellarSdk.Operation.payment({ destination, asset: assetObj(), amount: String(send.amount) }))
+        .setTimeout(120).build();
+      payTx.sign(escrow);
+      const hash = await submitWithFeeHelp(payTx);
+      setTx(hash);
+      setClaimedTo(destination);
+      await fetch(`/api/sends/${id}`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "claimed", claimTx: hash, destination }),
+      });
+      setState("done");
+    } catch (e: any) {
+      setState("ready");
+      const detail = e?.response?.data?.extras?.result_codes;
+      setMessage(detail ? `Claim failed: ${JSON.stringify(detail)}. The money is still waiting safely.` : e?.message || "Claim failed. The money is still waiting safely.");
+    }
+  }
+
+  async function sendOtp() {
+    setOtpState("sending"); setOtpNote("");
+    const fragment = window.location.hash.slice(1).split(".")[0];
+    const res = await fetch("/api/claim", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "otp-send", id, token: fragment }) });
+    const data = await res.json();
+    if (!res.ok) { setOtpState("unavailable"); setOtpNote(data.error || "Code could not send."); return; }
+    setOtpState("sent");
+    setOtpNote(`Code sent to ${send.contact}. It expires in 10 minutes.`);
+  }
+  async function verifyOtp() {
+    setOtpState("verifying");
+    const fragment = window.location.hash.slice(1).split(".")[0];
+    const res = await fetch("/api/claim", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "otp-verify", id, token: fragment, code: otp }) });
+    const data = await res.json();
+    if (!res.ok) { setOtpState("sent"); setOtpNote(data.error || "Code not right."); return; }
+    setOtpState("verified");
+    setOtpNote("Email confirmed. Now choose where the money lands.");
+  }
+
+  const canClaim =
+    choice === "paste" ? /^G[A-Z2-7]{55}$/.test(paste.trim()) :
+    choice === "connect" ? Boolean(wallet) :
+    Boolean(created ? backupSaved : savedWallet);
+
+  return (
+    <div className="claim-wrap">
+      <header className="claim-top">
+        <Logo />
+        {mainnet ? <span className="live-tag">Live · Real money</span> : <span className="testnet-tag">Test · Practice money</span>}
+      </header>
+      <main className="claim-card">
+        {state === "loading" && <p>Loading your payment...</p>}
+        {state !== "loading" && !send && <p><b>This payment link was not found.</b></p>}
+        {send && (
+          <>
+            <p className="from">Money is waiting for {send.contact}</p>
+            <div className="claim-amount num">{Number(send.amount).toLocaleString()} <small>{send.asset}</small></div>
+            {send.note && <p className="claim-note">{send.note}</p>}
+            <div className="claim-rows">
+              <div><span>For</span><b>{send.contact}</b></div>
+              <div><span>Claim before</span><b className="num">{when(send.expiresAt)}</b></div>
+              <div><span>If unclaimed</span><b>Returns to sender</b></div>
+            </div>
+
+            {state === "done" || send.status === "claimed" ? (
+              <div className="claim-done">
+                <h2>Claimed into your wallet.</h2>
+                <p style={{ color: "var(--ink-2)", margin: 0 }}>
+                  {claimedTo ? <>Money landed in <b className="mono">{short(claimedTo)}</b>. </> : null}
+                  {savedWallet ? "Your Anyway wallet is saved on this device. Open the app to see it and send from it." : "This is your receipt."}
+                </p>
+                <p className="mono" style={{ marginTop: 14 }}>{tx || send.claimTx}</p>
+                <a className="btn claim-btn" href="/send">Open my wallet</a>
+              </div>
+            ) : send.status === "returned" ? (
+              <div className="claim-done">
+                <h2>This money went back to the sender.</h2>
+                <p style={{ color: "var(--ink-2)", margin: 0 }}>It was not claimed in time. Ask the sender to send it again.</p>
+                {send.claimTx && <p className="mono" style={{ marginTop: 14 }}>{send.claimTx}</p>}
+              </div>
+            ) : send.status === "waiting" ? (
+              <>
+                {String(send.contact).includes("@") && otpState !== "verified" && (
+                  <div className="claim-panel otp-panel">
+                    <b>First, confirm this email is yours</b>
+                    <p>We send a 6-digit code to {send.contact}. This stops a forwarded or wrong-inbox link being claimed by someone else.</p>
+                    {otpState !== "sent" && otpState !== "verifying" && (
+                      <button type="button" className="btn-ghost" onClick={sendOtp} disabled={otpState === "sending"}>
+                        {otpState === "sending" ? "Sending code..." : "Email me a code"}
+                      </button>
+                    )}
+                    {(otpState === "sent" || otpState === "verifying") && (
+                      <div className="row">
+                        <input className="input" value={otp} onChange={(e) => setOtp(e.target.value)} placeholder="6-digit code" inputMode="numeric" />
+                        <button type="button" className="btn" onClick={verifyOtp} disabled={otpState === "verifying" || otp.trim().length < 6}>Confirm</button>
+                      </div>
+                    )}
+                    {otpNote && <p className="muted small">{otpNote}</p>}
+                  </div>
+                )}
+                <h2 className="claim-where">Where should it land?</h2>
+                <div className="claim-choices" role="tablist" aria-label="Claim destination">
+                  <button type="button" className={choice === "create" ? "on" : ""} onClick={() => setChoice("create")}>
+                    <b>Create my wallet</b><span>No app to install. Easiest.</span>
+                  </button>
+                  <button type="button" className={choice === "connect" ? "on" : ""} onClick={() => setChoice("connect")}>
+                    <b>I have a wallet</b><span>Connect Varial, LOBSTR, mobile…</span>
+                  </button>
+                  <button type="button" className={choice === "paste" ? "on" : ""} onClick={() => setChoice("paste")}>
+                    <b>Paste address</b><span>Send it to an address I own.</span>
+                  </button>
+                </div>
+
+                {choice === "create" && (
+                  <div className="claim-panel">
+                    {!created && !savedWallet && (
+                      <>
+                        <p>We create a Stellar wallet right here on your device, protected by your passkey where your device supports it. We set it up so it can receive {send.asset}. You buy no XLM.</p>
+                        <button className="btn claim-btn" onClick={makeWallet} disabled={state === "creating"}>
+                          {state === "creating" ? "Creating your wallet..." : "Create my wallet"}
+                        </button>
+                      </>
+                    )}
+                    {!created && savedWallet && (
+                      <p>Your wallet on this device: <b className="mono">{short(savedWallet.publicKey)}</b>{savedWallet.passkey ? " · passkey protected" : ""}. Money will land there.</p>
+                    )}
+                    {created && (
+                      <>
+                        <p>Wallet created: <b className="mono">{short(created.publicKey)}</b>{created.passkey ? " · passkey protected on this device" : " · saved encrypted on this device"}.</p>
+                        <div className="backup-box">
+                          <b>Save your backup key</b>
+                          <p>This is the only way back in if you lose this device. Never share it. We cannot recover it for you.</p>
+                          {showBackup
+                            ? <p className="mono backup-key">{created.secret}</p>
+                            : <button type="button" className="btn-link" onClick={() => setShowBackup(true)}>Show backup key</button>}
+                          <div className="row">
+                            <button type="button" className="btn-ghost" onClick={() => navigator.clipboard?.writeText(created.secret)}>Copy backup key</button>
+                            <a
+                              className="btn-ghost"
+                              href={`data:text/plain;charset=utf-8,${encodeURIComponent(`Anyway wallet backup\nAddress: ${created.publicKey}\nBackup key: ${created.secret}\nKeep this private.`)}`}
+                              download="anyway-wallet-backup.txt"
+                            >Download backup</a>
+                          </div>
+                          <label className="backup-check">
+                            <input type="checkbox" checked={backupSaved} onChange={(e) => setBackupSaved(e.target.checked)} />
+                            I saved my backup key somewhere safe.
+                          </label>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {choice === "connect" && (
+                  <div className="claim-panel">
+                    {wallet
+                      ? <p>Connected: <b className="mono">{short(wallet)}</b>. Money will land there. If it cannot receive {send.asset} yet, we set that up with your approval.</p>
+                      : <WalletPicker onConnect={connect} compact />}
+                  </div>
+                )}
+
+                {choice === "paste" && (
+                  <div className="claim-panel">
+                    <label>Your wallet address</label>
+                    <input className="input" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="G..." autoComplete="off" />
+                    <p className="muted small">Only paste an address you control. If it cannot receive {send.asset} yet, connect that wallet instead so you can approve setup.</p>
+                  </div>
+                )}
+
+                <button className="btn claim-btn" onClick={claim} disabled={!canClaim || state === "claiming"}>
+                  {state === "claiming" ? "Claiming into your wallet..." : `Claim ${Number(send.amount).toLocaleString()} ${send.asset} to my wallet`}
+                </button>
+              </>
+            ) : (
+              <div className="claim-done"><h2>Status: {send.status}</h2></div>
+            )}
+
+            {message && state !== "done" && (
+              <p style={{ marginTop: 16, fontWeight: 600, color: "var(--ink-2)" }}>{message}</p>
+            )}
+            <p className="claim-foot">Keep this link private. Anyone with the full link can claim. The money waits on Stellar, not in our wallet.</p>
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
