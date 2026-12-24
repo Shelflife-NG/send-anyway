@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { pageMeta } from "./seo";
 import Link from "next/link";
-import { ShieldCheck, LinkSimple, ArrowUUpLeft } from "@phosphor-icons/react/dist/ssr";
+import { ShieldCheck, LinkSimple, ArrowUUpLeft, Play } from "@phosphor-icons/react/dist/ssr";
 import { SiteNav, SiteFooter } from "./site";
 import HeroPanel from "./hero-panel";
 
@@ -31,8 +31,8 @@ export default function Landing() {
               <h1>Send money by email, even if they are not on Stellar.</h1>
               <p className="hero-sub">Send dollars to an email or wallet. No setup needed first. They claim with a link, or it returns to you.</p>
               <div className="hero-cta">
-                <Link href="/wallet" className="btn btn-dark">Open wallet</Link>
-                <Link href="/developers" className="btn-ghost">Developers</Link>
+                <Link href="/wallet" className="btn btn-dark">Get Started for Free</Link>
+                <Link href="#demo" className="btn-ghost hero-demo-btn">View Demo</Link>
               </div>
             </div>
             <HeroPanel />
@@ -44,6 +44,20 @@ export default function Landing() {
             <article className="strip-item"><span className="strip-icon"><ShieldCheck size={26} weight="bold" /></span><b>Checked first</b><span>We check if they can receive it before money moves.</span></article>
             <article className="strip-item"><span className="strip-icon"><LinkSimple size={26} weight="bold" /></span><b>Waits safely</b><span>Not ready yet? They get a private claim link.</span></article>
             <article className="strip-item"><span className="strip-icon"><ArrowUUpLeft size={26} weight="bold" /></span><b>Returns itself</b><span>Unclaimed money comes back when time runs out.</span></article>
+          </div>
+        </section>
+
+        <section className="demo" id="demo">
+          <div className="wrap demo-in">
+            <div>
+              <p className="eyebrow">Demo</p>
+              <h2>See it work.</h2>
+              <p className="demo-lead">Send to an email, they open the claim link, the money lands. The short video is coming soon.</p>
+            </div>
+            <div className="demo-video" role="img" aria-label="Demo video placeholder, video coming soon">
+              <span className="demo-play"><Play size={26} weight="fill" /></span>
+              <b>Demo video coming soon</b>
+            </div>
           </div>
         </section>
 
