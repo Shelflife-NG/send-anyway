@@ -214,7 +214,7 @@ function SendInner() {
           <div>
             <p className="eyebrow">Anyway Send</p>
             <h1>Send someone money, even if they are not ready.</h1>
-            <p>They do not need to be ready first. It lands, it waits safely, or it comes back.</p>
+            <p>It lands, it waits, or it comes back.</p>
           </div>
           <ModeTag />
         </div>
@@ -259,19 +259,21 @@ function SendInner() {
                   <input className="input" value={contact} onChange={(e) => { setContact(e.target.value); setCheck(null); }} placeholder="Email or wallet address" />
                   {contact.includes("@") && (
                     <>
-                      <div className="note-box"><b>Check this email twice.</b> The claim link goes to this inbox. Wrong email means the wrong person can claim. You can edit it later from Transactions before it is claimed, and the old link stops working.</div>
+                      <div className="note-box"><b>Check this email twice.</b> The wrong inbox can claim.</div>
                       <label>Type the email again</label>
                       <input className="input" value={confirmContact} onChange={(e) => setConfirmContact(e.target.value)} placeholder="ada@example.com" />
                     </>
                   )}
-                  <label>Note</label>
-                  <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="What is this payment for" />
-                  <label>If unclaimed, money returns after</label>
-                  <select className="input" value={expiry} onChange={(e) => setExpiry(e.target.value)}>
-                    <option value="2880">48 hours</option>
-                    <option value="10080">7 days</option>
-                    <option value="43200">30 days</option>
-                  </select>
+                  <details className="disclose"><summary>More options</summary><div className="disclose-body">
+                    <label>Note</label>
+                    <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="What is this payment for" />
+                    <label>If unclaimed, money returns after</label>
+                    <select className="input" value={expiry} onChange={(e) => setExpiry(e.target.value)}>
+                      <option value="2880">48 hours</option>
+                      <option value="10080">7 days</option>
+                      <option value="43200">30 days</option>
+                    </select>
+                  </div></details>
                   {check && <div className="note-box"><b>{check.route === "direct" ? "Ready." : "Not ready."}</b> {check.reason}</div>}
                   {result?.send?.status === "waiting" && (
                     <div className="result-links">

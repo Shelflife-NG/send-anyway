@@ -295,7 +295,6 @@ export default function ClaimPage() {
             <div className="claim-amount num">{Number(send.amount).toLocaleString()} <small>{send.asset}</small></div>
             {send.note && <p className="claim-note">{send.note}</p>}
             <div className="claim-rows">
-              <div><span>For</span><b>{send.contact}</b></div>
               {send.status === "claimed" || state === "done"
                 ? <div><span>Status</span><b>Claimed</b></div>
                 : send.status === "returned"
@@ -334,8 +333,8 @@ export default function ClaimPage() {
               <>
                 {String(send.contact).includes("@") && otpState !== "verified" && (
                   <div className="claim-panel otp-panel">
-                    <b>First, confirm this email is yours</b>
-                    <p>We send a 6-digit code to {send.contact}. This stops a forwarded or wrong-inbox link being claimed by someone else.</p>
+                    <b>Confirm this email is yours</b>
+                    <p>We send a code to {send.contact}.</p>
                     {otpState !== "sent" && otpState !== "verifying" && (
                       <button type="button" className="btn-ghost" onClick={sendOtp} disabled={otpState === "sending"}>
                         {otpState === "sending" ? "Sending code..." : "Email me a code"}
@@ -367,10 +366,10 @@ export default function ClaimPage() {
                   <div className="claim-panel">
                     {!created && !savedWallet && (
                       <>
-                        <p>We create a Stellar wallet right here on your device, protected by your passkey where your device supports it. You set a PIN, and your backup is encrypted with it. We set the wallet up so it can receive {send.asset}. You buy no XLM.</p>
+                        <p>Created on your device, set up to receive {send.asset}. You buy no XLM.</p>
                         <label className="consent-row">
                           <input type="checkbox" checked={promo} onChange={(e) => setPromo(e.target.checked)} />
-                          <span>Email me Anyway product updates and offers. Optional, off unless you tick it.</span>
+                          <span>Email me Anyway product updates and offers.</span>
                         </label>
                         <button className="btn claim-btn" onClick={makeWallet} disabled={state === "creating"}>
                           {state === "creating" ? "Creating your wallet..." : "Create my wallet"}
@@ -385,7 +384,7 @@ export default function ClaimPage() {
                         <p>Wallet created: <b className="mono">{short(created.publicKey)}</b>{created.passkey ? " · passkey protected on this device" : " · saved encrypted on this device"}.</p>
                         <div className="backup-box">
                           <b>{linkedEmail ? `Linked to ${linkedEmail}` : "Your email is your sign-in"}</b>
-                          <p>{backupSaved ? "Encrypted backup saved. On a new phone, sign in with your email code, enter your PIN, and your wallet comes back. " : "Claim now. You can save your encrypted backup later in wallet settings. "}Your confirmed email is linked to this wallet. Email alone cannot move money; your PIN or passkey approves every send.</p>
+                          <p>{backupSaved ? "Backup saved. Email code plus PIN restores it on a new phone." : "Claim now. Save your backup later in wallet settings."}</p>
                         </div>
                       </>
                     )}
@@ -395,7 +394,7 @@ export default function ClaimPage() {
                 {choice === "connect" && (
                   <div className="claim-panel">
                     {wallet
-                      ? <><p>Connected: <b className="mono">{short(wallet)}</b>. Money lands there, straight into your wallet. You do not need an Anyway wallet for this. If it cannot receive {send.asset} yet, we set that up with your approval.</p><button type="button" className="btn-ghost" onClick={() => setClaimWallet(null)}>Use a different wallet</button></>
+                      ? <><p>Connected: <b className="mono">{short(wallet)}</b>. Money lands there.</p><button type="button" className="btn-ghost" onClick={() => setClaimWallet(null)}>Use a different wallet</button></>
                       : <WalletPicker onConnect={(address, walletKind) => setClaimWallet({ address, kind: walletKind })} compact />}
                   </div>
                 )}
@@ -404,7 +403,7 @@ export default function ClaimPage() {
                   <div className="claim-panel">
                     <label>Your wallet address</label>
                     <input className="input" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="G..." autoComplete="off" />
-                    <p className="muted small">Only paste an address you control. If it cannot receive {send.asset} yet, connect that wallet instead so you can approve setup.</p>
+                    <p className="muted small">Only an address you control.</p>
                   </div>
                 )}
 
@@ -423,7 +422,7 @@ export default function ClaimPage() {
                 label={state === "claiming" ? "Claiming on Stellar" : state === "creating" ? "Creating your wallet" : undefined}
               />
             )}
-            {send.status === "waiting" && state !== "done" && <p className="claim-foot">Keep this link private. Anyone with the full link can claim. The money waits on Stellar, not in our wallet.</p>}
+            {send.status === "waiting" && state !== "done" && <p className="claim-foot">Keep this link private.</p>}
           </>
         )}
       </main>

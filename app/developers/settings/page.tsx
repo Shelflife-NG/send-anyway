@@ -67,7 +67,7 @@ export default function SettingsPage() {
 
       <section className="card hook-card settings-card">
         <h3 className="settings-title">Your app config</h3>
-        <p className="muted">These are your own provider settings for your app. Secrets are encrypted on the server and never shown again. Anyway&apos;s own product settings are separate and never use yours.</p>
+        <p className="muted">Your own provider settings. Secrets are encrypted and never shown again.</p>
         {!wallet ? (
           <p className="muted">Connect your wallet first. <Link href="/wallet" className="btn-link">Open wallet</Link></p>
         ) : (
@@ -77,24 +77,23 @@ export default function SettingsPage() {
             <input id="email-from" className="input" value={emailFrom} onChange={(e) => setEmailFrom(e.target.value)} placeholder="claims@yourapp.com" autoComplete="off" />
             <label htmlFor="resend-key">Resend API key <span>{savedNote(Boolean(config?.hasResendKey))}</span></label>
             <input id="resend-key" className="input" type="password" value={resendKey} onChange={(e) => setResendKey(e.target.value)} placeholder="re_…" autoComplete="off" />
-            <label htmlFor="wc-project">WalletConnect project ID <span>{savedNote(Boolean(config?.hasWalletConnectProjectId))} From your Reown project, for your app&apos;s wallet connections.</span></label>
-            <input id="wc-project" className="input" type="password" value={wcProjectId} onChange={(e) => setWcProjectId(e.target.value)} placeholder="Your Reown project ID" autoComplete="off" />
-            <label htmlFor="webhook-url">Webhook URL <span>Where Anyway sends signed events for your sends.</span></label>
+            <label htmlFor="webhook-url">Webhook URL <span>Where Anyway sends signed events.</span></label>
             <input id="webhook-url" className="input" value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} placeholder="https://yourapp.com/webhooks/anyway" autoComplete="off" />
-            <label htmlFor="webhook-secret">Webhook secret <span>{savedNote(Boolean(config?.hasWebhookSecret))} Your app uses it to verify event signatures.</span></label>
-            <input id="webhook-secret" className="input" type="password" value={webhookSecret} onChange={(e) => setWebhookSecret(e.target.value)} placeholder="A long random secret" autoComplete="off" />
+            <details className="disclose"><summary>Advanced</summary><div className="disclose-body">
+              <label htmlFor="wc-project">WalletConnect project ID <span>{savedNote(Boolean(config?.hasWalletConnectProjectId))}</span></label>
+              <input id="wc-project" className="input" type="password" value={wcProjectId} onChange={(e) => setWcProjectId(e.target.value)} placeholder="Your Reown project ID" autoComplete="off" />
+              <label htmlFor="webhook-secret">Webhook secret <span>{savedNote(Boolean(config?.hasWebhookSecret))} Verifies event signatures.</span></label>
+              <input id="webhook-secret" className="input" type="password" value={webhookSecret} onChange={(e) => setWebhookSecret(e.target.value)} placeholder="A long random secret" autoComplete="off" />
+            </div></details>
             <button type="button" className="btn" onClick={save} disabled={busy}>{busy ? "Waiting for approval…" : "Save my settings"}</button>
-            <p className="muted small">Saving asks you to approve in your wallet, so nobody else can change your config with just your public address.</p>
           </div>
         )}
       </section>
 
       <section className="card hook-card settings-card">
-        <div className="settings-row"><div><b>Money mode</b><p>{mode === "live" ? "Live uses real money. You approve every send in your wallet." : "Test uses practice money. You approve every send in your wallet."}</p></div><ModeToggle /></div>
-        <div className="settings-row"><div><b>Appearance</b><p>System follows your device. That is the default.</p></div><ThemeToggle /></div>
+        <div className="settings-row"><div><b>Money mode</b><p>{mode === "live" ? "Real money." : "Practice money."}</p></div><ModeToggle /></div>
+        <div className="settings-row"><div><b>Appearance</b><p>System is the default.</p></div><ThemeToggle /></div>
         <div className="settings-row"><div><b>Wallet address</b><p>{wallet ? `${displayName} · ${short(wallet)}` : "None connected"}</p></div>{wallet ? <button type="button" className="btn-ghost" onClick={disconnect}>Disconnect</button> : <Link href="/wallet" className="btn">Open wallet</Link>}</div>
-        <div className="settings-row"><div><b>Default expiry</b><p>7 days. Senders can pick 48 hours or 30 days per send.</p></div></div>
-        <div className="settings-row"><div><b>API access</b><p>Keys and live mode come with the paid plans.</p></div><Link href="/pricing" className="btn-link">See pricing</Link></div>
       </section>
     </>
   );

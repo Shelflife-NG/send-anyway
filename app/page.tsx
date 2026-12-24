@@ -92,7 +92,6 @@ export default function Landing() {
           <h2>Pay people before they understand trustlines.</h2>
           <div className="hero-cta">
             <Link href="/wallet" className="btn btn-dark">Start free</Link>
-            <Link href="/wallet" className="btn-ghost">Open wallet</Link>
           </div>
         </section>
       </main>

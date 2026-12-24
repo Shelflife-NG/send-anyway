@@ -500,6 +500,23 @@ export default function WalletApp() {
     catch { setMessage("That claim link does not look right. Paste the full link from your email."); }
   };
 
+  const emailSigninCard = (
+                <div className="auth-card">
+                  {!saved?.publicKey && <span className="auth-card-label">Email address</span>}
+                  <input className="input" type="email" value={signinEmail} onChange={(e) => setSigninEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
+                  <small>We email you a code. Your PIN opens your backup.</small>
+                  {signinState === "sent" || signinState === "verifying" ? (
+                    <div className="row">
+                      <input className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
+                      <button type="button" className="btn" onClick={verifySigninCode} disabled={signinState === "verifying" || signinCode.trim().length < 6}>{signinState === "verifying" ? "Checking..." : "Sign in"}</button>
+                    </div>
+                  ) : (
+                    <button type="button" className="btn wallet-big-btn" onClick={sendSigninCode} disabled={signinState === "sending" || !signinEmail.includes("@")}>{signinState === "sending" ? "Sending code..." : "Email me a code"}</button>
+                  )}
+                  {signinNote && <p className="muted small">{signinNote}</p>}
+                </div>
+  );
+
   return (
     <div className={wallet ? "wallet-app" : "wallet-app wallet-auth-only"}>
       {wallet && <aside className="wallet-side">
@@ -517,23 +534,18 @@ export default function WalletApp() {
       <main className="wallet-main">
         <div className="wallet-mini-top">
           <Link href="/" className="wallet-header-brand" aria-label="Anyway home"><LogoMark /><span>Anyway</span></Link>
-          <ModePill />
+          {wallet && <ModePill />}
           {wallet && <button type="button" className="wallet-avatar" aria-label="Wallet options" onClick={() => go("more")}>{wallet.slice(1, 3).toUpperCase()}</button>}
         </div>
 
         {!wallet ? (
           <section className="wallet-onboard auth-page">
-            <span className="auth-eyebrow">Anyway Wallet</span>
             <h1>{authView === "create" ? "Create your wallet" : authView === "connect" ? "Connect your wallet" : authView === "import" ? "Import your wallet" : "Sign in"}</h1>
-            <p>{authView === "create"
-              ? "Your wallet lives on this device. Email is optional here, it only helps you sign back in on a new phone."
+            {authView !== "signin" && <p>{authView === "create"
+              ? "Your wallet lives on this device."
               : authView === "connect"
-              ? "Use a wallet you already have. It stays your wallet, Anyway just signs with it."
-              : authView === "import"
-              ? "Paste your backup key once. It is saved encrypted on this device."
-              : saved?.publicKey
-              ? "Your Anyway wallet is saved on this browser. Open it, no setup again."
-              : "Sign in with your email code and PIN, or connect a wallet you already have."}</p>
+              ? "Use a wallet you already have."
+              : "Paste your backup key once. It stays encrypted on this device."}</p>}
 
             {(authView === "signin" || authView === "create") && (
               <div className="seg auth-tabs" role="tablist" aria-label="Sign in or create wallet">
@@ -547,27 +559,14 @@ export default function WalletApp() {
                 {!savedChecked && <p className="muted">Checking this browser for your wallet...</p>}
                 {savedChecked && saved?.publicKey && (
                   <div className="auth-card">
-                    <span className="auth-card-label">Wallet on this device</span>
                     <b>{saved.email || "Anyway wallet"}</b>
                     <span className="mono">{short(saved.publicKey)}</span>
-                    <small>{saved.passkey ? "Passkey protected. Sends still ask you to approve." : saved.pinSet ? "PIN protected. Sends still ask you to approve." : "Saved encrypted on this device."}</small>
                     <button type="button" className="btn wallet-big-btn" onClick={openSavedWallet}>Open my wallet</button>
                   </div>
                 )}
-                <div className="auth-card">
-                  <span className="auth-card-label">{saved?.publicKey ? "New phone or different wallet?" : "Email address"}</span>
-                  <input className="input" type="email" value={signinEmail} onChange={(e) => setSigninEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
-                  <small>We email you a code. Your PIN then opens your encrypted backup. Email alone cannot move money.</small>
-                  {signinState === "sent" || signinState === "verifying" ? (
-                    <div className="row">
-                      <input className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value)} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
-                      <button type="button" className="btn" onClick={verifySigninCode} disabled={signinState === "verifying" || signinCode.trim().length < 6}>{signinState === "verifying" ? "Checking..." : "Sign in"}</button>
-                    </div>
-                  ) : (
-                    <button type="button" className="btn wallet-big-btn" onClick={sendSigninCode} disabled={signinState === "sending" || !signinEmail.includes("@")}>{signinState === "sending" ? "Sending code..." : "Email me a code"}</button>
-                  )}
-                  {signinNote && <p className="muted small">{signinNote}</p>}
-                </div>
+                {saved?.publicKey ? (
+                  <details className="disclose"><summary>New phone? Sign in with email</summary><div className="disclose-body">{emailSigninCard}</div></details>
+                ) : emailSigninCard}
                 <div className="auth-alt">
                   <button type="button" onClick={() => setAuthView("connect")}>Connect a wallet</button>
                   <button type="button" onClick={() => setAuthView("import")}>Use backup key</button>
@@ -577,12 +576,15 @@ export default function WalletApp() {
 
             {authView === "create" && (
               <>
-                <input className="input" type="email" value={createEmail} onChange={(e) => setCreateEmail(e.target.value)} placeholder="Email for sign-in and backup (optional)" autoComplete="email" />
-                <label className="consent-row">
-                  <input type="checkbox" checked={createPromo} onChange={(e) => setCreatePromo(e.target.checked)} />
-                  <span>Email me Anyway product updates and offers. Optional.</span>
-                </label>
                 <button className="btn wallet-big-btn" onClick={createWallet} disabled={busy}>{busy ? "Creating..." : "Create my wallet"}</button>
+                <details className="disclose"><summary>Add email for backup (optional)</summary><div className="disclose-body">
+                  <input className="input" type="email" value={createEmail} onChange={(e) => setCreateEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
+                  <small>Helps you sign back in on a new phone.</small>
+                  <label className="consent-row">
+                    <input type="checkbox" checked={createPromo} onChange={(e) => setCreatePromo(e.target.checked)} />
+                    <span>Email me Anyway product updates and offers.</span>
+                  </label>
+                </div></details>
                 <div className="auth-alt">
                   <button type="button" onClick={() => setAuthView("signin")}>Already have a wallet? Sign in</button>
                 </div>
@@ -618,7 +620,6 @@ export default function WalletApp() {
               </div>
               <p>Total balance</p>
               <h1 className="num">{balances ? money(Number(balances.usdc)) : "…"} <small>USDC</small></h1>
-              <span className="wallet-xlm num">{balances ? money(Number(balances.xlm)) : "…"} XLM</span>
               {balances && !balances.trustline && <button className="wallet-ready-btn" onClick={setupWallet} disabled={busy}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Finishing setup..." : "Opening wallet..." : "Make ready to receive dollars"}</button>}
               {balances && !balances.trustline && <FlowStatus stage={stage} message={stageMessage} label={stage === "sending" ? "Finishing setup" : undefined} />}
               <div className="wallet-actions">
@@ -652,7 +653,7 @@ export default function WalletApp() {
         ) : tab === "send" ? (
           <section className="wallet-panel">
             <h1>Send money</h1>
-            <p className="wallet-panel-sub">If they are ready, money lands straight away. If not, it waits safely until they claim it.</p>
+            <p className="wallet-panel-sub">Ready or not, they can receive it.</p>
             <div className="seg wallet-seg">
               <button type="button" className={asset === "USDC" ? "on" : ""} onClick={() => setAsset("USDC")}>USDC</button>
               <button type="button" className={asset === "XLM" ? "on" : ""} onClick={() => setAsset("XLM")}>XLM</button>
@@ -662,12 +663,14 @@ export default function WalletApp() {
             <label>Who are you sending to?</label>
             <input className="input" value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Email or wallet address" />
             {contact.includes("@") && <>
-              <div className="note-box"><b>Check this email twice.</b> Wrong inbox can claim. You can fix it in Activity before claim and the old link dies.</div>
+              <div className="note-box"><b>Check this email twice.</b> The wrong inbox can claim.</div>
               <label>Type email again</label>
               <input className="input" value={confirmContact} onChange={(e) => setConfirmContact(e.target.value)} placeholder="ada@example.com" />
             </>}
-            <label className="reveal-check"><input type="checkbox" checked={coverCashOut} onChange={(e) => setCoverCashOut(e.target.checked)} /> Cover their cash-out fee</label>
-            {coverCashOut && <><label>Extra to cover cash-out fee (estimate)</label><input className="input amount-input num" value={cashOutCover} onChange={(e) => setCashOutCover(e.target.value)} inputMode="decimal" /><p className="muted small">Cash out is coming soon, so this is an estimate you choose. Receiver gets {amount || "0"} {asset} plus this extra. Total {(Number(amount) + Math.max(0, Number(cashOutCover) || 0)).toFixed(2)} {asset}.</p></>}
+            <details className="disclose"><summary>More options</summary><div className="disclose-body">
+              <label className="reveal-check"><input type="checkbox" checked={coverCashOut} onChange={(e) => setCoverCashOut(e.target.checked)} /> Cover their cash-out fee</label>
+              {coverCashOut && <><label>Extra amount (estimate)</label><input className="input amount-input num" value={cashOutCover} onChange={(e) => setCashOutCover(e.target.value)} inputMode="decimal" /><p className="muted small">Cash out is coming soon. Total {(Number(amount) + Math.max(0, Number(cashOutCover) || 0)).toFixed(2)} {asset}.</p></>}
+            </div></details>
             <button className="btn wallet-big-btn" onClick={sendMoney} disabled={busy || !contact || sentKey === `${asset}|${amount}|${contact}|${coverCashOut}|${cashOutCover}` || (contact.includes("@") && confirmContact.trim().toLowerCase() !== contact.trim().toLowerCase())}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Sending..." : "Preparing..." : sentKey === `${asset}|${amount}|${contact}|${coverCashOut}|${cashOutCover}` ? "Sent" : "Send anyway"}</button>
             <FlowStatus stage={stage} message={stageMessage} />
             {lastClaimLink && <div className="success-actions"><button type="button" className="btn-ghost" onClick={async () => { await navigator.clipboard?.writeText(lastClaimLink); toast("Claim link copied.", "ok"); }}>Copy claim link</button>{typeof navigator !== "undefined" && "share" in navigator && <button type="button" className="btn-ghost" onClick={() => navigator.share({ title: "Money waiting for you", text: "Open this private link to claim your money.", url: lastClaimLink }).catch(() => {})}>Share claim link</button>}</div>}
@@ -676,7 +679,7 @@ export default function WalletApp() {
         ) : tab === "swap" ? (
           <section className="wallet-panel wallet-swap">
             <h1>Swap</h1>
-            <p className="wallet-panel-sub">Change dollars to XLM, or XLM to dollars, on the Stellar exchange.</p>
+            <p className="wallet-panel-sub">Dollars to XLM, or XLM to dollars.</p>
             <div className="swap-box">
               <label>You pay</label>
               <div className="swap-row">
@@ -691,11 +694,13 @@ export default function WalletApp() {
               <div className="swap-row"><strong className="num swap-receive">{swapQuote ? money(Number(swapQuote.receive)) : "—"}</strong><strong>{swapTo}</strong></div>
               <small>{swapQuote ? `Least you can receive ${money(Number(swapQuote.receive) * (1 - slippage / 100))} ${swapTo}` : "Get a quote to see the price."}</small>
             </div>
-            <label>Price can move by</label>
-            <div className="seg wallet-seg">
-              {[0.5, 1, 2].map((value) => <button key={value} type="button" className={slippage === value ? "on" : ""} onClick={() => setSlippage(value)}>{value}%</button>)}
-            </div>
-            <p className="muted small">If the price moves more than this before your swap lands, the swap stops and your money stays put.</p>
+            <details className="disclose"><summary>Price settings · {slippage}%</summary><div className="disclose-body">
+              <label>Price can move by</label>
+              <div className="seg wallet-seg">
+                {[0.5, 1, 2].map((value) => <button key={value} type="button" className={slippage === value ? "on" : ""} onClick={() => setSlippage(value)}>{value}%</button>)}
+              </div>
+              <p className="muted small">Moves more than this and the swap stops. Your money stays put.</p>
+            </div></details>
             {balances && !balances.trustline && <button className="btn-ghost" onClick={setupWallet} disabled={busy}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : "Opening wallet..." : "Make ready to receive dollars first"}</button>}
             <button className="btn wallet-big-btn" onClick={swapQuote ? doSwap : getSwapQuote} disabled={busy || !swapAmount}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : "Checking price..." : swapQuote ? `Swap ${swapFrom} to ${swapTo}` : "Get quote"}</button>
             <FlowStatus stage={stage} message={stageMessage} label={stage === "sending" ? "Swapping on Stellar" : undefined} />
@@ -710,17 +715,15 @@ export default function WalletApp() {
             <button className="btn wallet-big-btn" onClick={() => { navigator.clipboard?.writeText(wallet); recordActivity({ wallet, kind: "receive", title: "Receive address copied", detail: "Wallet address copied to share", network: live ? "mainnet" : "testnet" }); setMessage("Wallet address copied."); }}>Copy wallet address</button>
             {balances && !balances.trustline && <button className="btn-ghost" onClick={setupWallet} disabled={busy}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Finishing setup..." : "Opening wallet..." : "Make ready to receive dollars"}</button>}
             {balances && !balances.trustline && <FlowStatus stage={stage} message={stageMessage} label={stage === "sending" ? "Finishing setup" : undefined} />}
-            <div className="wallet-claim-box">
-              <h2>Have a claim link?</h2>
-              <p>Paste it here and claim into this wallet.</p>
+            <details className="disclose"><summary>Have a claim link?</summary><div className="disclose-body">
               <input className="input" value={claimLink} onChange={(e) => setClaimLink(e.target.value)} placeholder="Paste claim link" />
               <button className="btn-ghost" onClick={openClaim} disabled={!claimLink.trim()}>Open claim</button>
-            </div>
+            </div></details>
           </section>
         ) : tab === "activity" ? (
           <section className="wallet-panel wallet-activity-panel">
             <h1>Activity</h1>
-            <p className="wallet-panel-sub">Everything in the app: swap, send, claim, receive, ready, cash out and developers. Tap a waiting send to fix the email, resend the link, or cancel.</p>
+            <p className="wallet-panel-sub">Tap a waiting send to fix, resend or cancel it.</p>
             <SendsTable rows={history} activity={activity} />
           </section>
         ) : (
@@ -731,14 +734,14 @@ export default function WalletApp() {
               <div><b>Money mode</b><span>{live ? "Live uses real money." : "Test uses practice money."}</span><ModeToggle /></div>
               <div><b>Appearance</b><span>Follow your phone, or choose light or dark.</span><ThemeToggle /></div>
               </div></details>
-              <details className="settings-group" open><summary><b>Wallet</b><span>Address and sign-in</span></summary><div className="settings-group-body">
+              <details className="settings-group"><summary><b>Wallet</b><span>Address and sign-in</span></summary><div className="settings-group-body">
               {wallet && <div><b>Wallet address</b><span>{displayName} · {short(wallet)}</span><button type="button" onClick={async () => { await navigator.clipboard?.writeText(wallet); toast("Wallet address copied.", "ok"); }}>Copy</button></div>}
               {wallet && <div><b>{kind === "browser" ? "Signed in" : "Connected wallet"}</b><span>{kind === "browser" ? "Signing out keeps this wallet saved on this device." : displayName}</span><button type="button" onClick={disconnectWallet}>{kind === "browser" ? "Sign out" : "Disconnect"}</button></div>}
               </div></details>
               <details className="settings-group"><summary><b>Security and backup</b><span>Email, PIN, passkey and private key</span></summary><div className="settings-group-body">
               <div className="private-key-box">
                 <b>Email sign-in</b>
-                <span>{linkedEmail || saved?.email ? `Linked email: ${linkedEmail || saved.email}. ` : "Link your email so we recognise this wallet. "}Confirming an email never moves money. With your encrypted backup saved, email code plus PIN brings this wallet back on a new phone.</span>
+                <span>{linkedEmail || saved?.email ? `Linked: ${linkedEmail || saved.email}` : "Link your email to sign back in on a new phone."}</span>
                 <input className="input" type="email" value={signinEmail} onChange={(e) => setSigninEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
                 {signinState !== "sent" && signinState !== "verifying" && (
                   <button type="button" className="btn-ghost reveal-btn" onClick={sendSigninCode} disabled={busy || signinState === "sending" || !signinEmail.includes("@")}>{signinState === "sending" ? "Sending code..." : linkedEmail ? "Confirm email again" : "Email me a code"}</button>
@@ -754,14 +757,14 @@ export default function WalletApp() {
               {wallet && kind === "browser" && saved?.publicKey === wallet && (
                 <div className="private-key-box">
                   <b>Encrypted backup</b>
-                  <span>{backupStatus?.hasBackup ? `Saved for ${backupStatus.email}. On a new phone, email code plus your PIN restores this wallet. We store ciphertext only and cannot open it.` : "Not saved yet. Link your email above, then save a backup locked with your PIN. On a new phone, email code plus PIN restores this wallet. We store ciphertext only and cannot open it."}</span>
+                  <span>{backupStatus?.hasBackup ? `Saved for ${backupStatus.email}. Email code plus PIN restores it.` : "Not saved yet. Link your email above first."}</span>
                   <button type="button" className="btn-ghost reveal-btn" onClick={saveEncryptedBackupNow} disabled={busy}>{busy ? "Saving..." : backupStatus?.hasBackup ? "Save encrypted backup again" : "Save encrypted backup"}</button>
                 </div>
               )}
               {wallet && kind === "browser" && saved?.publicKey === wallet && (
                 <div className="private-key-box">
                   <b>Transaction approval</b>
-                  <span>{saved.passkey ? "Passkey approves sends, swaps and private-key reveal with biometrics or device PIN. Set a wallet PIN too as fallback." : saved.pinSet ? "Your 6-digit PIN approves sends, swaps and private-key reveal on this device." : "No passkey on this wallet yet. Set a 6-digit PIN now, or set it at your first approval."} Email sign-in never approves money.</span>
+                  <span>{saved.passkey ? "Passkey approves sends and swaps." : saved.pinSet ? "Your PIN approves sends and swaps." : "Set a PIN to approve sends and swaps."}</span>
                   {saved.pinSet && <input className="input" type="password" inputMode="numeric" maxLength={6} value={pinCurrent} onChange={(e) => setPinCurrent(e.target.value.replace(/\D/g, ""))} placeholder="Current PIN" autoComplete="off" />}
                   <div className="row">
                     <input className="input" type="password" inputMode="numeric" maxLength={6} value={pinNext} onChange={(e) => setPinNext(e.target.value.replace(/\D/g, ""))} placeholder={saved.pinSet ? "New 6-digit PIN" : "6-digit PIN"} autoComplete="off" />
@@ -773,7 +776,7 @@ export default function WalletApp() {
               {wallet && kind === "browser" && saved?.publicKey === wallet ? (
                 <div className="private-key-box">
                   <b>Private key</b>
-                  <span>Only this Anyway wallet on this device can reveal it. Anyone with it can take your money. Never paste it into a website, chat, or form. Anyway will never ask for it. Screenshots and copied text can leak, so copy or download only to a safe offline place, then hide it.</span>
+                  <span>Anyone with this key can take your money. Never share it. Anyway will never ask for it.</span>
                   {!revealedSecret ? <>
                     <label className="reveal-check"><input type="checkbox" checked={revealUnderstood} onChange={(e) => setRevealUnderstood(e.target.checked)} /> I understand. Never share this key.</label>
                     <button type="button" className="btn-ghost reveal-btn" onClick={revealPrivateKey} disabled={busy || !revealUnderstood}>{busy ? "Confirming..." : saved.passkey ? "Confirm with passkey and reveal" : saved.pinSet ? "Enter PIN and reveal" : "Set PIN and reveal"}</button>
@@ -793,7 +796,7 @@ export default function WalletApp() {
               </div></details>
               <Link href="/developers" onClick={() => rememberEntry("developer")}><b>Anyway Send</b><span>Developer API keys and webhooks live separately.</span><strong>Open</strong></Link>
             </div>
-            <p className="muted small wallet-security">Your Anyway wallet is locked on this device. Email code plus PIN restores it only if your encrypted backup is saved. Lose your PIN and backup key and nobody can recover it, including us. For large real-money amounts, use a separate wallet app.</p>
+            <details className="disclose"><summary>About recovery</summary><div className="disclose-body"><p className="muted small">Email code plus PIN restores this wallet only if your encrypted backup is saved. Lose your PIN and backup key and nobody can recover it, including us. For large amounts, use a separate wallet app.</p></div></details>
           </section>
         )}
       </main>

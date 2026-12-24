@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Key, WebhooksLogo, EnvelopeSimple, BookOpen, ArrowRight, CheckCircle, Circle } from "@phosphor-icons/react";
+import { BookOpen, CheckCircle, Circle } from "@phosphor-icons/react";
 import { useWallet, short } from "../wallet";
 import { useSends } from "../dashboard/data";
 import { ownerHeaders } from "../owner-session";
@@ -28,8 +28,8 @@ export default function DevelopersOverview() {
   const steps = [
     { done: Boolean(wallet), label: wallet ? `Wallet connected · ${displayName} ${short(wallet)}` : "Connect your wallet", href: "/wallet", cta: "Open wallet" },
     { done: (keyCount ?? 0) > 0, label: "Create an API key for your app", href: "/developers/keys", cta: "API keys" },
-    { done: emailReady, label: "Add your Resend key and email-from so claim emails send from you", href: "/developers/settings", cta: "Settings" },
-    { done: Boolean(config?.webhookUrl), label: "Add your webhook URL to hear when money lands or is claimed", href: "/developers/settings", cta: "Settings" },
+    { done: emailReady, label: "Add your Resend key and email-from", href: "/developers/settings", cta: "Settings" },
+    { done: Boolean(config?.webhookUrl), label: "Add your webhook URL", href: "/developers/settings", cta: "Settings" },
   ];
 
   return (
@@ -38,7 +38,7 @@ export default function DevelopersOverview() {
         <div>
           <p className="eyebrow">Anyway Send</p>
           <h1>Build with Anyway Send</h1>
-          <p>Send money to people even when they are not ready to receive it. Your keys, webhooks and email settings live here. Your normal wallet stays separate.</p>
+          <p>Keys, webhooks and email settings for your app.</p>
         </div>
         <Link href="/docs" className="btn-ghost"><BookOpen size={18} weight="bold" /> Anyway Send docs</Link>
       </div>
@@ -64,22 +64,8 @@ export default function DevelopersOverview() {
           </ol>
         </section>
 
-        <section className="wallet-card-box">
-          <h3>Your setup</h3>
-          <div className="dev-status-rows">
-            <p><Key size={18} weight="duotone" /> API keys <b>{keyCount === null ? "connect wallet" : `${keyCount} active`}</b></p>
-            <p><EnvelopeSimple size={18} weight="duotone" /> Claim email <b>{emailReady ? `sending from ${config.emailFrom}` : "not set up"}</b></p>
-            <p><WebhooksLogo size={18} weight="duotone" /> Webhook <b>{config?.webhookUrl || "not set up"}</b></p>
-          </div>
-          <p className="muted small">Your Resend, WalletConnect and webhook settings are yours alone. Anyway&apos;s own product settings stay separate and are never mixed with yours.</p>
-        </section>
       </div>
 
-      <div className="dev-quick">
-        <Link href="/developers/keys"><Key size={20} weight="duotone" /><span><b>API keys</b><small>Create and revoke keys</small></span><ArrowRight size={17} weight="bold" /></Link>
-        <Link href="/developers/webhooks"><WebhooksLogo size={20} weight="duotone" /><span><b>Webhooks</b><small>Signed event log</small></span><ArrowRight size={17} weight="bold" /></Link>
-        <Link href="/docs"><BookOpen size={20} weight="duotone" /><span><b>Anyway Send docs</b><small>Quickstart and endpoints</small></span><ArrowRight size={17} weight="bold" /></Link>
-      </div>
     </>
   );
 }
