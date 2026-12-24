@@ -130,7 +130,7 @@ export async function POST(req: NextRequest) {
     title: record.status === "landed" ? "Sent" : "Sent, waiting to be claimed",
     detail: record.status === "waiting" && String(record.contact).includes("@")
       ? record.emailStatus === "sent"
-        ? record.emailFallback ? "Claim email sent through Mailjet fallback" : "Claim email sent"
+        ? record.emailFallback ? "Claim email sent through SendPulse fallback" : "Claim email sent"
         : record.emailError || "Claim email did not go through. Copy the claim link."
       : record.viaApi ? "Sent through Anyway Send API" : "Sent from Anyway Wallet",
     amount: String(record.amount), asset: String(record.asset),

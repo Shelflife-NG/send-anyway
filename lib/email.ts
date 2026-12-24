@@ -1,40 +1,47 @@
 import type { Send } from "./stellar";
 import { baseUrl } from "./site-url";
 // @ts-ignore
-import { isEmail, escapeHtml, reminderTime, claimEmailText, parseSender, claimEmailKeys, plainEmailError } from "./email-core.mjs";
+import { isEmail, escapeHtml, reminderTime, claimEmailText, claimEmailKeys, sendPulsePayload, plainEmailError } from "./email-core.mjs";
 
-// Resend is the main sender. Mailjet is the fallback for Anyway product
+// Resend is the main sender. SendPulse is the fallback for Anyway product
 // email only, used when Resend hits its daily/monthly limit or is down.
-// Developer creds never carry Mailjet, so a developer's own Resend stays
-// theirs alone. (Brevo was the first fallback; Brevo closed the account
-// for sending on 24 Dec 2026, so Mailjet replaced it.)
+// Developer creds never carry SendPulse, so a developer's own Resend stays
+// theirs alone. (Brevo closed the account for sending on 24 Dec 2026 and
+// Mailjet was dropped the same day for SendPulse's bigger free allowance:
+// 12,000 emails/month, 50/hour.)
 export type EmailCreds = {
   resendKey?: string;
   emailFrom?: string;
-  mailjetKey?: string;
-  mailjetSecret?: string;
-  mailjetFrom?: string;
+  sendpulseApiKey?: string;
+  sendpulseClientId?: string;
+  sendpulseClientSecret?: string;
+  sendpulseFrom?: string;
 };
 
 export function productEmailCreds(): EmailCreds | null {
   const creds: EmailCreds = {
     resendKey: process.env.RESEND_API_KEY || undefined,
     emailFrom: process.env.EMAIL_FROM || undefined,
-    mailjetKey: process.env.MAILJET_API_KEY || undefined,
-    mailjetSecret: process.env.MAILJET_SECRET_KEY || undefined,
-    mailjetFrom: process.env.MAILJET_EMAIL_FROM || undefined,
+    sendpulseApiKey: process.env.SENDPULSE_API_KEY || undefined,
+    sendpulseClientId: process.env.SENDPULSE_CLIENT_ID || undefined,
+    sendpulseClientSecret: process.env.SENDPULSE_CLIENT_SECRET || undefined,
+    sendpulseFrom: process.env.SENDPULSE_EMAIL_FROM || undefined,
   };
   return emailConfigured(creds) ? creds : null;
 }
 
-export function emailConfigured(creds?: EmailCreds | null) {
-  const c = creds === undefined ? productEmailCreds() : creds;
-  return Boolean(c && ((c.resendKey && c.emailFrom) || (c.mailjetKey && c.mailjetSecret && c.mailjetFrom)));
+function hasSendPulseAuth(c?: EmailCreds | null) {
+  return Boolean(c && (c.sendpulseApiKey || (c.sendpulseClientId && c.sendpulseClientSecret)));
 }
 
-export function mailjetConfigured(creds?: EmailCreds | null) {
+export function emailConfigured(creds?: EmailCreds | null) {
   const c = creds === undefined ? productEmailCreds() : creds;
-  return Boolean(c?.mailjetKey && c?.mailjetSecret && c?.mailjetFrom);
+  return Boolean(c && ((c.resendKey && c.emailFrom) || (hasSendPulseAuth(c) && c.sendpulseFrom)));
+}
+
+export function sendpulseConfigured(creds?: EmailCreds | null) {
+  const c = creds === undefined ? productEmailCreds() : creds;
+  return Boolean(hasSendPulseAuth(c) && c?.sendpulseFrom);
 }
 
 function claimHtml(send: Send, claimUrl: string, reminder: boolean) {
@@ -115,96 +122,122 @@ async function sendViaResend(creds: EmailCreds, mail: Mail) {
   return data.id as string;
 }
 
-// Mailjet Send API v3.1: HTTP Basic auth, API key as username and secret
-// key as password. Mailjet cannot schedule transactional email, so a
-// scheduled reminder can never go through Mailjet; it stays Resend-only
-// and is skipped when Resend is limited.
-async function sendViaMailjet(creds: EmailCreds, mail: Mail) {
-  if (mail.scheduledAt) {
-    throw mailError("Mailjet cannot schedule an email for later.", { tooFar: true });
-  }
-  const sender = parseSender(creds.mailjetFrom);
+// SendPulse SMTP API: POST https://api.sendpulse.com/smtp/emails with a
+// Bearer token. Either a static API key from Account settings > API > API
+// keys, or OAuth client credentials (ID + Secret) exchanged for a 1-hour
+// token. HTML must be base64. SendPulse cannot schedule transactional
+// email, so a scheduled reminder stays Resend-only and is skipped when
+// Resend is limited.
+const sendpulseTokens = new Map<string, { token: string; expiresAt: number }>();
+
+async function sendpulseToken(creds: EmailCreds) {
+  if (creds.sendpulseApiKey) return creds.sendpulseApiKey;
+  const cached = sendpulseTokens.get(creds.sendpulseClientId || "");
+  if (cached && cached.expiresAt > Date.now() + 60000) return cached.token;
   let res: Response;
   try {
-    res = await fetch("https://api.mailjet.com/v3.1/send", {
+    res = await fetch("https://api.sendpulse.com/oauth/access_token", {
       method: "POST",
-      headers: {
-        Authorization: `Basic ${Buffer.from(`${creds.mailjetKey}:${creds.mailjetSecret}`).toString("base64")}`,
-        "Content-Type": "application/json",
-        "User-Agent": "anyway/0.1",
-      },
+      headers: { "Content-Type": "application/json", "User-Agent": "anyway/0.1" },
       body: JSON.stringify({
-        Messages: [{
-          From: { Email: sender.email, ...(sender.name ? { Name: sender.name } : {}) },
-          To: [{ Email: mail.to }],
-          Subject: mail.subject,
-          TextPart: mail.text,
-          HTMLPart: mail.html,
-          CustomID: mail.idempotencyKey.slice(0, 255),
-        }],
+        grant_type: "client_credentials",
+        client_id: creds.sendpulseClientId,
+        client_secret: creds.sendpulseClientSecret,
       }),
       signal: AbortSignal.timeout(10000),
     });
   } catch (e: any) {
-    throw mailError(`Mailjet could not be reached: ${e?.message || e}`, { providerDown: true });
+    throw mailError(`SendPulse could not be reached: ${e?.message || e}`, { providerDown: true });
   }
   const data: any = await res.json().catch(() => ({}));
-  const message = data?.Messages?.[0];
-  const sentTo = message?.To?.[0];
-  if (!res.ok || message?.Status !== "success" || !sentTo?.MessageUUID) {
-    const detail = message?.Errors?.[0]?.ErrorMessage || data?.ErrorMessage || message?.Status || "check MAILJET_API_KEY, MAILJET_SECRET_KEY, MAILJET_EMAIL_FROM sender domain authentication in Mailjet, and that the account is approved for sending";
-    const limit = res.status === 429 || /quota|limit|credit/i.test(String(detail));
+  if (!res.ok || !data.access_token) {
+    throw mailError(
+      `SendPulse rejected the API credentials (${res.status}): ${data.message || data.error || "check SENDPULSE_CLIENT_ID and SENDPULSE_CLIENT_SECRET in Vercel, or use SENDPULSE_API_KEY instead"}`,
+      { providerDown: res.status >= 500 },
+    );
+  }
+  sendpulseTokens.set(creds.sendpulseClientId || "", {
+    token: data.access_token,
+    expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000,
+  });
+  return data.access_token as string;
+}
+
+async function sendViaSendPulse(creds: EmailCreds, mail: Mail) {
+  if (mail.scheduledAt) {
+    throw mailError("SendPulse cannot schedule an email for later.", { tooFar: true });
+  }
+  const token = await sendpulseToken(creds);
+  let res: Response;
+  try {
+    res = await fetch("https://api.sendpulse.com/smtp/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "User-Agent": "anyway/0.1",
+      },
+      body: JSON.stringify(sendPulsePayload(mail, creds.sendpulseFrom)),
+      signal: AbortSignal.timeout(10000),
+    });
+  } catch (e: any) {
+    throw mailError(`SendPulse could not be reached: ${e?.message || e}`, { providerDown: true });
+  }
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok || data.result === false) {
+    const detail = data.message || data.error || "check SENDPULSE_API_KEY (or SENDPULSE_CLIENT_ID and SENDPULSE_CLIENT_SECRET), SENDPULSE_EMAIL_FROM sender on an authenticated SendPulse domain, and that the SMTP account is activated";
+    const limit = res.status === 429 || /quota|limit|hourly|too many/i.test(String(detail));
     throw mailError(limit
-      ? `${LIMIT_MESSAGE} Mailjet said (${res.status}): ${detail}`
-      : `Mailjet rejected the send (${res.status}): ${detail}`,
+      ? `${LIMIT_MESSAGE} SendPulse said (${res.status}): ${detail}`
+      : `SendPulse rejected the send (${res.status}): ${detail}`,
     { emailLimit: limit, providerDown: res.status >= 500 });
   }
   // Prefix so support knows which provider sent it.
-  return `mailjet:${sentTo.MessageUUID}`;
+  return `sendpulse:${data.id || "accepted"}`;
 }
 
-// Resend first. Mailjet only when Resend says limit reached or is down, so a
+// Resend first. SendPulse only when Resend says limit reached or is down, so a
 // config mistake in Resend still shows instead of being silently masked.
 // A network failure is ambiguous (the email may have gone), so a fallback
 // send after one can rarely duplicate; the claim link is the same either way.
-type SentMail = { id: string; provider: "resend" | "mailjet"; fallback: boolean };
+type SentMail = { id: string; provider: "resend" | "sendpulse"; fallback: boolean };
 
-async function sendMail(creds: EmailCreds, mail: Mail, preferMailjet = false): Promise<SentMail> {
+async function sendMail(creds: EmailCreds, mail: Mail, preferSendPulse = false): Promise<SentMail> {
   const hasResend = Boolean(creds.resendKey && creds.emailFrom);
-  const hasMailjet = Boolean(creds.mailjetKey && creds.mailjetSecret && creds.mailjetFrom);
-  if (preferMailjet && hasMailjet) {
+  const hasSendPulse = Boolean(hasSendPulseAuth(creds) && creds.sendpulseFrom);
+  if (preferSendPulse && hasSendPulse) {
     try {
-      return { id: await sendViaMailjet(creds, mail), provider: "mailjet", fallback: false };
+      return { id: await sendViaSendPulse(creds, mail), provider: "sendpulse", fallback: false };
     } catch (e: any) {
       if (!hasResend) throw e;
       try {
         const id = await sendViaResend(creds, mail);
-        console.error(`[Anyway email] Mailjet failed (${e?.message || e}); sent through Resend fallback.`);
+        console.error(`[Anyway email] SendPulse failed (${e?.message || e}); sent through Resend fallback.`);
         return { id, provider: "resend", fallback: true };
       } catch (resendError: any) {
         resendError.emailLimit = Boolean(resendError.emailLimit && e?.emailLimit);
-        resendError.message = `Mailjet: ${e?.message || e} Resend: ${resendError?.message || resendError}`;
+        resendError.message = `SendPulse: ${e?.message || e} Resend: ${resendError?.message || resendError}`;
         throw resendError;
       }
     }
   }
-  if (!hasResend) return { id: await sendViaMailjet(creds, mail), provider: "mailjet", fallback: false };
+  if (!hasResend) return { id: await sendViaSendPulse(creds, mail), provider: "sendpulse", fallback: false };
   try {
     return { id: await sendViaResend(creds, mail), provider: "resend", fallback: false };
   } catch (e: any) {
-    // Any Resend rejection falls back to Mailjet: limit, down, or a Resend
-    // config/domain problem Mailjet does not share. An error response means
+    // Any Resend rejection falls back to SendPulse: limit, down, or a Resend
+    // config/domain problem SendPulse does not share. An error response means
     // Resend did not accept it, so this cannot double-send from Resend.
-    if (!hasMailjet) throw e;
+    if (!hasSendPulse) throw e;
     try {
-      const id = await sendViaMailjet(creds, mail);
-      console.error(`[Anyway email] Resend failed (${e?.message || e}); sent through Mailjet fallback.`);
-      return { id, provider: "mailjet", fallback: true };
-    } catch (mailjetError: any) {
-      if (mailjetError?.tooFar) throw e;
-      mailjetError.emailLimit = Boolean(mailjetError.emailLimit && e?.emailLimit);
-      mailjetError.message = `Resend: ${e?.message || e} Mailjet: ${mailjetError?.message || mailjetError}`;
-      throw mailjetError;
+      const id = await sendViaSendPulse(creds, mail);
+      console.error(`[Anyway email] Resend failed (${e?.message || e}); sent through SendPulse fallback.`);
+      return { id, provider: "sendpulse", fallback: true };
+    } catch (sendpulseError: any) {
+      if (sendpulseError?.tooFar) throw e;
+      sendpulseError.emailLimit = Boolean(sendpulseError.emailLimit && e?.emailLimit);
+      sendpulseError.message = `Resend: ${e?.message || e} SendPulse: ${sendpulseError?.message || sendpulseError}`;
+      throw sendpulseError;
     }
   }
 }
@@ -232,7 +265,7 @@ export async function sendClaimEmails(send: Send, claimUrl: string, creds: Email
     const when = reminderTime(send.expiresAt);
     if (when) {
       try {
-        // Mailjet cannot schedule email at all, so if Resend is limited
+        // SendPulse cannot schedule email at all, so if Resend is limited
         // that reminder is skipped. The claim email
         // above still went; a self-scheduled reminder needs the claim link
         // stored encrypted, which is roadmap work in WHATS-LEFT.md.
@@ -314,9 +347,9 @@ function codeHtml(code: string, kind: "claim" | "sign-in") {
 
 async function sendCodeEmail(creds: EmailCreds, mail: Mail) {
   try {
-    // Codes are time-sensitive. Mailjet first when it is set up, because a
+    // Codes are time-sensitive. SendPulse first when it is set up, because a
     // Resend limit or suppression must not leave a receiver waiting; Resend
-    // is still the fallback if Mailjet rejects the code.
+    // is still the fallback if SendPulse rejects the code.
     return await sendMail(creds, mail, true);
   } catch (e: any) {
     console.error(`[Anyway email] code send failed both providers: ${e?.message || e}`);

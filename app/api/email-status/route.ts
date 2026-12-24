@@ -9,20 +9,23 @@ export async function GET() {
   const from = process.env.EMAIL_FROM || "";
   const hasEmailFrom = Boolean(from);
   const resendReady = hasResendKey && hasEmailFrom;
-  const hasMailjetKey = Boolean(process.env.MAILJET_API_KEY && process.env.MAILJET_SECRET_KEY);
-  const mailjetFrom = process.env.MAILJET_EMAIL_FROM || "";
-  const hasMailjetFrom = Boolean(mailjetFrom);
-  const mailjetReady = hasMailjetKey && hasMailjetFrom;
+  const hasSendPulseKey = Boolean(
+    process.env.SENDPULSE_API_KEY ||
+    (process.env.SENDPULSE_CLIENT_ID && process.env.SENDPULSE_CLIENT_SECRET),
+  );
+  const sendpulseFrom = process.env.SENDPULSE_EMAIL_FROM || "";
+  const hasSendPulseFrom = Boolean(sendpulseFrom);
+  const sendpulseReady = hasSendPulseKey && hasSendPulseFrom;
   return NextResponse.json({
-    configured: resendReady || mailjetReady,
+    configured: resendReady || sendpulseReady,
     hasResendKey,
     hasEmailFrom,
     fromDomain: domainOf(from),
-    mailjet: {
-      configured: mailjetReady,
-      hasMailjetKeys: hasMailjetKey,
-      hasMailjetEmailFrom: hasMailjetFrom,
-      fromDomain: domainOf(mailjetFrom),
+    sendpulse: {
+      configured: sendpulseReady,
+      hasSendPulseKey,
+      hasSendPulseEmailFrom: hasSendPulseFrom,
+      fromDomain: domainOf(sendpulseFrom),
     },
     needed: [
       ...(!resendReady
@@ -31,13 +34,13 @@ export async function GET() {
             !hasEmailFrom && "EMAIL_FROM in Vercel Production env, on a Resend-verified domain",
           ]
         : []),
-      ...(!mailjetReady
+      ...(!sendpulseReady
         ? [
-            !hasMailjetKey && "MAILJET_API_KEY and MAILJET_SECRET_KEY in Vercel Production env for the email fallback",
-            !hasMailjetFrom && "MAILJET_EMAIL_FROM in Vercel Production env, on a Mailjet-authenticated domain",
+            !hasSendPulseKey && "SENDPULSE_API_KEY (or SENDPULSE_CLIENT_ID and SENDPULSE_CLIENT_SECRET) in Vercel Production env for the email fallback",
+            !hasSendPulseFrom && "SENDPULSE_EMAIL_FROM in Vercel Production env, on a SendPulse-authenticated domain",
           ]
         : []),
-      ...(resendReady && mailjetReady ? [] : ["Redeploy after adding env values"]),
+      ...(resendReady && sendpulseReady ? [] : ["Redeploy after adding env values"]),
     ].filter(Boolean),
   });
 }
