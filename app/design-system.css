@@ -615,3 +615,48 @@ html[data-theme="dark"] .btn-ghost,html[data-theme="dark"] .auth-alt button{bord
 @media(max-width:340px){
   .row,.success-actions,.wc-actions,.receiver-actions{grid-auto-flow:row;grid-auto-columns:1fr}
 }
+
+/* Segmented controls: natural width, equal shares, never stretched long */
+.mode-toggle,.theme-toggle,.seg:not(.auth-tabs),.receiver-assets{
+  display:grid;grid-auto-flow:column;grid-auto-columns:1fr;
+  width:fit-content;max-width:100%;justify-self:start;
+}
+.mode-toggle button,.theme-toggle button,.seg button,.receiver-assets button{
+  width:100%;min-width:0;justify-content:center;text-align:center;
+}
+.wallet-side-foot .mode-toggle,.dev-side-foot .mode-toggle{justify-self:start}
+.settings-group-body .theme-toggle,.settings-group-body .mode-toggle,
+.wallet-options .theme-toggle,.wallet-options .mode-toggle{width:fit-content}
+
+/* PC wallet: full-page fintech layout (Wise/Mercury pattern).
+   Balance verdict across the top, assets left, activity right.
+   No narrow column with empty space beside it. */
+@media(min-width:1024px){
+  .wallet-app:not(.wallet-auth-only) .wallet-main{
+    width:calc(100% - 248px);max-width:1280px;
+    padding:36px 40px 64px;
+  }
+  .wallet-home{
+    display:grid;gap:20px;align-items:start;
+    grid-template-columns:minmax(0,1.25fr) minmax(340px,.9fr);
+  }
+  .wallet-home .wallet-balance-card{grid-column:1/-1;padding:30px 34px}
+  .wallet-home .wallet-balance-card>p{margin-top:22px}
+  .wallet-home .wallet-balance-card h1{font-size:56px}
+  .wallet-home .wallet-actions{max-width:520px;margin-top:24px}
+  .wallet-home .wallet-waiting{grid-column:1/-1;margin-top:0}
+  .wallet-home .wallet-section{
+    margin-top:0;height:100%;
+    background:var(--surface,#fff);border:1px solid var(--line);
+    border-radius:24px;padding:22px 24px;
+  }
+  .wallet-home .wallet-section-head{margin-bottom:6px}
+  .wallet-home .wallet-asset:last-child,
+  .wallet-home .wallet-activity-row:last-child{border-bottom:0}
+  .wallet-panel{max-width:720px}
+  .wallet-activity-panel{max-width:1080px}
+}
+@media(min-width:1600px){
+  .wallet-app:not(.wallet-auth-only) .wallet-main{max-width:1400px}
+}
+html[data-theme="dark"] .wallet-home .wallet-section{background:var(--surface-raised,#1e1e19)}
