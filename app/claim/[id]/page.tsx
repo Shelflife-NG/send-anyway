@@ -93,20 +93,17 @@ export default function ClaimPage() {
   }
 
   async function submitWithFeeHelp(tx: StellarSdk.Transaction) {
-    try {
-      const result: any = await server().submitTransaction(tx);
-      return result.hash as string;
-    } catch (e: any) {
-      const codes = JSON.stringify(e?.response?.data?.extras?.result_codes || "");
-      if (!/tx_insufficient_balance|op_underfunded|tx_bad_auth|insufficient/i.test(codes + (e?.message || ""))) throw e;
-      const res = await fetch("/api/sponsor", {
-        method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "feebump", xdr: tx.toXDR(), network: send.network }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Could not cover the network fee.");
-      return data.hash as string;
-    }
+    // Fee help first, never inner-first: a failed inner try still burns
+    // its fee and sequence, which stranded XLM claims on retry.
+    const res = await fetch("/api/sponsor", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ action: "feebump", xdr: tx.toXDR(), network: send.network }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.hash) return data.hash as string;
+    if (res.status !== 501) throw new Error(data.error || "Claim failed. The money is still waiting safely. Try again in a moment.");
+    const result: any = await server().submitTransaction(tx);
+    return result.hash as string;
   }
 
   async function makeWallet() {
@@ -230,15 +227,18 @@ export default function ClaimPage() {
       });
 
       let account: any = await server().loadAccount(escrow.publicKey());
-      const claimTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
-        .addOperation(StellarSdk.Operation.claimClaimableBalance({ balanceId: send.balanceId }))
-        .setTimeout(120).build();
-      claimTx.sign(escrow);
-      await submitWithFeeHelp(claimTx);
-
-      account = await server().loadAccount(escrow.publicKey());
+      const heldOf = (a: any) => Number(a.balances.find((b: any) =>
+        assetObj().isNative() ? b.asset_type === "native" : b.asset_code === "USDC" && b.asset_issuer === send.issuer)?.balance || 0);
+      if (heldOf(account) < Number(send.amount) - 0.01) {
+        const claimTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
+          .addOperation(StellarSdk.Operation.claimClaimableBalance({ balanceId: send.balanceId }))
+          .setTimeout(120).build();
+        claimTx.sign(escrow);
+        await submitWithFeeHelp(claimTx);
+        account = await server().loadAccount(escrow.publicKey());
+      }
       const payTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
-        .addOperation(StellarSdk.Operation.payment({ destination, asset: assetObj(), amount: String(send.amount) }))
+        .addOperation(StellarSdk.Operation.payment({ destination, asset: assetObj(), amount: String(Math.min(Number(send.amount), heldOf(account))) }))
         .setTimeout(120).build();
       payTx.sign(escrow);
       const hash = await submitWithFeeHelp(payTx);
@@ -251,8 +251,12 @@ export default function ClaimPage() {
       setState("done");
     } catch (e: any) {
       setState("ready");
-      const detail = e?.response?.data?.extras?.result_codes;
-      setMessage(detail ? `Claim failed: ${JSON.stringify(detail)}. The money is still waiting safely.` : e?.message || "Claim failed. The money is still waiting safely.");
+      const codes = JSON.stringify(e?.response?.data?.extras?.result_codes || "");
+      setMessage(/op_does_not_exist/.test(codes)
+        ? "That waiting money could not be found on Stellar anymore. It may already have been claimed or returned. The sender can check Activity."
+        : /tx_bad_seq/.test(codes)
+          ? "Stellar was busy with another step for this money. Wait a few seconds, then try again. The money is still waiting safely."
+          : e?.message && !/tx_failed|op_/.test(e.message) ? e.message : "Claim failed. The money is still waiting safely. Try again in a moment.");
     }
   }
 

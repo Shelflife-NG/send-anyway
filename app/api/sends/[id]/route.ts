@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import {
-  loadStore, saveStore, fireWebhook, horizonFor,
-  ensureEscrowReady, submitWithSponsor, verifyTxOnChain,
+  loadStore, saveStore, fireWebhook,
+  releaseEscrow, plainStellarError, verifyTxOnChain,
 } from "@/lib/stellar";
 import { cancelReminder, sendClaimEmails, emailCredsFor } from "@/lib/email";
 import { decryptSecret, hashValue, verifySenderProof, publicSend, maskedSend } from "@/lib/vault";
@@ -96,30 +96,11 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
         return NextResponse.json({ error: "This send went straight to a wallet address, so it cannot be cancelled early. It returns to you after expiry if unclaimed." }, { status: 400 });
       }
       try {
-        const passphrase = send.network === "mainnet" ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
-        const horizon = horizonFor(send.network);
         const escrow = StellarSdk.Keypair.fromSecret(decryptSecret(send.escrowSecretEnc));
-        const asset = String(send.asset).startsWith("XLM") ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", send.issuer);
-        await ensureEscrowReady(send, escrow);
-        let account: any = await horizon.loadAccount(escrow.publicKey());
-        const held = account.balances.find((b: any) =>
-          asset.isNative() ? b.asset_type === "native" : b.asset_code === "USDC" && b.asset_issuer === send.issuer);
-        if (Number(held?.balance || 0) < Number(send.amount)) {
-          const claimTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
-            .addOperation(StellarSdk.Operation.claimClaimableBalance({ balanceId: send.balanceId }))
-            .setTimeout(120).build();
-          claimTx.sign(escrow);
-          await submitWithSponsor(send, claimTx);
-          account = await horizon.loadAccount(escrow.publicKey());
-        }
-        const payTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
-          .addOperation(StellarSdk.Operation.payment({ destination: send.sender, asset, amount: String(send.amount) }))
-          .setTimeout(120).build();
-        payTx.sign(escrow);
-        send.claimTx = await submitWithSponsor(send, payTx);
+        send.claimTx = await releaseEscrow(send, escrow, send.sender);
       } catch (e: any) {
-        const detail = e?.response?.data?.extras?.result_codes;
-        return NextResponse.json({ error: detail ? `Cancel failed: ${JSON.stringify(detail)}` : e?.message || "Cancel failed" }, { status: 400 });
+        console.error(`[Anyway cancel] failed send=${send.id}: ${JSON.stringify(e?.response?.data?.extras?.result_codes || e?.message || e)}`);
+        return NextResponse.json({ error: plainStellarError(e, "Cancel failed. The money is still waiting safely. Try again in a moment.") }, { status: 400 });
       }
       send.status = "cancelled";
       await recordActivity({

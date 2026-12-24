@@ -279,23 +279,81 @@ export async function ensureEscrowReady(send: Send, escrow: StellarSdk.Keypair) 
   await horizon.submitTransaction(tx);
 }
 
-// Submit, fee-bumping with the sponsor when the inner account cannot pay.
+// Submit fee-bumped by the sponsor first, never inner-first. Submitting
+// the inner transaction first burns its fee and sequence even when the
+// operation fails (an XLM escrow holding exactly the send amount cannot
+// pay amount plus fee), so the fee bump then fails on sequence and every
+// retry hits a claimable balance that no longer exists.
 export async function submitWithSponsor(send: Send, tx: StellarSdk.Transaction) {
   const horizon = horizonFor(send.network);
-  try {
+  const sponsor = await sponsorKeysFor(send.network);
+  if (!sponsor) {
     const result: any = await horizon.submitTransaction(tx);
     return result.hash as string;
-  } catch (e: any) {
-    const codes = JSON.stringify(e?.response?.data?.extras?.result_codes || "");
-    if (!/tx_insufficient_balance|op_underfunded|tx_bad_auth|insufficient/i.test(codes + (e?.message || ""))) throw e;
-    const sponsor = await sponsorKeysFor(send.network);
-    if (!sponsor) throw e;
-    const passphrase = send.network === "mainnet" ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
-    const bump = StellarSdk.TransactionBuilder.buildFeeBumpTransaction(sponsor, "100000", tx, passphrase);
-    bump.sign(sponsor);
-    const result: any = await horizon.submitTransaction(bump);
-    return result.hash as string;
   }
+  const passphrase = send.network === "mainnet" ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
+  const bump = StellarSdk.TransactionBuilder.buildFeeBumpTransaction(sponsor, "100000", tx, passphrase);
+  bump.sign(sponsor);
+  const result: any = await horizon.submitTransaction(bump);
+  return result.hash as string;
+}
+
+// Plain words for a Stellar failure, never raw result codes to the user.
+export function plainStellarError(e: any, fallback: string) {
+  const codes = JSON.stringify(e?.response?.data?.extras?.result_codes || "");
+  if (/op_does_not_exist/.test(codes)) return "That waiting money could not be found on Stellar anymore. It may already have been claimed or returned. The sender can check Activity.";
+  if (/op_cannot_claim/.test(codes)) return "This money cannot be claimed yet, or the claim time has passed. The money is still waiting safely.";
+  if (/op_no_trust|op_no_destination/.test(codes)) return "That wallet cannot receive this money yet. Tap Make ready to receive dollars first, then claim again. The money is still waiting safely.";
+  if (/underfunded|insufficient/.test(codes)) return "There is not enough balance to finish this right now. The money is still waiting safely. Try again in a moment.";
+  if (/tx_bad_seq/.test(codes)) return "Stellar was busy with another step for this money. Wait a few seconds, then try again. The money is still waiting safely.";
+  return e?.message && !/result_codes|tx_failed|op_/.test(e.message) ? e.message : fallback;
+}
+
+// Release waiting money from its escrow account to a destination. Safe to
+// retry: a balance already claimed into escrow is paid out, not claimed
+// again, and fee dust burned by an older failed try is topped back up by
+// the sponsor so the receiver still gets the full amount.
+export async function releaseEscrow(send: Send, escrow: StellarSdk.Keypair, destination: string) {
+  const passphrase = send.network === "mainnet" ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
+  const horizon = horizonFor(send.network);
+  const asset = String(send.asset).startsWith("XLM") ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", send.issuer);
+  await ensureEscrowReady(send, escrow);
+  const heldOf = (account: any) => Number(account.balances.find((b: any) =>
+    asset.isNative() ? b.asset_type === "native" : b.asset_code === "USDC" && b.asset_issuer === send.issuer)?.balance || 0);
+  let account: any = await horizon.loadAccount(escrow.publicKey());
+  if (heldOf(account) < Number(send.amount) && send.balanceId) {
+    let waiting = true;
+    try { await horizon.claimableBalances().claimableBalance(send.balanceId).call(); }
+    catch (e: any) { if (e?.response?.status === 404) waiting = false; }
+    if (waiting) {
+      const claimTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
+        .addOperation(StellarSdk.Operation.claimClaimableBalance({ balanceId: send.balanceId }))
+        .setTimeout(120).build();
+      claimTx.sign(escrow);
+      await submitWithSponsor(send, claimTx);
+      account = await horizon.loadAccount(escrow.publicKey());
+    }
+  }
+  const held = heldOf(account);
+  if (held < Number(send.amount)) {
+    const short = Number(send.amount) - held;
+    const sponsor = asset.isNative() && held > 0 && short <= 0.01 ? await sponsorKeysFor(send.network) : null;
+    if (!sponsor) {
+      throw new Error("The waiting money could not be gathered for this claim. The money is still waiting safely. Try again, or ask the sender to check Activity.");
+    }
+    const sponsorAccount = await horizon.loadAccount(sponsor.publicKey());
+    const topUp = new StellarSdk.TransactionBuilder(sponsorAccount, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
+      .addOperation(StellarSdk.Operation.payment({ destination: escrow.publicKey(), asset, amount: (short + 0.001).toFixed(7) }))
+      .setTimeout(120).build();
+    topUp.sign(sponsor);
+    await horizon.submitTransaction(topUp);
+    account = await horizon.loadAccount(escrow.publicKey());
+  }
+  const payTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
+    .addOperation(StellarSdk.Operation.payment({ destination, asset, amount: String(send.amount) }))
+    .setTimeout(120).build();
+  payTx.sign(escrow);
+  return submitWithSponsor(send, payTx);
 }
 
 // Verify a recorded send really happened on Stellar as described, so nobody

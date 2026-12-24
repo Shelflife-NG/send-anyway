@@ -3,7 +3,7 @@ import crypto from "crypto";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import {
   loadStore, saveStore, fireWebhook, horizonFor,
-  ensureEscrowReady, submitWithSponsor,
+  releaseEscrow, plainStellarError,
 } from "@/lib/stellar";
 import { decryptSecret, hashValue } from "@/lib/vault";
 import { emailCredsFor, sendOtpEmail, cancelReminder } from "@/lib/email";
@@ -95,7 +95,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "This money was sent straight to a wallet address. Claim it from that wallet instead." }, { status: 400 });
     }
     try {
-      const passphrase = send.network === "mainnet" ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
       const horizon = horizonFor(send.network);
       const escrow = StellarSdk.Keypair.fromSecret(decryptSecret(send.escrowSecretEnc));
       const asset = String(send.asset).startsWith("XLM") ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", send.issuer);
@@ -115,26 +114,7 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // Fresh escrow accounts do not exist yet. Sponsor account plus
-      // trustline automatically so the first claim try works.
-      await ensureEscrowReady(send, escrow);
-
-      let account: any = await horizon.loadAccount(escrow.publicKey());
-      const held = account.balances.find((b: any) =>
-        asset.isNative() ? b.asset_type === "native" : b.asset_code === "USDC" && b.asset_issuer === send.issuer);
-      if (Number(held?.balance || 0) < Number(send.amount)) {
-        const claimTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
-          .addOperation(StellarSdk.Operation.claimClaimableBalance({ balanceId: send.balanceId }))
-          .setTimeout(120).build();
-        claimTx.sign(escrow);
-        await submitWithSponsor(send, claimTx);
-        account = await horizon.loadAccount(escrow.publicKey());
-      }
-      const payTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
-        .addOperation(StellarSdk.Operation.payment({ destination, asset, amount: String(send.amount) }))
-        .setTimeout(120).build();
-      payTx.sign(escrow);
-      const hash = await submitWithSponsor(send, payTx);
+      const hash = await releaseEscrow(send, escrow, destination);
 
       send.status = "claimed";
       send.claimTx = hash;
@@ -152,9 +132,9 @@ export async function POST(req: NextRequest) {
       await fireWebhook("send.claimed", send);
       return NextResponse.json({ ok: true, hash, destination });
     } catch (e: any) {
-      const detail = e?.response?.data?.extras?.result_codes;
+      console.error(`[Anyway claim] execute failed send=${send.id}: ${JSON.stringify(e?.response?.data?.extras?.result_codes || e?.message || e)}`);
       return NextResponse.json({
-        error: detail ? `Claim failed: ${JSON.stringify(detail)}. The money is still waiting safely.` : e?.message || "Claim failed. Money still waiting safely.",
+        error: plainStellarError(e, "Claim failed. The money is still waiting safely. Try again in a moment."),
       }, { status: 400 });
     }
   }
