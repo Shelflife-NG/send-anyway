@@ -46,7 +46,13 @@ async function resend(creds: EmailCreds, path: string, body: any, idempotencyKey
     signal: AbortSignal.timeout(10000),
   });
   const data: any = await res.json().catch(() => ({}));
-  if (!res.ok || !data.id) throw new Error(`Resend rejected the send (${res.status}): ${data.message || data.name || "check RESEND_API_KEY, EMAIL_FROM domain verification in Resend, and that the domain DNS records are verified"}`);
+  if (!res.ok || !data.id) {
+    const err: any = new Error(res.status === 429
+      ? "Email limit reached for today. The claim link still works; copy it and send it to the receiver yourself, or wait for the daily reset."
+      : `Resend rejected the send (${res.status}): ${data.message || data.name || "check RESEND_API_KEY, EMAIL_FROM domain verification in Resend, and that the domain DNS records are verified"}`);
+    err.emailLimit = res.status === 429 || /quota/i.test(String(data.name || ""));
+    throw err;
+  }
   return data.id as string;
 }
 
@@ -97,7 +103,7 @@ export async function sendClaimEmails(send: Send, claimUrl: string, creds: Email
     };
   } catch (e: any) {
     console.error("[Anyway email]", e?.message || e);
-    return { emailStatus: "failed" as const, emailError: String(e?.message || "Email failed") };
+    return { emailStatus: e?.emailLimit ? "limit" as const : "failed" as const, emailError: String(e?.message || "Email failed") };
   }
 }
 
@@ -160,7 +166,7 @@ export async function sendOtpEmail(send: Send, code: string, creds: EmailCreds) 
   });
   if (!res.ok) {
     const data: any = await res.json().catch(() => ({}));
-    throw new Error(`Resend rejected the code email (${res.status}): ${data.message || "check the API key and that the EMAIL_FROM domain is verified in Resend"}`);
+    throw new Error(res.status === 429 ? "Email limit reached for today. Wait for the daily reset, then ask for a new code." : `Resend rejected the code email (${res.status}): ${data.message || "check the API key and that the EMAIL_FROM domain is verified in Resend"}`);
   }
 }
 
@@ -181,6 +187,6 @@ export async function sendSigninCodeEmail(email: string, code: string) {
   });
   if (!res.ok) {
     const data: any = await res.json().catch(() => ({}));
-    throw new Error(`Resend rejected the sign-in code email (${res.status}): ${data.message || "check the API key and that the EMAIL_FROM domain is verified in Resend"}`);
+    throw new Error(res.status === 429 ? "Email limit reached for today. Wait for the daily reset, then ask for a new code." : `Resend rejected the sign-in code email (${res.status}): ${data.message || "check the API key and that the EMAIL_FROM domain is verified in Resend"}`);
   }
 }

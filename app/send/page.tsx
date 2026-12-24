@@ -152,7 +152,9 @@ function SendInner() {
         ? "Sent. Money landed in their wallet."
         : recorded?.send?.emailStatus === "sent"
           ? `Sent. Claim email is on its way to ${contact}.`
-          : "Sent on Stellar, but the claim email did not go through. Copy the claim link below and share it yourself. Do not send again.");
+          : recorded?.send?.emailStatus === "limit"
+            ? `Sent. Email limit reached today, so we could not email ${contact}. Copy the claim link below and send it to them yourself. Do not send the money again.`
+            : "Sent on Stellar, but the claim email did not go through. Copy the claim link below and send it to them yourself. Do not send again.");
       setResult({ send: recorded?.send || send, reason: ready ? "Landed." : "Waiting safely.", claimLink, emailConfigured: recorded?.emailConfigured });
       await refresh();
     } catch (e: any) {
