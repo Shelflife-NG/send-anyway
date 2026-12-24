@@ -137,6 +137,7 @@ export function walletConnectError(error: any, walletName = "That wallet", mode:
   if (/origin|allowlist|unauthorized|forbidden|403|project id|projectId/i.test(message)) {
     return "This site is blocked from connecting to that wallet. Try another wallet, or reconnect after the site setup is fixed.";
   }
+  if (/nothing was sent/i.test(message)) return message;
   if (/timed out|timeout|expired/i.test(message)) {
     return `${walletName} did not approve in time. Open the wallet, check the connection request, then try again.`;
   }
@@ -203,7 +204,29 @@ export function walletDeepLink(native: string, uri: string) {
   return `${base}wc?uri=${encodeURIComponent(uri)}`;
 }
 
-export type SignStage = "opening" | "waiting" | "approved";
+export type SignStage = "opening" | "waiting" | "returned" | "approved";
+
+function withSignTimeout<T>(work: Promise<T>, name: string): Promise<T> {
+  return Promise.race([
+    work,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`${name} did not approve in time. Nothing was sent. Open the wallet, check the request, then try again.`)), 175000)),
+  ]);
+}
+
+async function verifySignedXdr(signed: string, passphrase: string, address: string, name: string) {
+  const StellarSdk = await import("@stellar/stellar-sdk");
+  let tx: any;
+  try { tx = StellarSdk.TransactionBuilder.fromXDR(signed, passphrase); }
+  catch { throw new Error(`${name} returned something we cannot read. Nothing was sent. Try again.`); }
+  const inner = tx.innerTransaction || tx;
+  const hash = inner.hash();
+  const keys = StellarSdk.Keypair.fromPublicKey(address);
+  const ok = (inner.signatures || []).some((sig: any) => {
+    const signature = typeof sig.signature === "function" ? sig.signature() : sig.signature;
+    try { return Boolean(signature) && keys.verify(hash, signature); } catch { return false; }
+  });
+  if (!ok) throw new Error(`${name} approved with a different wallet or network. Nothing was sent. Check the wallet account and Test/Live mode, then try again.`);
+}
 
 function rememberWalletDeepLink(native = "", universal = "") {
   const href = (native || universal).replace(/\/wc\/?$/, "");
@@ -211,7 +234,7 @@ function rememberWalletDeepLink(native = "", universal = "") {
   else localStorage.removeItem("WALLETCONNECT_DEEPLINK_CHOICE");
 }
 
-export async function signWithWallet(
+async function signWithWalletInner(
   kind: WalletKind,
   xdr: string,
   passphrase: string,
@@ -260,6 +283,7 @@ export async function signWithWallet(
     return result;
   }
   if (kind === "lobstr") {
+    if (mode === "test") throw new Error("LOBSTR works with real money only. Switch Anyway to Live, or use Varial, Scopuly, or the Anyway wallet for Test.");
     const api = await import("@lobstrco/signer-extension-api");
     if (!(await api.isConnected())) throw new Error("LOBSTR is not connected in this browser. Open the LOBSTR extension, connect your app, then try again.");
     const current = await api.getPublicKey();
@@ -295,6 +319,9 @@ export async function signWithWallet(
       localStorage.getItem("sa-wc-universal") || session.peer?.metadata?.redirect?.universal || "",
     );
     sessionStorage.setItem("anyway-pending-approval", JSON.stringify({ at: Date.now(), wallet: cleanWalletName(localStorage.getItem("sa-wc-wallet-name")) }));
+    const onReturn = () => { if (document.visibilityState === "visible") onStage?.("returned"); };
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("focus", onReturn);
     onStage?.("waiting");
     const request = client.request({
       topic,
@@ -314,6 +341,8 @@ export async function signWithWallet(
     } catch (error) {
       throw new Error(walletConnectError(error, localStorage.getItem("sa-wc-wallet-name") || "Your wallet", mode));
     } finally {
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
       sessionStorage.removeItem("anyway-pending-approval");
     }
     const signed = String(result?.signedXDR || result?.signedTxXdr || result?.xdr || result);
@@ -322,6 +351,24 @@ export async function signWithWallet(
     return signed;
   }
   throw new Error("This connection cannot approve sends. Connect Varial, xBull, LOBSTR, or a mobile wallet.");
+}
+
+export async function signWithWallet(
+  kind: WalletKind,
+  xdr: string,
+  passphrase: string,
+  address: string,
+  mode: Mode,
+  onStage?: (stage: SignStage) => void,
+) {
+  const name = kind === "walletconnect" ? cleanWalletName(typeof localStorage !== "undefined" ? localStorage.getItem("sa-wc-wallet-name") : "") : walletName[kind];
+  const signed = await withSignTimeout(
+    signWithWalletInner(kind, xdr, passphrase, address, mode, (stage) => { if (stage !== "approved") onStage?.(stage); }),
+    name,
+  );
+  await verifySignedXdr(signed, passphrase, address, name);
+  onStage?.("approved");
+  return signed;
 }
 
 type WalletOption = {
@@ -503,7 +550,10 @@ export function WalletPicker({
   function choose(option: WalletOption) {
     if (option.kind === "varial") run(option.kind, () => connectVarial(mode));
     if (option.kind === "xbull") run(option.kind, connectXBull);
-    if (option.kind === "lobstr") run(option.kind, connectLobstr);
+    if (option.kind === "lobstr") {
+      if (mode === "test") { setError("LOBSTR works with real money only. Switch to Live, or use Varial, Scopuly, or the Anyway wallet for Test."); return; }
+      run(option.kind, connectLobstr);
+    }
     if (option.kind === "walletconnect") walletConnect();
   }
 

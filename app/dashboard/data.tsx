@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { money, short, signWithWallet, useMode, useWallet } from "../wallet";
-import { cachedOwnerToken, ensureOwnerToken } from "../owner-session";
+import { cachedOwnerToken } from "../owner-session";
+import { useToast } from "../toast";
 import * as StellarSdk from "@stellar/stellar-sdk";
 
 export { money, short };
@@ -20,11 +21,8 @@ export function useSends() {
   const [emailConfigured, setEmailConfigured] = useState(false);
   async function refresh() {
     let token = wallet ? cachedOwnerToken(wallet) : "";
-    // Developer pages ask for one approval so full details can show.
-    // Wallet pages stay masked until that approval exists.
-    if (wallet && !token && typeof window !== "undefined" && window.location.pathname.startsWith("/developers")) {
-      token = await ensureOwnerToken(wallet, kind, mode).catch(() => "");
-    }
+    // Never pop a signing request just for opening a page. Full details
+    // load after the owner approves once from a button they tapped.
     const url = wallet ? `/api/sends?sender=${wallet}` : "/api/sends";
     const res = await fetch(url, { headers: token ? { "x-anyway-owner-token": token } : {} });
     const data = await res.json().catch(() => ({}));
@@ -38,7 +36,8 @@ export function useSends() {
 }
 
 export function SendsTable({ rows }: { rows: any[] }) {
-  const { wallet, kind } = useWallet();
+  const toast = useToast();
+  const { wallet, kind, displayName } = useWallet();
   const { mode } = useMode();
   const [sel, setSel] = useState<any>(null);
   const [copied, setCopied] = useState("");
@@ -64,7 +63,7 @@ export function SendsTable({ rows }: { rows: any[] }) {
         .addOperation(StellarSdk.Operation.claimClaimableBalance({ balanceId: sel.balanceId }))
         .setTimeout(180)
         .build();
-      const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, live ? "live" : "test");
+      const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, live ? "live" : "test", (next) => { if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); if (next === "returned") toast("Welcome back. Checking wallet approval.", "info"); });
       const result: any = await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signed, passphrase));
       const saved = await fetch(`/api/sends/${sel.id}`, {
         method: "POST",
@@ -89,7 +88,7 @@ export function SendsTable({ rows }: { rows: any[] }) {
       const proof = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
         .addOperation(StellarSdk.Operation.manageData({ name: "sa-action", value: `${action}:${sel.id}` }))
         .setTimeout(180).build();
-      const proofXdr = await signWithWallet(kind, proof.toXDR(), passphrase, wallet, live ? "live" : "test");
+      const proofXdr = await signWithWallet(kind, proof.toXDR(), passphrase, wallet, live ? "live" : "test", (next) => { if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); if (next === "returned") toast("Welcome back. Checking wallet approval.", "info"); });
       const data = await fetch(`/api/sends/${sel.id}`, {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ action, email: editEmail, proofXdr }),

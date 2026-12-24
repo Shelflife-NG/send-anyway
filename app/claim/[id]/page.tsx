@@ -50,6 +50,11 @@ export default function ClaimPage() {
   }, [id]);
 
   const mainnet = send?.network === "mainnet";
+  useEffect(() => {
+    if (!send) return;
+    localStorage.setItem("sa-mode", mainnet ? "live" : "test");
+    window.dispatchEvent(new Event("sa-mode"));
+  }, [send, mainnet]);
   const passphrase = mainnet ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
   const server = () => new StellarSdk.Horizon.Server(mainnet ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
   const assetObj = () => String(send.asset || "").startsWith("XLM") ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", send.issuer);
@@ -126,7 +131,7 @@ export default function ClaimPage() {
       } else if (choice === "connect") {
         if (!wallet) throw new Error("Connect your wallet first, then claim.");
         destination = wallet;
-        sign = (xdr: string) => signWithWallet(kind, xdr, passphrase, wallet, mainnet ? "live" : "test", (next) => { if (next === "waiting") toast("Approve in your wallet, then come back here.", "info"); });
+        sign = (xdr: string) => signWithWallet(kind, xdr, passphrase, wallet, mainnet ? "live" : "test", (next) => { if (next === "waiting") toast("Approve in your wallet, then come back here.", "info"); if (next === "returned") toast("Welcome back. Checking wallet approval.", "info"); });
       } else {
         destination = paste.trim();
         if (!/^G[A-Z2-7]{55}$/.test(destination)) throw new Error("Paste a valid wallet address starting with G.");

@@ -28,7 +28,7 @@ export default function Landing() {
         <section className="hero">
           <div className="wrap hero-in">
             <div>
-              <h1>Pay anyone.<br />Ready or not.</h1>
+              <h1>Send money by email, even if they are not on Stellar.</h1>
               <p className="hero-sub">Send dollars to an email or wallet. No setup needed first. They claim with a link, or it returns to you.</p>
               <div className="hero-cta">
                 <Link href="/wallet" className="btn btn-dark">Open wallet</Link>

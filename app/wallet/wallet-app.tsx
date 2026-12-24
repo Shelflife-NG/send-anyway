@@ -123,8 +123,8 @@ export default function WalletApp() {
       if (!res.ok) throw new Error(data.error);
       if (!data.ready) {
         const signed = await signWithWallet(kind, data.xdr, live ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET, wallet, mode, (next) => {
-          setStage(next === "approved" ? "sending" : next);
-          setStageMessage(next === "waiting" ? `Approve in ${displayName}, then come back here.` : next === "approved" ? "Approved. Finishing setup." : "Opening your wallet.");
+          setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next);
+          setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve in ${displayName}, then come back here.` : next === "approved" ? "Approved. Finishing setup." : "Opening your wallet.");
           if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info");
         });
         const sub = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit", xdr: signed, network: live ? "mainnet" : "testnet" }) });
@@ -170,7 +170,7 @@ export default function WalletApp() {
         ],
       }));
       const tx = builder.setTimeout(180).build();
-      const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next); setStageMessage(next === "waiting" ? `Approve ${amount} ${asset} in ${displayName}.` : next === "approved" ? "Approved. Sending now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
+      const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve ${amount} ${asset} in ${displayName}.` : next === "approved" ? "Approved. Sending now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
       setStage("sending"); setStageMessage("Your approval is in. Sending on Stellar.");
       const result: any = await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signed, passphrase));
       let balanceId: string | undefined;
@@ -246,7 +246,7 @@ export default function WalletApp() {
           destAsset: make(quote.to), destMin: least, path,
         }))
         .setTimeout(180).build();
-      const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next); setStageMessage(next === "waiting" ? `Approve the swap in ${displayName}.` : next === "approved" ? "Approved. Swapping now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
+      const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve the swap in ${displayName}.` : next === "approved" ? "Approved. Swapping now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
       setStage("sending"); setStageMessage("Your approval is in. Swapping on Stellar.");
       await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signed, passphrase));
       setSwapQuote(null);

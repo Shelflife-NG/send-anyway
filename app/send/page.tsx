@@ -120,7 +120,7 @@ function SendInner() {
         }));
       }
       const tx = builder.setTimeout(180).build();
-      const signedXdr = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next); setStageMessage(next === "waiting" ? `Approve ${amount} ${asset} in ${displayName}.` : next === "approved" ? "Approved. Sending now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
+      const signedXdr = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve ${amount} ${asset} in ${displayName}.` : next === "approved" ? "Approved. Sending now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
       setStage("sending"); setStageMessage("Your approval is in. Sending on Stellar.");
       const result: any = await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signedXdr, passphrase));
       let balanceId: string | undefined;
@@ -173,7 +173,7 @@ function SendInner() {
           .addOperation(StellarSdk.Operation.changeTrust({ asset: new StellarSdk.Asset("USDC", issuer) }))
           .setTimeout(180)
           .build();
-        const signed = await signWithWallet(kind, trustTx.toXDR(), StellarSdk.Networks.TESTNET, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next); setStageMessage(next === "waiting" ? `Approve wallet setup in ${displayName}.` : ""); });
+        const signed = await signWithWallet(kind, trustTx.toXDR(), StellarSdk.Networks.TESTNET, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve wallet setup in ${displayName}.` : ""); });
         await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signed, StellarSdk.Networks.TESTNET));
       }
       const res = await fetch("/api/test-funds", {

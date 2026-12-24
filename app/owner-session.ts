@@ -1,6 +1,6 @@
 "use client";
 import * as StellarSdk from "@stellar/stellar-sdk";
-import { signWithWallet, type Mode, type WalletKind } from "./wallet";
+import { signWithWallet, type Mode, type SignStage, type WalletKind } from "./wallet";
 
 // One wallet approval mints a 12-hour owner session, cached on this device,
 // so developer pages can read your own keys, config and sends in full.
@@ -15,7 +15,7 @@ export function cachedOwnerToken(wallet: string) {
   return "";
 }
 
-export async function ensureOwnerToken(wallet: string, kind: WalletKind, mode: Mode) {
+export async function ensureOwnerToken(wallet: string, kind: WalletKind, mode: Mode, onStage?: (stage: SignStage) => void) {
   const cached = cachedOwnerToken(wallet);
   if (cached) return cached;
   const passphrase = mode === "live" ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
@@ -26,7 +26,7 @@ export async function ensureOwnerToken(wallet: string, kind: WalletKind, mode: M
     .addOperation(StellarSdk.Operation.manageData({ name: "anyway-owner-session", value: String(Date.now()) }))
     .setTimeout(180)
     .build();
-  const proofXdr = await signWithWallet(kind, proof.toXDR(), passphrase, wallet, mode);
+  const proofXdr = await signWithWallet(kind, proof.toXDR(), passphrase, wallet, mode, onStage);
   const res = await fetch("/api/owner-session", {
     method: "POST",
     headers: { "content-type": "application/json" },

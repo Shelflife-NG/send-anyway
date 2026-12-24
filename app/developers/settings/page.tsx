@@ -19,9 +19,13 @@ export default function SettingsPage() {
   const [webhookSecret, setWebhookSecret] = useState("");
   const [busy, setBusy] = useState(false);
 
-  async function refresh() {
+  const [needsApproval, setNeedsApproval] = useState(false);
+  async function refresh(approve = false) {
     if (!wallet) { setConfig(null); return; }
-    const token = await ensureOwnerToken(wallet, kind, mode).catch(() => "");
+    const token = approve
+      ? await ensureOwnerToken(wallet, kind, mode, (next) => { if (next === "waiting") toast("Approve in your wallet, then come back here.", "info"); if (next === "returned") toast("Welcome back. Checking wallet approval.", "info"); }).catch(() => "")
+      : cachedOwnerToken(wallet);
+    setNeedsApproval(!token);
     const data = await fetch("/api/dev-config", { headers: token ? { "x-anyway-owner-token": token } : {} }).then((r) => r.json()).catch(() => ({}));
     setConfig(data.config || null);
     setEmailFrom(data.config?.emailFrom || "");
@@ -35,7 +39,7 @@ export default function SettingsPage() {
     try {
       const live = mode === "live";
       if (!cachedOwnerToken(wallet)) toast(`Approve in ${displayName} to save your settings.`, "info");
-      const token = await ensureOwnerToken(wallet, kind, mode);
+      const token = await ensureOwnerToken(wallet, kind, mode, (next) => { if (next === "waiting") toast("Approve in your wallet, then come back here.", "info"); if (next === "returned") toast("Welcome back. Checking wallet approval.", "info"); });
       const res = await fetch("/api/dev-config", {
         method: "POST",
         headers: { "content-type": "application/json", "x-anyway-owner-token": token },
@@ -68,6 +72,7 @@ export default function SettingsPage() {
           <p className="muted">Connect your wallet first. <Link href="/wallet" className="btn-link">Open wallet</Link></p>
         ) : (
           <div className="dev-config-form">
+            {needsApproval && <p className="muted">Approve once in your wallet to load your saved settings. <button type="button" className="btn-link" onClick={() => refresh(true)}>Approve and load settings</button></p>}
             <label htmlFor="email-from">Email from <span>Your verified Resend domain address. Claim emails to your users send from here.</span></label>
             <input id="email-from" className="input" value={emailFrom} onChange={(e) => setEmailFrom(e.target.value)} placeholder="claims@yourapp.com" autoComplete="off" />
             <label htmlFor="resend-key">Resend API key <span>{savedNote(Boolean(config?.hasResendKey))}</span></label>

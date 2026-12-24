@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useWallet, useMode } from "../../wallet";
-import { ensureOwnerToken } from "../../owner-session";
+import { ensureOwnerToken, cachedOwnerToken } from "../../owner-session";
 import { useToast } from "../../toast";
 
 export default function ApiKeysPage() {
@@ -14,9 +14,13 @@ export default function ApiKeysPage() {
   const [name, setName] = useState("Production");
   const [busy, setBusy] = useState(false);
 
-  async function refresh() {
+  const [needsApproval, setNeedsApproval] = useState(false);
+  async function refresh(approve = false) {
     if (!wallet) { setKeys([]); return; }
-    const token = await ensureOwnerToken(wallet, kind, mode).catch(() => "");
+    const token = approve
+      ? await ensureOwnerToken(wallet, kind, mode, (next) => { if (next === "waiting") toast("Approve in your wallet, then come back here.", "info"); if (next === "returned") toast("Welcome back. Checking wallet approval.", "info"); }).catch(() => "")
+      : cachedOwnerToken(wallet);
+    setNeedsApproval(!token);
     const data = await fetch("/api/keys", { headers: token ? { "x-anyway-owner-token": token } : {} }).then((r) => r.json()).catch(() => ({ keys: [] }));
     setKeys(data.keys || []);
   }
@@ -26,7 +30,7 @@ export default function ApiKeysPage() {
     if (!wallet || busy) return;
     setBusy(true);
     try {
-      const token = await ensureOwnerToken(wallet, kind, mode);
+      const token = await ensureOwnerToken(wallet, kind, mode, (next) => { if (next === "waiting") toast("Approve in your wallet, then come back here.", "info"); if (next === "returned") toast("Welcome back. Checking wallet approval.", "info"); });
       const res = await fetch("/api/keys", { method: "POST", headers: { "content-type": "application/json", "x-anyway-owner-token": token }, body: JSON.stringify({ name }) });
       const data = await res.json();
       if (!res.ok || !data.secret) throw new Error(data.error || "Could not create the key.");
@@ -38,7 +42,7 @@ export default function ApiKeysPage() {
   }
 
   async function revoke(id: string) {
-    const token = await ensureOwnerToken(wallet, kind, mode).catch(() => "");
+    const token = await ensureOwnerToken(wallet, kind, mode, (next) => { if (next === "waiting") toast("Approve in your wallet, then come back here.", "info"); if (next === "returned") toast("Welcome back. Checking wallet approval.", "info"); }).catch(() => "");
     const res = await fetch("/api/keys", { method: "POST", headers: { "content-type": "application/json", ...(token ? { "x-anyway-owner-token": token } : {}) }, body: JSON.stringify({ action: "revoke", id }) });
     if (!res.ok) { const data = await res.json().catch(() => ({})); toast(data.error || "Could not revoke that key.", "err"); return; }
     toast("Key revoked.", "ok");
@@ -72,7 +76,8 @@ export default function ApiKeysPage() {
               </div>
             )}
             <div className="keys-list-head"><h2>Your keys</h2></div>
-            {keys.length === 0 && <p className="muted keys-empty">No keys yet. Create one above.</p>}
+            {needsApproval && <p className="muted keys-empty">Approve once in your wallet to see your keys. <button type="button" className="btn-link" onClick={() => refresh(true)}>Approve and show keys</button></p>}
+            {keys.length === 0 && !needsApproval && <p className="muted keys-empty">No keys yet. Create one above.</p>}
             {keys.map((key) => (
               <div key={key.id} className="history-row">
                 <div><b>{key.name}</b><span>{key.prefix}… · {key.revokedAt ? "revoked" : "active"}</span></div>
