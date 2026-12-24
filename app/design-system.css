@@ -728,3 +728,13 @@ html[data-theme="dark"] .cta-band .btn-ghost{background:rgba(255,255,255,.65);co
 .disclose-body small{color:var(--text-muted,var(--body));line-height:1.5}
 html[data-theme="dark"] .site-nav .btn,html[data-theme="dark"] .hero-cta .btn,html[data-theme="dark"] .cta-band .btn{background:#171400;border-color:#171400;color:#fff}
 html[data-theme="dark"] .site-nav .btn:hover,html[data-theme="dark"] .hero-cta .btn:hover,html[data-theme="dark"] .cta-band .btn:hover{background:#2a2400;border-color:#2a2400}
+
+/* Status banner: clean fintech card, colour only in the icon chip. */
+.flow-status{border-radius:18px;padding:16px;background:var(--surface-raised,var(--surface));box-shadow:0 8px 24px rgba(23,20,0,.06)}
+.flow-status b{font-size:16px;letter-spacing:-.01em}
+.flow-done{border-color:var(--line);background:var(--surface-raised,var(--surface))}
+.flow-done .flow-status-icon{background:var(--green-bg);color:var(--green)}
+.flow-warning{border-color:var(--line);background:var(--surface-raised,var(--surface))}
+.flow-warning .flow-status-icon{background:var(--amber-bg);color:var(--amber)}
+.flow-failed{border-color:var(--line);background:var(--surface-raised,var(--surface))}
+.flow-failed .flow-status-icon{background:var(--red-bg);color:var(--red)}
