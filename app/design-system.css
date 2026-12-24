@@ -766,3 +766,44 @@ html[data-theme="dark"] .demo-lead{color:var(--text-muted)}
   .demo{padding:52px 0}
   .demo-in{grid-template-columns:1fr;gap:28px}
 }
+
+/* Drawers and sheets: nothing inside may push past the page edge.
+   The activity drawer bottom panel (email fix, resend, cancel, note)
+   overflowed because long button labels were nowrap in a two-column
+   row inside a 440px drawer. Actions stack full width instead. */
+.drawer{
+  width:min(440px,100dvw);max-width:100dvw;height:100dvh;
+  overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;
+  padding-bottom:calc(34px + env(safe-area-inset-bottom));
+}
+.drawer>*{max-width:100%;min-width:0}
+.drawer h2,.drawer p,.drawer li,.drawer dd,.drawer dt,
+.drawer .note-box,.drawer .err{overflow-wrap:anywhere}
+.drawer-amount{white-space:normal;overflow-wrap:anywhere;font-size:clamp(34px,10vw,48px)}
+.drawer .kv{grid-template-columns:92px minmax(0,1fr)}
+.drawer .kv dd{min-width:0}
+.drawer .input{width:100%;max-width:100%;min-width:0}
+.drawer .claim-panel{min-width:0}
+.drawer .claim-panel .row{grid-auto-flow:row;grid-auto-columns:1fr}
+.drawer .btn,.drawer .btn-ghost{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.drawer .note-box{max-width:100%;line-height:1.5}
+.drawer .timeline b,.drawer .timeline span{overflow-wrap:anywhere}
+@media(max-width:760px){
+  .drawer{padding:28px 20px calc(28px + env(safe-area-inset-bottom))}
+  .drawer .kv{grid-template-columns:80px minmax(0,1fr);gap:10px 12px}
+}
+/* Same containment for every other drawer, modal and sheet */
+.mobile-drawer{max-width:100dvw;overflow-x:hidden}
+.mobile-drawer>*{max-width:100%;min-width:0}
+.mobile-drawer nav button,.mobile-drawer nav a,.drawer-links a{overflow-wrap:anywhere}
+.modal{width:min(500px,calc(100dvw - 24px));max-width:calc(100dvw - 24px);overflow-x:hidden}
+.modal>*{max-width:100%;min-width:0}
+.wc-modal{max-width:100%;overflow-x:hidden}
+.wc-modal>*{max-width:100%;min-width:0}
+.approval-sheet{max-width:calc(100dvw - 28px);overflow-x:hidden}
+.approval-sheet>*{max-width:100%;min-width:0}
+.toast-stack{width:min(440px,calc(100dvw - 24px))}
+.toast p{min-width:0}
+@media(max-width:480px){
+  .modal .row,.approval-sheet .row{grid-auto-flow:row;grid-auto-columns:1fr}
+}
