@@ -388,3 +388,9 @@ html[data-theme="dark"] .connect-aside>p:not(.connect-kicker),html[data-theme="d
 .wallet-options button,.wallet-options strong{white-space:nowrap;min-width:64px;text-align:right;padding:8px 0}
 .wallet-options .private-key-box button{text-align:center}
 @media(max-width:480px){.wallet-options>div,.wallet-options>a{column-gap:10px}.wallet-options button,.wallet-options strong{min-width:56px}}
+
+/* Landing hero buttons: keep both inside small screens */
+@media(max-width:560px){
+  .hero .hero-cta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%}
+  .hero .hero-cta .btn,.hero .hero-cta .btn-ghost{min-width:0;width:100%;padding:12px 10px;font-size:13.5px;line-height:1.2;white-space:normal;overflow-wrap:normal}
+}
