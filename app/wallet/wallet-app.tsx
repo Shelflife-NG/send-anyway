@@ -620,6 +620,7 @@ export default function WalletApp() {
               <h1 className="num">{balances ? money(Number(balances.usdc)) : "…"} <small>USDC</small></h1>
               <span className="wallet-xlm num">{balances ? money(Number(balances.xlm)) : "…"} XLM</span>
               {balances && !balances.trustline && <button className="wallet-ready-btn" onClick={setupWallet} disabled={busy}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Finishing setup..." : "Opening wallet..." : "Make ready to receive dollars"}</button>}
+              {balances && !balances.trustline && <FlowStatus stage={stage} message={stageMessage} label={stage === "sending" ? "Finishing setup" : undefined} />}
               <div className="wallet-actions">
                 <button type="button" onClick={() => go("send")}><span><ArrowUpRight size={23} weight="bold" /></span>Send</button>
                 <button type="button" onClick={() => go("receive")}><span><ArrowDownLeft size={23} weight="bold" /></span>Receive</button>
@@ -652,7 +653,6 @@ export default function WalletApp() {
           <section className="wallet-panel">
             <h1>Send money</h1>
             <p className="wallet-panel-sub">If they are ready, money lands straight away. If not, it waits safely until they claim it.</p>
-            <FlowStatus stage={stage} message={stageMessage} />
             <div className="seg wallet-seg">
               <button type="button" className={asset === "USDC" ? "on" : ""} onClick={() => setAsset("USDC")}>USDC</button>
               <button type="button" className={asset === "XLM" ? "on" : ""} onClick={() => setAsset("XLM")}>XLM</button>
@@ -669,6 +669,7 @@ export default function WalletApp() {
             <label className="reveal-check"><input type="checkbox" checked={coverCashOut} onChange={(e) => setCoverCashOut(e.target.checked)} /> Cover their cash-out fee</label>
             {coverCashOut && <><label>Extra to cover cash-out fee (estimate)</label><input className="input amount-input num" value={cashOutCover} onChange={(e) => setCashOutCover(e.target.value)} inputMode="decimal" /><p className="muted small">Cash out is coming soon, so this is an estimate you choose. Receiver gets {amount || "0"} {asset} plus this extra. Total {(Number(amount) + Math.max(0, Number(cashOutCover) || 0)).toFixed(2)} {asset}.</p></>}
             <button className="btn wallet-big-btn" onClick={sendMoney} disabled={busy || !contact || sentKey === `${asset}|${amount}|${contact}|${coverCashOut}|${cashOutCover}` || (contact.includes("@") && confirmContact.trim().toLowerCase() !== contact.trim().toLowerCase())}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Sending..." : "Preparing..." : sentKey === `${asset}|${amount}|${contact}|${coverCashOut}|${cashOutCover}` ? "Sent" : "Send anyway"}</button>
+            <FlowStatus stage={stage} message={stageMessage} />
             {lastClaimLink && <div className="success-actions"><button type="button" className="btn-ghost" onClick={async () => { await navigator.clipboard?.writeText(lastClaimLink); toast("Claim link copied.", "ok"); }}>Copy claim link</button>{typeof navigator !== "undefined" && "share" in navigator && <button type="button" className="btn-ghost" onClick={() => navigator.share({ title: "Money waiting for you", text: "Open this private link to claim your money.", url: lastClaimLink }).catch(() => {})}>Share claim link</button>}</div>}
             <p className="muted small">If they do not claim it, money returns to you after 7 days.</p>
           </section>
@@ -676,7 +677,6 @@ export default function WalletApp() {
           <section className="wallet-panel wallet-swap">
             <h1>Swap</h1>
             <p className="wallet-panel-sub">Change dollars to XLM, or XLM to dollars, on the Stellar exchange.</p>
-            <FlowStatus stage={stage} message={stageMessage} />
             <div className="swap-box">
               <label>You pay</label>
               <div className="swap-row">
@@ -698,6 +698,7 @@ export default function WalletApp() {
             <p className="muted small">If the price moves more than this before your swap lands, the swap stops and your money stays put.</p>
             {balances && !balances.trustline && <button className="btn-ghost" onClick={setupWallet} disabled={busy}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : "Opening wallet..." : "Make ready to receive dollars first"}</button>}
             <button className="btn wallet-big-btn" onClick={swapQuote ? doSwap : getSwapQuote} disabled={busy || !swapAmount}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : "Checking price..." : swapQuote ? `Swap ${swapFrom} to ${swapTo}` : "Get quote"}</button>
+            <FlowStatus stage={stage} message={stageMessage} label={stage === "sending" ? "Swapping on Stellar" : undefined} />
             {swapQuote && <button type="button" className="btn-ghost" onClick={getSwapQuote} disabled={busy}>Refresh quote</button>}
           </section>
         ) : tab === "receive" ? (
@@ -708,6 +709,7 @@ export default function WalletApp() {
             <p className="mono wallet-address">{wallet}</p>
             <button className="btn wallet-big-btn" onClick={() => { navigator.clipboard?.writeText(wallet); recordActivity({ wallet, kind: "receive", title: "Receive address copied", detail: "Wallet address copied to share", network: live ? "mainnet" : "testnet" }); setMessage("Wallet address copied."); }}>Copy wallet address</button>
             {balances && !balances.trustline && <button className="btn-ghost" onClick={setupWallet} disabled={busy}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Finishing setup..." : "Opening wallet..." : "Make ready to receive dollars"}</button>}
+            {balances && !balances.trustline && <FlowStatus stage={stage} message={stageMessage} label={stage === "sending" ? "Finishing setup" : undefined} />}
             <div className="wallet-claim-box">
               <h2>Have a claim link?</h2>
               <p>Paste it here and claim into this wallet.</p>

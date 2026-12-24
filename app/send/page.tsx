@@ -247,7 +247,6 @@ function SendInner() {
                   <b>{displayName} · {short(wallet)}</b>
                   <button className="btn-link" onClick={disconnect}>Disconnect</button>
                 </div>
-                <FlowStatus stage={stage} message={stageMessage} />
                 <div className="form">
                   <label>Money</label>
                   <div className="seg">
@@ -284,6 +283,7 @@ function SendInner() {
                     <button className="btn grow" onClick={walletSend} disabled={busy !== "" || !contact || sentKey === `${asset}|${amount}|${contact}` || (contact.includes("@") && confirmContact.trim().toLowerCase() !== contact.trim().toLowerCase())}>{busy === "send" ? stage === "waiting" ? `Approve in ${displayName}` : stage === "sending" ? "Sending..." : "Preparing..." : sentKey === `${asset}|${amount}|${contact}` ? "Sent" : live ? "Send anyway · real money" : "Send anyway"}</button>
                     <button className="btn-ghost" onClick={doCheck} disabled={busy !== "" || !contact.startsWith("G")}>{busy === "check" ? "Checking..." : "Check receiver"}</button>
                   </div>
+                  <FlowStatus stage={stage} message={stageMessage} />
                   {live && <p className="muted small">You approve in your wallet. Check the receiver before approving.</p>}
                 </div>
               </>

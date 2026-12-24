@@ -9,6 +9,7 @@ import { createBrowserWallet, savedBrowserWallet, unlockBrowserWallet, setBrowse
 import { encryptBackup } from "@/lib/encrypted-backup";
 import { askWalletPin } from "../../approval-gate";
 import { recordActivity } from "../../activity-client";
+import { FlowStatus } from "../../feedback";
 
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -416,7 +417,11 @@ export default function ClaimPage() {
             )}
 
             {message && state !== "done" && (
-              <p className="claim-message">{message}</p>
+              <FlowStatus
+                stage={state === "claiming" || state === "creating" ? "sending" : /fail|error|not valid|could not|wrong/i.test(message) ? "failed" : "idle"}
+                message={message}
+                label={state === "claiming" ? "Claiming on Stellar" : state === "creating" ? "Creating your wallet" : undefined}
+              />
             )}
             {send.status === "waiting" && state !== "done" && <p className="claim-foot">Keep this link private. Anyone with the full link can claim. The money waits on Stellar, not in our wallet.</p>}
           </>

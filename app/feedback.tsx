@@ -1,4 +1,5 @@
 "use client";
+import { useEffect, useRef } from "react";
 import { CheckCircle, CircleNotch, WarningCircle } from "@phosphor-icons/react";
 
 export type FlowStage = "idle" | "checking" | "opening" | "waiting" | "sending" | "done" | "failed";
@@ -12,16 +13,25 @@ const labels: Record<Exclude<FlowStage, "idle">, string> = {
   failed: "Something needs attention",
 };
 
-export function FlowStatus({ stage, message }: { stage: FlowStage; message?: string }) {
+export function FlowStatus({ stage, message, label }: { stage: FlowStage; message?: string; label?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || stage === "idle") return;
+    const box = el.getBoundingClientRect();
+    if (box.top < 0 || box.bottom > window.innerHeight) {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [stage, message]);
   if (stage === "idle" && !message) return null;
   const active = stage === "checking" || stage === "opening" || stage === "waiting" || stage === "sending";
   return (
-    <div className={`flow-status flow-${stage}`} role="status" aria-live="polite">
+    <div ref={ref} className={`flow-status flow-${stage}`} role="status" aria-live="polite">
       <span className="flow-status-icon" aria-hidden="true">
         {active ? <CircleNotch size={21} weight="bold" className="spin" /> : stage === "done" ? <CheckCircle size={21} weight="fill" /> : <WarningCircle size={21} weight="fill" />}
       </span>
       <span>
-        <b>{stage === "idle" ? "Update" : labels[stage]}</b>
+        <b>{label || (stage === "idle" ? "Update" : labels[stage])}</b>
         {message && <small>{message}</small>}
         {stage === "waiting" && <small>Approve there, then come back to this page. Keep this page open.</small>}
       </span>
