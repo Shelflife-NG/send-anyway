@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { neon } from "@neondatabase/serverless";
+import { database } from "./database";
 import { hashValue } from "./vault";
 
 // Developer API keys, hashed at rest, stored in Neon when DATABASE_URL is
@@ -23,14 +23,10 @@ function saveLocal() {
   } catch {}
 }
 
-let sqlClient: any = null;
 let schemaReady: Promise<void> | null = null;
-function db() {
-  if (!process.env.DATABASE_URL) return null;
-  if (!sqlClient) sqlClient = neon(process.env.DATABASE_URL);
-  return sqlClient;
-}
+const db = (): any => database();
 async function ensure(sql: any) {
+  if(process.env.VERCEL==="1"||process.env.NODE_ENV==="production")return;
   if (!schemaReady) {
     schemaReady = (async () => {
       await sql`create table if not exists api_keys (
@@ -46,7 +42,7 @@ async function ensure(sql: any) {
       await sql`create index if not exists api_keys_owner_idx on api_keys (owner)`;
     })();
   }
-  await schemaReady;
+  try { await schemaReady; } catch (error) { schemaReady = null; throw error; }
 }
 
 const fromRow = (row: any): ApiKey => ({

@@ -1,6 +1,6 @@
 import fs from "fs";
 import path from "path";
-import { neon } from "@neondatabase/serverless";
+import { database } from "./database";
 import { normalizeEmail, isEmailAddress, isWalletAddress } from "@/lib/wallet-link";
 
 // User tracking for people who create or link an Anyway wallet: email,
@@ -44,14 +44,10 @@ function saveLocal() {
   } catch {}
 }
 
-let sqlClient: any = null;
 let schemaReady: Promise<void> | null = null;
-function db() {
-  if (!process.env.DATABASE_URL) return null;
-  if (!sqlClient) sqlClient = neon(process.env.DATABASE_URL);
-  return sqlClient;
-}
+const db = (): any => database();
 async function ensureSchema(sql: any) {
+  if(process.env.VERCEL==="1"||process.env.NODE_ENV==="production")return;
   if (!schemaReady) {
     schemaReady = (async () => {
       await sql`create table if not exists users (
@@ -70,7 +66,7 @@ async function ensureSchema(sql: any) {
       await sql`create index if not exists users_consent_idx on users (consent_promo) where consent_promo`;
     })();
   }
-  await schemaReady;
+  try { await schemaReady; } catch (error) { schemaReady = null; throw error; }
 }
 
 function cleanSurvey(input: any): Record<string, string> {

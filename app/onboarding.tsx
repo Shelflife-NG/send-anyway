@@ -52,10 +52,7 @@ export function OnboardingSurvey({ email, publicKey, onDone }: {
     setSaving(true);
     try {
       if (mail.includes("@")) {
-        await fetch("/api/users", {
-          method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ email: mail, publicKey, consentPromo: consent, consentSource: "onboarding-survey", survey: nextAnswers }),
-        });
+        localStorage.setItem("anyway-pending-profile",JSON.stringify({email:mail.trim().toLowerCase(),publicKey,consentPromo:consent,survey:nextAnswers}));
       }
     } catch {}
     localStorage.removeItem("anyway-onboarding-pending");
@@ -89,7 +86,7 @@ export function OnboardingSurvey({ email, publicKey, onDone }: {
         ) : (
           <>
             <h2>Stay in the loop?</h2>
-            <p className="approval-detail">Product updates and offers by email. Optional, and only if you tick the box.</p>
+            <p className="approval-detail">Product updates and offers by email. Optional. Your choice is saved after you confirm your email.</p>
             {!email && (
               <input className="input" type="email" value={mail} onChange={(e) => setMail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
             )}

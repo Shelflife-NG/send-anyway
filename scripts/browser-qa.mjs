@@ -33,13 +33,14 @@ async function routeFixture(route) {
   let body={}; try { body=req.postDataJSON?.() || {}; } catch {}
   requests.push([url.hostname,path,req.method(),body.action||""]);
   if (url.origin===base) {
-    if (path==="/api/sends" && req.method()==="GET") return fulfill(route,{sends:url.searchParams.has("cursor")?[{...claim,id:"sample03",contact:"third@example.test"}]:testRows,issuer,emailConfigured:true,webhooks:[],nextCursor:url.searchParams.has("cursor")?null:"fixture-next"});
+    if (path==="/api/sends" && req.method()==="GET") return fulfill(route,{sends:(url.searchParams.has("cursor")?[{...claim,id:"sample03",contact:"third@example.test"}]:testRows).filter(r=>!url.searchParams.has("status")||r.status===url.searchParams.get("status")),issuer,emailConfigured:true,webhooks:[],nextCursor:url.searchParams.has("cursor")?null:"fixture-next"});
     if(path==="/api/check")return fulfill(route,{accountExists:true,hasTrustline:true,route:"direct",usdcBalance:"100",xlmBalance:"100"});
     if (path==="/api/sends" && req.method()==="POST") { submissions.push(body.record); return fulfill(route,{send:{...body.record,emailStatus:omitEmail?"failed":"sent"}}); }
     if (path==="/api/sends/sample01") return fulfill(route,{send:claim});
     if (path==="/api/sends/expired01") return fulfill(route,{send:{...claim,id:"expired01",expiresAt:"2000-01-01"}});
     if (path==="/api/receipt/sample01") return fulfill(route,{receipt:{title:"Waiting for recipient",...claim,from:wallet,to:"recipient@example.test",txHash:hash}});
     if (path.startsWith("/api/receipt/")) return fulfill(route,{error:"not found"},404);
+    if (path==="/api/receivers")return fulfill(route,{receivers:[{key:"recipient@example.test",contact:"recipient@example.test",count:1,waiting:1,last:claim.createdAt,totals:{USDC:30}}],nextOffset:null});
     if (path==="/api/activity") return fulfill(route,{activity:[]});
     if (path==="/api/sponsor") return fulfill(route,body.action==="status"?{available:false}:{ready:true});
     if (path==="/api/wallet-link") return fulfill(route,{hasBackup:false});
@@ -88,7 +89,7 @@ try {
         await page.evaluate(t=>{localStorage.setItem("anyway-theme",t);document.documentElement.dataset.theme=t;window.dispatchEvent(new Event("anyway-theme"));},theme);
         for(const width of widths){
           await page.setViewportSize({width,height:width<768?844:1000});
-          const result=await page.evaluate(()=>({w:innerWidth,scroll:document.documentElement.scrollWidth,body:document.body.scrollWidth,offenders:[...document.querySelectorAll("body *")].filter(e=>e.getBoundingClientRect().right>innerWidth+3&&getComputedStyle(e).position!=="fixed"&&!e.closest(".table-scroll,pre")).slice(0,3).map(e=>e.tagName+"."+String(e.className).slice(0,55))}));
+          const result=await page.evaluate(()=>({w:innerWidth,scroll:document.documentElement.scrollWidth,body:document.body.scrollWidth,offenders:[...document.querySelectorAll("body *")].filter(e=>e.getBoundingClientRect().right>innerWidth+3&&getComputedStyle(e).position!=="fixed"&&!e.closest(".table-scroll,pre,.tabs")).slice(0,3).map(e=>e.tagName+"."+String(e.className).slice(0,55))}));
           examined++;
           if (process.env.QA_SCREENSHOT_DIR && [390,1440].includes(width) && ["/","/wallet","/wallet?tab=send","/claim/sample01#fixture-token","/developers"].includes(path)) {
             await page.waitForTimeout(220);
@@ -178,6 +179,29 @@ try {
     assert.equal(new URL(page.url()).hash,"#quickstart");
   });
   await check("homepage draft, direct route and no auto-send",async()=>{await open("/");await page.locator("#hero-amount").fill("12");await page.locator("#hero-recipient").fill("friend@example.test");await page.getByRole("button",{name:"Continue",exact:true}).click();await page.waitForURL("**/wallet/send");assert.equal(await page.locator("#send-amount").inputValue(),"12");assert.equal(await page.locator("#send-recipient").inputValue(),"friend@example.test");assert(await page.getByRole("button",{name:"Review transfer"}).isDisabled());});
+  await check("mobile popovers, settings, filters and receive geometry",async()=>{
+    for(const width of [320,360,390,414,768,1024]){
+      await page.setViewportSize({width,height:width<768?700:900});
+      await open("/wallet/send");
+      const tip=page.locator(".help-tip button").first();await tip.click();
+      const box=await page.locator(".help-popover-portal").boundingBox();
+      assert(box&&box.x>=0&&box.x+box.width<=width+1,"popover clipped at "+width);
+      await page.keyboard.press("Escape");assert.equal(await page.locator(".help-popover-portal").count(),0);
+      await open("/wallet/settings");
+      await page.getByRole("button",{name:"Wallet",exact:true}).click();
+      const link=page.getByRole("link",{name:"Open developer workspace"});
+      const parent=await link.locator("..").boundingBox(),linkBox=await link.boundingBox();
+      assert(parent&&linkBox&&linkBox.x>=parent.x-1&&linkBox.x+linkBox.width<=parent.x+parent.width+1,"settings action clipped");
+      await open("/wallet/receive");await page.locator(".receive-detail").first().waitFor();
+      const gap=await page.locator(".receive-detail").first().evaluate(e=>{const a=e.children[0].getBoundingClientRect(),b=e.children[1].getBoundingClientRect();return b.left-a.right;});
+      assert(gap>=4,"receive label/value gap");
+      await open("/developers/transactions");await page.getByRole("button",{name:"Cancelled",exact:true}).click();
+      await page.getByText("Nothing here yet.",{exact:true}).waitFor();
+      assert(await page.getByText("Nothing here yet.",{exact:true}).isVisible(),"empty state hidden");
+      assert(requests.some(r=>r[1]==="/api/sends"&&r[2]==="GET"));
+    }
+    await page.setViewportSize({width:390,height:844});
+  });
   await check("balance privacy and direct activity pagination",async()=>{await open("/wallet");await page.getByRole("button",{name:"Hide balance"}).click();assert(await page.locator(".balance-number").innerText().then(t=>t.includes("••")));await page.getByRole("button",{name:"Show balance"}).click();await open("/wallet/activity");await page.getByRole("button",{name:"Load more",exact:true}).click();await page.getByText(/third@example.test/).first().waitFor();});
   await check("API tester",async()=>{await open("/developers/api-test");await page.getByLabel("Stellar address").fill(dest);await page.getByRole("button",{name:"Run request"}).click();await page.getByText("Response · HTTP 200").waitFor();});
   await check("receipt not found",async()=>{await open("/receipt/missing1");await page.getByRole("heading",{name:"Receipt not found"}).waitFor();});

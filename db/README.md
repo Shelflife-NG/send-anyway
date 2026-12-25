@@ -1,0 +1,14 @@
+# Neon deployment and recovery
+**Do not merge the production reliability PR until migration passes on a Neon preview branch and then on the production database.** The new build does not create or alter tables at runtime in production.
+
+1. In Neon Console, choose the branch/database used by Vercel's Production `DATABASE_URL`. Create a recoverable branch/backup first. Test on a preview branch using the same schema.
+2. Open the SQL Editor and run `db/schema.sql` in full (it includes the reliability migration). This is additive and idempotent; no DROP/TRUNCATE/DELETE of historical data. If the duplicate-transaction guard raises an error, stop and reconcile duplicates against Stellar. Do not remove or edit payment data without a verified reconciliation.
+3. On preview then production, run `db/verify.sql`. Every relation/index must be OK, and duplicate transaction groups must be 0. Existing installations may alternatively run only `db/migrations/003-reliability.sql` after confirming all original tables/columns.
+4. Verify `DATABASE_URL` on the correct Vercel environment, `CLAIM_VAULT_KEY` and `WEBHOOK_SECRET` unchanged, `TEST_ISSUER_SECRET`, mail credentials and WalletConnect project ID. Never paste secrets into chat or GitHub. Do not rotate vault key without migration of ciphertext.
+5. Set `ENABLE_MAINNET_SPONSORSHIP=0`. The deployed pre-PR sponsorship API requires a security fix. Do not fund the mainnet sponsor until release gates and a separate sponsor review are completed. Use a dedicated low-balance sponsor wallet instead of any personal wallet when approved.
+6. Generate a random `CRON_SECRET` in Vercel (at least 32 bytes). Set up a trusted scheduler every 1–5 minutes to call GET `/api/jobs` with Authorization: Bearer <CRON_SECRET>. Choose scheduling interval according to your hosting plan. Until it is enabled initial delivery attempts work but queued retries will not run automatically. At-least-once webhooks: deduplicate using eventId. Jobs stop after eight failed delivery attempts; inspect failed deliveries with the owner.
+7. Deploy preview, call GET `/api/health` (expect 200 {"status":"ok","database":"connected"}). Check history, backup and developer credential operations across cold starts. Only after successful preview checks deploy production and check health again.
+
+Rollback: disable new deployment/roll back code, do not drop newly created tables. If a transfer state is uncertain, reconcile the chain hash, do not retransmit payment. Escrow keys are encrypted at rest; keep the original vault configuration.
+
+Remaining release gates: a proof-bound durable pre-submission transfer intent, automatic chain reconciliation, real mail/OTP/backup restore, real delivery retries against Neon and an owned HTTPS endpoint, native mobile physical-device wallet tests, independent security/abuse review and operational limits. Local QA does not certify mainnet.

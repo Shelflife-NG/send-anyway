@@ -17,9 +17,9 @@ export const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { 
 export const usdcSum = (rows: any[]) => rows.filter((s) => String(s.asset).startsWith("USDC")).reduce((x, s) => x + Number(s.amount || 0), 0);
 export const xlmSum = (rows: any[]) => rows.filter((s) => String(s.asset).startsWith("XLM")).reduce((x, s) => x + Number(s.amount || 0), 0);
 
-export function useSends({enabled=true,pageSize=25}:{enabled?:boolean;pageSize?:number}={}) {
+export function useSends({enabled=true,pageSize=25,status=""}:{enabled?:boolean;pageSize?:number;status?:string}={}) {
   const {wallet}=useWallet(); const {mode}=useMode(); const network=mode==="live"?"mainnet":"testnet";
-  const scope=wallet+":"+network;
+  const scope=wallet+":"+network+":"+status;
   const [data,setData]=useState<{scope:string;sends:any[];webhooks:any[];issuer:string;emailConfigured:boolean;state:"loading"|"ready"|"error";nextCursor:string|null}>({scope:"",sends:[],webhooks:[],issuer:"",emailConfigured:false,state:"loading",nextCursor:null});
   const version=useRef(0);
   const pending=useRef(false);
@@ -32,6 +32,7 @@ export function useSends({enabled=true,pageSize=25}:{enabled?:boolean;pageSize?:
     try{
       const token=cachedOwnerToken(wallet);
       const q=new URLSearchParams({sender:wallet,network,limit:String(pageSize)});
+      if(status)q.set("status",status);
       if(append&&data.nextCursor)q.set("cursor",data.nextCursor);
       const res=await fetch("/api/sends?"+q,{headers:token?{"x-anyway-owner-token":token}:{},cache:"no-store"});
       if(!res.ok)throw Error("Unable to load transfers");
@@ -45,7 +46,7 @@ export function useSends({enabled=true,pageSize=25}:{enabled?:boolean;pageSize?:
     }catch{if(request===version.current)setData(prev=>({...prev,scope,state:"error"}));}
     finally{if(request===version.current)pending.current=false;}
   }
-  useEffect(()=>{if(enabled)load();return()=>{version.current++;pending.current=false;};},[wallet,network,enabled,pageSize]);
+  useEffect(()=>{if(enabled)load();return()=>{version.current++;pending.current=false;};},[wallet,network,enabled,pageSize,status]);
   return {sends:data.scope===scope?data.sends:[],webhooks:data.scope===scope?data.webhooks:[],issuer:data.scope===scope?data.issuer:"",emailConfigured:data.scope===scope&&data.emailConfigured,state:data.scope===scope?data.state:"loading",refresh:()=>load(),loadMore:()=>load(true),hasMore:data.scope===scope&&!!data.nextCursor};
 }
 
@@ -236,8 +237,9 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
       const passphrase = live ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
       const horizon = new StellarSdk.Horizon.Server(live ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
       const account = await horizon.loadAccount(wallet);
+      const actionValue=action==="edit-email"?Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(`edit-email:${sel.id}:${editEmail.trim()}`)))).map(b=>b.toString(16).padStart(2,"0")).join(""):`${action}:${sel.id}`;
       const proof = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
-        .addOperation(StellarSdk.Operation.manageData({ name: "sa-action", value: `${action}:${sel.id}` }))
+        .addOperation(StellarSdk.Operation.manageData({ name: "sa-action", value: actionValue }))
         .setTimeout(180).build();
       const proofXdr = await signWithWallet(kind, proof.toXDR(), passphrase, wallet, live ? "live" : "test", (next) => { if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); if (next === "returned") toast("Welcome back. Checking wallet approval.", "info"); });
       const data = await fetch(`/api/sends/${sel.id}`, {

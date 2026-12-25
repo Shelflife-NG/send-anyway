@@ -1,3 +1,4 @@
+import { consumeProof } from "@/lib/proof-use";
 import { NextRequest, NextResponse } from "next/server";
 import { getDevConfig, saveDevConfig, publicDevConfig } from "@/lib/dev-config";
 import { verifySenderProof } from "@/lib/vault";
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (rateLimited(clientKey(req, "dev-config"), 30)) {
+  if (await rateLimited(clientKey(req, "dev-config"), 30)) {
     return NextResponse.json({ error: "Too many tries. Wait a minute." }, { status: 429 });
   }
   const body = await req.json().catch(() => ({}));
@@ -40,6 +41,7 @@ export async function POST(req: NextRequest) {
   if (webhookUrl && !validWebhookTarget(webhookUrl)) {
     return NextResponse.json({ error: "Use a public HTTPS webhook URL without credentials or a custom port." }, { status: 400 });
   }
+  if(sessionOwner!==owner&&!await consumeProof("dev-config",String(body.proofXdr||"")))return NextResponse.json({error:"Approval already used. Approve again."},{status:409});
   const saved = await saveDevConfig(owner, {
     emailFrom,
     webhookUrl,

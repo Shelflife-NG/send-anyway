@@ -1,5 +1,7 @@
+import { acquireSendLock } from "@/lib/send-lock";
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
+import { vaultSecret } from "@/lib/server-secret";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import {
   findSend as readSend, saveStore, fireWebhook, horizonFor,
@@ -27,10 +29,13 @@ function audit(send: any, action: string, by: string) {
 }
 
 export async function POST(req: NextRequest) {
-  if (rateLimited(clientKey(req, "claim"), 60)) {
+  if (await rateLimited(clientKey(req, "claim"), 60)) {
     return NextResponse.json({ error: "Too many tries. Wait a minute." }, { status: 429 });
   }
   const body = await req.json().catch(() => ({}));
+  const unlock=await acquireSendLock("send:"+String(body.id || ""));
+  if(!unlock)return NextResponse.json({error:"This transfer is being updated. Wait and check its status."},{status:409});
+  try {
   const { store, send, error } = await findSend(String(body.id || ""), String(body.token || ""));
   if (!send) return NextResponse.json({ error }, { status: 400 });
   if (send.status !== "waiting") return NextResponse.json({ error: `Already ${send.status}.` }, { status: 400 });
@@ -38,6 +43,7 @@ export async function POST(req: NextRequest) {
   const creds = await emailCredsFor(send);
 
   if (body.action === "otp-send") {
+    if(await rateLimited("claim-otp-send:"+send.id,3,600000))return NextResponse.json({error:"Too many code requests. Wait ten minutes."},{status:429});
     if (!creds) {
       return NextResponse.json({
         error: send.viaApi
@@ -47,7 +53,7 @@ export async function POST(req: NextRequest) {
       }, { status: 501 });
     }
     const code = String(crypto.randomInt(100000, 1000000));
-    send.otpHash = hashValue(`${send.id}:${code}`);
+    send.otpHash = hashValue(`otp:${send.id}:${code}:${vaultSecret()}`);
     send.otpExpiresAt = new Date(Date.now() + 10 * 60000).toISOString();
     send.otpVerifiedAt = undefined;
     // Save the code before emailing it, so a delivered code always verifies
@@ -68,13 +74,13 @@ export async function POST(req: NextRequest) {
   }
 
   if (body.action === "otp-verify") {
-    if (rateLimited(clientKey(req, `otp:${send.id}`), 10)) {
+    if (await rateLimited(`claim-otp:${send.id}`, 10)) {
       return NextResponse.json({ error: "Too many code tries. Ask for a new code." }, { status: 429 });
     }
     if (send.otpVerifiedAt || !send.otpHash || !send.otpExpiresAt || Date.now() > new Date(send.otpExpiresAt).getTime()) {
       return NextResponse.json({ error: "Code expired. Ask for a new code." }, { status: 400 });
     }
-    if (hashValue(`${send.id}:${String(body.code || "").replace(/\D/g, "")}`) !== send.otpHash) {
+    if (hashValue(`otp:${send.id}:${String(body.code || "").replace(/\D/g, "")}:${vaultSecret()}`) !== send.otpHash) {
       return NextResponse.json({ error: "That code is not right. Check the email and try again." }, { status: 400 });
     }
     send.otpVerifiedAt = new Date().toISOString();
@@ -131,17 +137,18 @@ export async function POST(req: NextRequest) {
         amount: String(send.amount), asset: String(send.asset),
         status: "claimed", network: send.network, txHash: hash, sendId: send.id,
       });
-      await cancelReminder(send, creds);
       await saveStore(store);
+      await cancelReminder(send, creds).catch(()=>{});
       await fireWebhook("send.claimed", send);
       return NextResponse.json({ ok: true, hash, destination });
     } catch (e: any) {
       console.error(`[Anyway claim] execute failed send=${send.id}: ${JSON.stringify(e?.response?.data?.extras?.result_codes || e?.message || e)}`);
       return NextResponse.json({
-        error: plainStellarError(e, "Claim failed. The money is still waiting safely. Try again in a moment."),
+        error: plainStellarError(e, "Claim could not be confirmed. Check your wallet and payment status before trying again."),
       }, { status: 400 });
     }
   }
 
   return NextResponse.json({ error: "Unknown action" }, { status: 400 });
+  } finally { await unlock().catch(()=>{}); }
 }

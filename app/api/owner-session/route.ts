@@ -1,10 +1,11 @@
+import { consumeProof } from "@/lib/proof-use";
 import { NextRequest, NextResponse } from "next/server";
 import { verifySenderProof } from "@/lib/vault";
 import { mintOwnerToken, OWNER_COOKIE } from "@/lib/owner-auth";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
 
 export async function POST(req: NextRequest) {
-  if (rateLimited(clientKey(req, "owner-session"), 30)) {
+  if (await rateLimited(clientKey(req, "owner-session"), 30)) {
     return NextResponse.json({ error: "Too many tries. Wait a minute." }, { status: 429 });
   }
   const body = await req.json().catch(() => ({}));
@@ -18,6 +19,7 @@ export async function POST(req: NextRequest) {
     maxAgeMs: 5 * 60000,
   });
   if (!ok) return NextResponse.json({ error: "Approve in your wallet to view your developer data." }, { status: 401 });
+  if(!await consumeProof("owner",String(body.proofXdr||"")))return NextResponse.json({error:"Approval already used. Approve again."},{status:409});
   try {
     const session=mintOwnerToken(owner);
     if(body.cookie!==true) return NextResponse.json(session);

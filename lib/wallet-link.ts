@@ -1,7 +1,8 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
-import { neon } from "@neondatabase/serverless";
+import { database } from "./database";
+import { vaultSecret } from "./server-secret";
 import { hashValue } from "@/lib/vault";
 
 // Email sign-in link: which wallet address belongs to which confirmed email.
@@ -41,14 +42,10 @@ function saveLocal() {
   } catch {}
 }
 
-let sqlClient: any = null;
 let schemaReady: Promise<void> | null = null;
-function db() {
-  if (!process.env.DATABASE_URL) return null;
-  if (!sqlClient) sqlClient = neon(process.env.DATABASE_URL);
-  return sqlClient;
-}
+const db = (): any => database();
 async function ensureSchema(sql: any) {
+  if(process.env.VERCEL==="1"||process.env.NODE_ENV==="production")return;
   if (!schemaReady) {
     schemaReady = (async () => {
       await sql`create table if not exists wallet_email_links (
@@ -77,11 +74,11 @@ async function ensureSchema(sql: any) {
       )`;
     })();
   }
-  await schemaReady;
+  try { await schemaReady; } catch (error) { schemaReady = null; throw error; }
 }
 
 function codeHash(email: string, code: string) {
-  const pepper = process.env.CLAIM_VAULT_KEY || process.env.WEBHOOK_SECRET || "anyway-local-signin";
+  const pepper = vaultSecret();
   return hashValue(`${email}:${code}:${pepper}`);
 }
 
@@ -94,14 +91,16 @@ export async function linkWalletEmail(emailInput: string, publicKey: string): Pr
     await ensureSchema(sql);
     const rows = await sql`insert into wallet_email_links (email, public_key, created_at, updated_at)
       values (${email}, ${publicKey}, ${now}, ${now})
-      on conflict (email) do update set public_key = excluded.public_key, updated_at = now()
+      on conflict (email) do update set updated_at = now()
+      where wallet_email_links.public_key = excluded.public_key
       returning email, public_key, created_at, updated_at`;
     const row = rows[0];
+    if(!row)return null;
     return { email: row.email, publicKey: row.public_key, createdAt: new Date(row.created_at).toISOString(), updatedAt: new Date(row.updated_at).toISOString() };
   }
   const local = loadLocal();
   const existing = local.links.find((row) => row.email === email);
-  if (existing) { existing.publicKey = publicKey; existing.updatedAt = now; saveLocal(); return existing; }
+  if (existing) { if(existing.publicKey!==publicKey)return null; existing.updatedAt = now; saveLocal(); return existing; }
   const row = { email, publicKey, createdAt: now, updatedAt: now };
   local.links.push(row); saveLocal(); return row;
 }
@@ -174,14 +173,17 @@ export async function verifySigninCode(emailInput: string, codeInput: string) {
   if (row.attempts >= 5) return { ok: false as const, error: "Too many code tries. Ask for a new code." };
   if (codeHash(email, code) !== row.codeHash) {
     row.attempts += 1;
-    if (sql) await sql`update wallet_signin_codes set attempts = ${row.attempts} where email = ${email}`;
+    if (sql) await sql`update wallet_signin_codes set attempts = attempts+1 where email = ${email} and code_hash = ${row.codeHash} and attempts<5`;
     else saveLocal();
     return { ok: false as const, error: "That code is not right. Check the email and try again." };
   }
-  if (sql) await sql`delete from wallet_signin_codes where email = ${email}`;
+  if (sql) {
+    const consumed=await sql`delete from wallet_signin_codes where email=${email} and code_hash=${row.codeHash} and expires_at>now() and attempts<5 returning email`;
+    if(!consumed.length)return {ok:false as const,error:"Code already used or expired. Ask for a new code."};
+  }
   else { memory.codes = memory.codes.filter((item) => item.email !== email); saveLocal(); }
   let link = await walletLinkForEmail(email);
-  if (row.pendingPublicKey) link = await linkWalletEmail(email, row.pendingPublicKey);
+  if (!link && row.pendingPublicKey) link = await linkWalletEmail(email, row.pendingPublicKey) || await walletLinkForEmail(email);
   return { ok: true as const, email, link };
 }
 
@@ -201,12 +203,15 @@ export async function saveEncryptedBackup(input: {
   const sql = db();
   if (sql) {
     await ensureSchema(sql);
-    await sql`insert into wallet_backups (email, public_key, ciphertext, salt, iv, iterations, updated_at)
+    const written=await sql`insert into wallet_backups (email, public_key, ciphertext, salt, iv, iterations, updated_at)
       values (${row.email}, ${row.publicKey}, ${row.ciphertext}, ${row.salt}, ${row.iv}, ${row.iterations}, ${row.updatedAt})
       on conflict (email) do update set public_key = excluded.public_key, ciphertext = excluded.ciphertext,
-        salt = excluded.salt, iv = excluded.iv, iterations = excluded.iterations, updated_at = now()`;
+        salt = excluded.salt, iv = excluded.iv, iterations = excluded.iterations, updated_at = now()
+      where wallet_backups.public_key=excluded.public_key returning email`;
+    if(!written.length)throw Error("An existing backup belongs to another wallet. Restore it before changing your backup.");
   } else {
     const local = loadLocal();
+    if(local.backups?.some(b=>b.email===email&&b.publicKey!==input.publicKey))throw Error("An existing backup belongs to another wallet.");
     local.backups = (local.backups || []).filter((item) => item.email !== email);
     local.backups.push(row); saveLocal();
   }
@@ -230,5 +235,5 @@ export async function encryptedBackupStatus(publicKey: string) {
   const link = await walletLinkForKey(publicKey);
   if (!link) return { hasBackup: false, email: "", updatedAt: "" };
   const backup = await encryptedBackupForEmail(link.email);
-  return { hasBackup: Boolean(backup), email: link.email.replace(/^(.).*(@.*)$/,"$1***$2"), updatedAt: backup?.updatedAt || "" };
+  return { hasBackup: Boolean(backup && backup.publicKey===publicKey), email: link.email.replace(/^(.).*(@.*)$/,"$1***$2"), updatedAt: backup?.updatedAt || "" };
 }

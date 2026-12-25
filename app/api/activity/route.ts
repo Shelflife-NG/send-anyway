@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (rateLimited(clientKey(req, "activity"), 120)) {
+  if (await rateLimited(clientKey(req, "activity"), 120)) {
     return NextResponse.json({ error: "Too many activity records. Wait a minute." }, { status: 429 });
   }
   const body = await req.json().catch(() => ({}));

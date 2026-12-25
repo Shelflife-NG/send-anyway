@@ -95,7 +95,7 @@ export default function ClaimPage() {
     const signed = await sign(data.xdr);
     const submit = await fetch("/api/sponsor", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "submit", xdr: signed, network: send.network }),
+      body: JSON.stringify({ action: "submit", xdr: signed, setupGrant:data.setupGrant, network: send.network }),
     });
     const submitted = await submit.json();
     if (!submit.ok) throw new Error(submitted.error || "Wallet setup failed.");
@@ -106,7 +106,7 @@ export default function ClaimPage() {
     // its fee and sequence, which stranded XLM claims on retry.
     const res = await fetch("/api/sponsor", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "feebump", xdr: tx.toXDR(), network: send.network }),
+      body: JSON.stringify({ action: "feebump", sendId:id, xdr: tx.toXDR(), network: send.network }),
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.hash) return data.hash as string;

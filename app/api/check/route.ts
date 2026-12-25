@@ -6,7 +6,7 @@ import { rateLimited, clientKey } from "@/lib/rate-limit";
 import { routeDecision } from "@/lib/logic.mjs";
 
 export async function POST(req: NextRequest) {
-  if (rateLimited(clientKey(req, "check"), 120)) {
+  if (await rateLimited(clientKey(req, "check"), 120)) {
     return NextResponse.json({ error: "Too many checks. Wait a minute." }, { status: 429 });
   }
   // Wallet screens check without a key. SDK calls present one, and a wrong
