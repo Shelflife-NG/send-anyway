@@ -6,8 +6,8 @@ import { safeEqual } from "@/lib/vault";
 export async function POST(req: NextRequest) {
   const signature = req.headers.get("x-anyway-signature") || "";
   const raw = await req.text();
-  const secret = process.env.WEBHOOK_SECRET || "send-anyway-local-webhook-secret";
-  if (!signature || !safeEqual(signature, webhookSignature(secret, raw))) {
+  const secret = process.env.WEBHOOK_SECRET || "";
+  if (!secret || !signature || !safeEqual(signature, webhookSignature(secret, raw))) {
     return NextResponse.json({ error: "bad signature" }, { status: 401 });
   }
   return NextResponse.json({ received: true });

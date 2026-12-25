@@ -64,6 +64,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const [lastReceipt, setLastReceipt] = useState("");
   const [swapReceipt, setSwapReceipt] = useState("");
   const [sentKey, setSentKey] = useState("");
+  const [pendingRecord,setPendingRecord]=useState<any>(null);
 
   const [revealedSecret, setRevealedSecret] = useState("");
   const [revealUnderstood, setRevealUnderstood] = useState(false);
@@ -221,7 +222,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       } catch {}
       if (email.includes("@")) {
         setSigninEmail(email);
-        fetch("/api/users", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email, publicKey: made.publicKey, consentPromo: createPromo, consentSource: "wallet-create", survey: {} }) }).catch(() => {});
+        localStorage.setItem("anyway-pending-profile",JSON.stringify({email,publicKey:made.publicKey,consentPromo:createPromo,survey:{}}));
       }
       localStorage.setItem("anyway-onboarding-pending", "1");
       setMessage(email.includes("@") ? "Wallet created. Confirm your email and save your encrypted backup from Home." : "Wallet created on this device. Set up your backup from Home.");
@@ -257,7 +258,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
           setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve in ${displayName}, then come back here.` : next === "approved" ? "Approved. Finishing setup." : "Opening your wallet.");
           if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info");
         });
-        const sub = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit", xdr: signed, network: live ? "mainnet" : "testnet" }) });
+        const sub = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit", xdr: signed, setupGrant:data.setupGrant, network: live ? "mainnet" : "testnet" }) });
         const submitted = await sub.json();
         if (!sub.ok) throw new Error(submitted.error);
         recordActivity({ wallet, kind: "ready", title: "Made ready to receive dollars", detail: "USDC trustline added", network: live ? "mainnet" : "testnet", txHash: submitted.hash });
@@ -302,6 +303,18 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
     finally { setBusy(false); }
   }
 
+  async function retryRecord(){
+    if(!pendingRecord||pendingRecord.record.sender!==wallet||busy)return;
+    setBusy(true);
+    try{
+      const recorded=await recordSendWithRetry(pendingRecord);
+      if(!recorded){setStageMessage("Record still unavailable. Keep this page open and do not send again.");return;}
+      setPendingRecord(null);setStage("done");setLastReceipt(recorded.send.id);
+      if(pendingRecord.record.route==="claimable"){setLastClaimLink(window.location.origin+pendingRecord.claimLink);setLastClaim({email:pendingRecord.record.contact,amount:pendingRecord.record.amount,asset:pendingRecord.record.asset});}
+      setStageMessage("Transfer record confirmed. You can share the receipt or claim link.");refreshSends();refreshActivity();
+    }finally{setBusy(false);}
+  }
+
   async function sendMoney() {
     if (!review || busy || review.key !== draftKey) return;
     if (Date.now() - review.preparedAt > 120000) { setReview(null); setStage("failed"); setStageMessage("Review expired. Review the transfer again."); return; }
@@ -332,12 +345,15 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       const packed = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(send)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
       const claimToken = claimKeys ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : "";
       const claimLink = claimKeys ? `/claim/${send.id}#${claimToken}.${packed}` : `/claim/${send.id}#.${packed}`;
-      const recorded = await recordSendWithRetry({ record: send, claimLink, escrowSecret: claimKeys?.secret(), claimToken });
+      const payload={record:send,claimLink,escrowSecret:claimKeys?.secret(),claimToken};
+      setPendingRecord(payload);
+      const recorded=await recordSendWithRetry(payload);
+      if(recorded)setPendingRecord(null);
       setSentKey(draftKey); setReview(null);
       setStage("done");
-      setLastReceipt(send.id);
-      if (!ready) { setLastClaimLink(`${window.location.origin}${claimLink}`); setLastClaim({ email: contact, amount: sendAmount, asset }); } else { setLastClaimLink(""); setLastClaim(null); }
-      setStageMessage(ready
+      setLastReceipt(recorded?send.id:"");
+      if (!ready && recorded) { setLastClaimLink(`${window.location.origin}${claimLink}`); setLastClaim({ email: contact, amount: sendAmount, asset }); } else { setLastClaimLink(""); setLastClaim(null); }
+      setStageMessage(!recorded ? "The Stellar transaction was submitted, but Anyway could not confirm its record. Do not send again. Check Activity or contact support with the transaction hash." : ready
         ? "Sent. Money landed in their wallet."
         : recorded?.send?.emailStatus === "sent"
           ? `Sent. Claim email sent to ${contact}.`
@@ -489,13 +505,15 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   async function verifySigninCode() {
     const email = signinEmail.trim().toLowerCase();
     setSigninState("verifying");
+    let profile:any;try{profile=JSON.parse(localStorage.getItem("anyway-pending-profile")||"null");}catch{}
     const res = await fetch("/api/wallet-link", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "code-verify", email, code: signinCode }),
+      body: JSON.stringify({ action: "code-verify", email, code: signinCode, profile }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { setSigninState("sent"); setSigninNote(data.error || "Code not right."); return; }
     setSigninState("verified"); setSigninCode("");
+    if(data.profileSaved&&profile?.email===email&&profile?.publicKey===data.publicKey)localStorage.removeItem("anyway-pending-profile");
     if (data.backup && saved?.publicKey !== data.backup.publicKey) {
       try {
         const pin = await askWalletPin({ title: "Enter your PIN", detail: "Your email code checked out. Enter the PIN you set when you created this wallet to open the encrypted backup on this device.", mode: "enter" });
@@ -515,8 +533,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       }
     }
     if (data.linked && data.publicKey) {
-      setLinkedEmail(email);
-      await setBrowserWalletEmail(email);
+      if (saved?.publicKey === data.publicKey || wallet === data.publicKey) {setLinkedEmail(email);await setBrowserWalletEmail(email);}
       if (saved?.publicKey === data.publicKey) {
         localStorage.removeItem("anyway-signed-out");
         connect(data.publicKey, "browser");
@@ -550,7 +567,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
         backup = await encryptBackup(secret, pin);
       }
       const issuedAt = Date.now();
-      const proof = await signBrowserWalletMessage(`Anyway encrypted backup for ${email} at ${issuedAt}`, "Approve saving your encrypted backup. The server stores ciphertext only and cannot open it.");
+      const proof = await signBrowserWalletMessage(JSON.stringify(["anyway-backup-v2",email,wallet,issuedAt,backup.ciphertext,backup.salt,backup.iv,backup.iterations]), "Approve saving your encrypted backup. The server stores ciphertext only and cannot open it.");
       const res = await fetch("/api/wallet-link", {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ action: "backup-save", email, publicKey: wallet, backup, issuedAt, signature: proof.signature }),
@@ -756,9 +773,10 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             <div className="field-heading"><label htmlFor="send-expiry">Claim window</label><HelpTip label="What is a claim window?">Applies only if the recipient cannot receive immediately. After this time you can reclaim unclaimed funds from Activity.</HelpTip></div>
               <select id="send-expiry" className="input" value={expiry} disabled={busy} onChange={(e) => setExpiry(e.target.value)}><option value="2880">48 hours</option><option value="10080">7 days</option><option value="43200">30 days</option></select>
 
-            <button className="btn wallet-big-btn" onClick={reviewMoney} disabled={busy || !validTransferAmount(amount) || !validRecipient(contact, confirmContact) || sentKey === draftKey}>{busy ? "Checking transfer…" : sentKey === draftKey ? "Transfer submitted" : "Review transfer"}</button>
+            <button className="btn wallet-big-btn" onClick={reviewMoney} disabled={busy || !validTransferAmount(amount) || !validRecipient(contact, confirmContact) || (sentKey === draftKey || Boolean(pendingRecord))}>{busy ? "Checking transfer…" : sentKey === draftKey ? "Transfer submitted" : "Review transfer"}</button>
             </>}
             <FlowStatus stage={stage} message={stageMessage} />
+            {pendingRecord&&pendingRecord.record.sender===wallet&&<div className="note-box"><p>Keep this page open until the transfer record is saved. This will not send another payment.</p><button type="button" className="btn-ghost" disabled={busy} onClick={retryRecord}>Retry saving record</button></div>}
             {stage === "done" && lastReceipt && <ReceiptActions id={lastReceipt} />}
             {lastClaimLink && <ClaimShareActions link={lastClaimLink} email={lastClaim?.email} amount={lastClaim?.amount} asset={lastClaim?.asset} onCopied={() => toast("Claim link copied.", "ok")} />}
             {!live && asset === "USDC" && balances && Number(balances.usdc) < (Number(amount) || 0) && (

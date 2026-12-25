@@ -11,7 +11,7 @@ export async function recordSendWithRetry(payload: unknown) {
       });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.send) return data;
-      if (res.status !== 400 && res.status < 500) return null;
+      if (![400,409,429].includes(res.status) && res.status < 500) return null;
     } catch {}
     if (attempt < 4) await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
   }

@@ -1,3 +1,4 @@
+import { rateLimited, clientKey } from "@/lib/rate-limit";
 import { NextRequest, NextResponse } from "next/server";
 import { checkDestination, fundTestWallet } from "@/lib/stellar";
 import { recordActivity } from "@/lib/activity";
@@ -8,6 +9,7 @@ export async function POST(req: NextRequest) {
   if (!/^G[A-Z2-7]{55}$/.test(destination)) {
     return NextResponse.json({ error: "Connect a Stellar wallet first." }, { status: 400 });
   }
+  if(await rateLimited(clientKey(req,"test-funds"),10)||await rateLimited("test-funds-wallet:"+destination,3,600000))return NextResponse.json({error:"Test funds limit reached. Try again later."},{status:429});
   const check = await checkDestination(destination, "USDC");
   if (!check.accountExists) {
     return NextResponse.json({ error: "Fund this testnet account with Friendbot first, then add the USDC trustline." }, { status: 400 });

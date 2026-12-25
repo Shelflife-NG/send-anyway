@@ -1004,3 +1004,29 @@ html[data-theme="dark"] .wallet-balance-card h1 small{color:var(--text-muted)}
 @media(prefers-reduced-motion:no-preference){.wallet-bottom-nav button,.dev-start-link,.hero-transfer-form .btn{transition:background-color .15s ease,color .15s ease,border-color .15s ease}}
 .wallet-waiting{grid-template-columns:42px minmax(0,1fr) auto}.wallet-waiting>span{grid-row:auto}.wallet-waiting>svg{justify-self:end}
 .wallet-home .wallet-backup-prompt{grid-column:1/-1}
+
+/* Mobile reliability pass: keep overlay geometry separate from layout. */
+.help-popover.help-popover-portal{position:fixed;right:auto;bottom:auto;z-index:2000;box-sizing:border-box;width:min(264px,calc(100vw - 24px));max-width:none;max-height:calc(100dvh - 24px);overflow:auto;overscroll-behavior:contain}
+.receive-detail{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);width:100%;gap:12px;align-items:start;text-align:left;padding:10px 0;border-top:1px solid var(--line)}
+.receive-detail b{text-align:right;overflow-wrap:anywhere}
+.settings-group-body>div:has(>a.btn-link){grid-template-columns:minmax(0,1fr);gap:6px}
+.settings-group-body>div:has(>a.btn-link)>a{grid-column:1;grid-row:auto;justify-self:start;white-space:normal;text-align:left;margin-top:5px}
+.tx .tabs{border-radius:12px}
+table.sends td.empty,table.receivers-table td.empty{display:table-cell!important;width:auto!important;text-align:center;padding:24px 12px!important}
+@media(max-width:767px){
+  .tx .tabs{display:flex;flex-wrap:nowrap;overflow-x:auto;max-width:100%;width:100%;padding:4px;gap:3px;scrollbar-width:thin;overscroll-behavior-x:contain;scroll-padding:4px}
+  .tx .tabs button{flex:0 0 auto;min-height:42px;white-space:nowrap;padding:8px 12px;font-size:13px}
+  .tx-head{min-width:0;display:block}
+  .wallet-settings .settings-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));width:100%;gap:4px}
+  .wallet-settings .settings-nav button{display:flex;flex-direction:column;justify-content:center;align-items:center;white-space:normal;min-width:0;text-align:center;font-size:12px;padding:8px 4px;min-height:54px;line-height:1.25}
+  .wallet-settings .settings-nav button svg{display:block}
+  .wallet-settings .settings-group-body{padding-inline:0}
+  .wallet-settings .settings-group-body>div>button:not(.reveal-btn){white-space:normal;min-width:0}
+  .wallet-settings .settings-group-body>div:has(>a.btn-link){padding-block:16px}
+  .wallet-receive .receive-detail{font-size:14px;gap:10px}
+  .wallet-panel,.tx,.wallet-options{min-width:0}
+  .wallet-app:not(.wallet-auth-only){padding-bottom:calc(112px + env(safe-area-inset-bottom))}
+  .wallet-bottom-nav,.dev-bottom-nav{scroll-margin-bottom:calc(96px + env(safe-area-inset-bottom))}
+  .wallet-panel input,.wallet-panel select,.wallet-panel button{scroll-margin-bottom:calc(112px + env(safe-area-inset-bottom))}
+  table.sends th:nth-child(5),table.sends td:nth-child(5){display:table-cell}
+}

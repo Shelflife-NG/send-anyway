@@ -2,9 +2,10 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
-import { neon } from "@neondatabase/serverless";
+import { database } from "./database";
 import { baseUrl } from "./site-url";
 import { deliverDeveloperWebhook } from "./webhook-target";
+import { receiverTotals } from "./transfer-rules.mjs";
 import { encodeCursor, pageRows } from "./paging.mjs";
 
 export const HORIZON = "https://horizon-testnet.stellar.org";
@@ -53,14 +54,10 @@ function saveLocalStore(store: { sends: Send[]; webhooks: WebhookLog[] }) {
   try { writeJson(STORE_FILE, store); } catch {}
 }
 
-let sqlClient: any = null;
 let schemaReady: Promise<void> | null = null;
-function db() {
-  if (!process.env.DATABASE_URL) return null;
-  if (!sqlClient) sqlClient = neon(process.env.DATABASE_URL);
-  return sqlClient;
-}
+const db = (): any => database();
 async function ensureSchema(sql: any) {
+  if(process.env.VERCEL==="1"||process.env.NODE_ENV==="production")return;
   if (!schemaReady) {
     schemaReady = (async () => {
       await sql`create table if not exists sends (id text primary key, amount text not null, asset text not null, issuer text not null, destination text not null, contact text not null, note text not null default '', route text not null, status text not null, created_at timestamptz not null, expires_at timestamptz not null, create_tx text, claim_tx text, balance_id text, claim_public text, network text not null default 'testnet', sender text, updated_at timestamptz not null default now())`;
@@ -94,7 +91,7 @@ async function ensureSchema(sql: any) {
       await sql`create index if not exists webhooks_at_idx on webhooks (at desc)`;
     })();
   }
-  await schemaReady;
+  try { await schemaReady; } catch (error) { schemaReady = null; throw error; }
 }
 
 function sendFromRow(row: any): Send { return {
@@ -134,12 +131,12 @@ export async function loadStore(): Promise<{ sends: Send[]; webhooks: WebhookLog
 }
 
 /** A scoped read, not the global write/reconciliation snapshot. */
-export async function readSendPage({owner,sender,network,limit,cursor}: {owner:string|null;sender:string;network:string|null;limit:number;cursor:{at:string;id:string}|null}) {
+export async function readSendPage({owner,sender,network,limit,cursor,statuses=[]}: {owner:string|null;sender:string;network:string|null;limit:number;cursor:{at:string;id:string}|null;statuses?:string[]}) {
   if (!owner&&!sender) return {sends:[],webhooks:[],nextCursor:null};
   const sql=db();
   if(!sql){
     const store=loadLocalStore();
-    const scoped=store.sends.filter(s=>(owner?(s.owner||s.sender)===owner||s.sender===owner:s.sender===sender)&&(!network||s.network===network));
+    const scoped=store.sends.filter(s=>(owner?(s.owner||s.sender)===owner||s.sender===owner:s.sender===sender)&&(!network||s.network===network)&&(!statuses.length||statuses.includes(s.status)));
     const {items,nextCursor}=pageRows(scoped,limit,cursor);
     const ids=new Set(items.map((s:Send)=>s.id));
     return {sends:items,webhooks:store.webhooks.filter(h=>ids.has(h.sendId)).slice(0,50),nextCursor};
@@ -148,12 +145,31 @@ export async function readSendPage({owner,sender,network,limit,cursor}: {owner:s
   const rows=await sql`select * from sends where
     ((${owner}::text is not null and (owner=${owner} or sender=${owner})) or (${owner}::text is null and sender=${sender}))
     and (${network}::text is null or network=${network})
+    and (${statuses.length===0} or status=any(${statuses}::text[]))
     and (${cursor?.at||null}::timestamptz is null or (created_at,id)<(${cursor?.at||null}::timestamptz,${cursor?.id||""}))
     order by created_at desc,id desc limit ${limit+1}`;
   const sends=rows.slice(0,limit).map(sendFromRow);
   const ids=sends.map((s:Send)=>s.id);
   const hooks=ids.length?await sql`select * from webhooks where send_id=any(${ids}::text[]) order by at desc limit 50`:[];
   return {sends,webhooks:hooks.map((r:any)=>({id:r.id,event:r.event,sendId:r.send_id,signature:r.signature,delivered:r.delivered,at:new Date(r.at).toISOString(),attempts:r.attempts||1,target:r.target||undefined})),nextCursor:rows.length>limit?encodeCursor(sends.at(-1)):null};
+}
+
+/** Group the complete scoped history in the database before paging receivers.
+ * Never aggregate unlike assets or expose receiver contact data without owner proof. */
+export async function readReceivers(owner:string,network:string,offset:number,limit:number){
+  const sql=db();
+  if(!sql){
+    const all=receiverTotals(loadLocalStore().sends.filter(s=>(s.owner===owner||s.sender===owner)&&s.network===network));
+    return {receivers:all.slice(offset,offset+limit),nextOffset:all.length>offset+limit?offset+limit:null};
+  }
+  await ensureSchema(sql);
+  const rows=await sql`select contact, count(*)::int as count, count(*) filter(where status='waiting')::int as waiting,
+    max(created_at) as last,
+    coalesce(sum(case when asset='USDC' and amount ~ '^[0-9]+(\\.[0-9]+)?$' then amount::numeric else 0 end),0)::text as usdc,
+    coalesce(sum(case when asset='XLM' and amount ~ '^[0-9]+(\\.[0-9]+)?$' then amount::numeric else 0 end),0)::text as xlm
+    from sends where (owner=${owner} or sender=${owner}) and network=${network}
+    group by contact order by max(created_at) desc,contact asc offset ${offset} limit ${limit+1}`;
+  return {receivers:rows.slice(0,limit).map((r:any)=>({key:r.contact,contact:r.contact,count:r.count,waiting:r.waiting,last:new Date(r.last).toISOString(),totals:{...(Number(r.usdc)?{USDC:r.usdc}:{}),...(Number(r.xlm)?{XLM:r.xlm}:{})}})),nextOffset:rows.length>limit?offset+limit:null};
 }
 
 export async function saveStore(store: { sends: Send[]; webhooks: WebhookLog[] }) {
@@ -163,7 +179,7 @@ export async function saveStore(store: { sends: Send[]; webhooks: WebhookLog[] }
   for (const send of store.sends) {
     await sql`insert into sends (id, amount, asset, issuer, destination, contact, note, route, status, created_at, expires_at, create_tx, claim_tx, balance_id, claim_public, network, sender, email_status, email_id, email_sent_at, email_provider, email_fallback, email_error, reminder_id, reminder_at, escrow_secret_enc, claim_token_hash, otp_hash, otp_expires_at, otp_verified_at, audit, owner, via_api, updated_at)
       values (${send.id}, ${send.amount}, ${send.asset}, ${send.issuer}, ${send.destination}, ${send.contact}, ${send.note || ""}, ${send.route}, ${send.status}, ${send.createdAt}, ${send.expiresAt}, ${send.createTx || null}, ${send.claimTx || null}, ${send.balanceId || null}, ${send.claimPublic || null}, ${send.network || "testnet"}, ${send.sender || null}, ${send.emailStatus || null}, ${send.emailId || null}, ${send.emailSentAt || null}, ${send.emailProvider || null}, ${Boolean(send.emailFallback)}, ${send.emailError || null}, ${send.reminderId || null}, ${send.reminderAt || null}, ${send.escrowSecretEnc || null}, ${send.claimTokenHash || null}, ${send.otpHash || null}, ${send.otpExpiresAt || null}, ${send.otpVerifiedAt || null}, ${send.audit || null}, ${send.owner || send.sender || null}, ${Boolean(send.viaApi)}, now())
-      on conflict (id) do update set status = excluded.status, destination = excluded.destination, claim_tx = excluded.claim_tx, balance_id = excluded.balance_id, email_status = excluded.email_status, email_id = excluded.email_id, email_sent_at = excluded.email_sent_at, email_provider = excluded.email_provider, email_fallback = excluded.email_fallback, email_error = excluded.email_error, reminder_id = excluded.reminder_id, reminder_at = excluded.reminder_at, escrow_secret_enc = excluded.escrow_secret_enc, claim_token_hash = excluded.claim_token_hash, otp_hash = excluded.otp_hash, otp_expires_at = excluded.otp_expires_at, otp_verified_at = excluded.otp_verified_at, audit = excluded.audit, contact = excluded.contact, owner = excluded.owner, via_api = excluded.via_api, updated_at = now()`;
+      on conflict (id) do update set status = excluded.status, destination = excluded.destination, claim_tx = excluded.claim_tx, balance_id = excluded.balance_id, email_status = excluded.email_status, email_id = excluded.email_id, email_sent_at = excluded.email_sent_at, email_provider = excluded.email_provider, email_fallback = excluded.email_fallback, email_error = excluded.email_error, reminder_id = excluded.reminder_id, reminder_at = excluded.reminder_at, escrow_secret_enc = excluded.escrow_secret_enc, claim_token_hash = excluded.claim_token_hash, otp_hash = excluded.otp_hash, otp_expires_at = excluded.otp_expires_at, otp_verified_at = excluded.otp_verified_at, audit = excluded.audit, contact = excluded.contact, owner = excluded.owner, via_api = excluded.via_api, updated_at = now() where sends.status='waiting' or sends.status=excluded.status`;
     await sql`insert into receivers (contact, destination, send_count) values (${send.contact}, ${send.destination}, 1)
       on conflict (contact) do update set destination = excluded.destination, last_seen_at = now()`;
   }
@@ -276,7 +292,7 @@ export async function checkDestination(destination: string, assetCode: string = 
 // Sponsor keys: test issuer on testnet, funded SPONSOR_SECRET wallet on mainnet.
 export async function sponsorKeysFor(network?: string) {
   if (network !== "mainnet") return (await testIssuer()).issuer;
-  if (!process.env.SPONSOR_SECRET) return null;
+  if (process.env.ENABLE_MAINNET_SPONSORSHIP!=="1" || !process.env.SPONSOR_SECRET) return null;
   try { return StellarSdk.Keypair.fromSecret(process.env.SPONSOR_SECRET); } catch { return null; }
 }
 
@@ -421,7 +437,7 @@ export async function findSend(id: string, network?:string, tx?:string):Promise<
   const sql=db();
   if(!sql)return loadLocalStore().sends.find(s=>s.id===id||(tx&&s.network===network&&s.createTx===tx));
   await ensureSchema(sql);
-  const rows=await sql`select * from sends where id=${id} or (${tx||null}::text is not null and network=${network||null} and create_tx=${tx||null}) limit 1`;
+  const rows=await sql`select * from sends where id=${id} or (${tx||null}::text is not null and network=${network||null} and lower(create_tx)=${tx||null}) limit 1`;
   return rows[0]?sendFromRow(rows[0]):undefined;
 }
 function amountKey(value:unknown){
@@ -466,58 +482,56 @@ export function webhookSignature(secret: string, payload: string) {
   return crypto.createHmac("sha256", secret).update(payload).digest("hex");
 }
 
-export async function fireWebhook(event: string, send: Send) {
-  const payload = JSON.stringify({
-    event, sendId: send.id, status: send.status, amount: send.amount,
-    asset: String(send.asset || "").replace(/ \(.*\)$/, ""),
-    network: send.network || "testnet",
-    createTx: send.createTx || null, claimTx: send.claimTx || null,
-    expiresAt: send.expiresAt, at: new Date().toISOString(),
-  });
-  // Developer sends go to the developer's own webhook URL, signed with their
-  // own secret. Wallet sends go to Anyway's internal receiver.
-  let target = "";
-  let developerTarget=false;
-  let secret = process.env.WEBHOOK_SECRET || "send-anyway-local-webhook-secret";
-  if (send.viaApi && send.owner) {
-    const { devSecrets } = await import("./dev-config");
-    const dev = await devSecrets(send.owner).catch(() => null);
-    if (dev?.webhookUrl) {
-      target = dev.webhookUrl;
-      developerTarget=true;
-      secret = dev.webhookSecret || "";
-    }
+type DeliveryJob = {id:string; event:string; send_id:string; payload:string; owner:string|null; via_api:boolean; attempts:number};
+async function deliverJob(job:DeliveryJob){
+  const sql=db();
+  let target = "", developerTarget=false, secret=process.env.WEBHOOK_SECRET||"";
+  if (job.via_api && job.owner) {
+    const {devSecrets}=await import("./dev-config");
+    const dev=await devSecrets(job.owner);
+    if(dev?.webhookUrl){target=dev.webhookUrl;developerTarget=true;secret=dev.webhookSecret||"";}
   }
-  if (!target) {
-    const base = baseUrl("http://localhost:3210");
-    target = `${base}/api/webhook-receiver`;
-  }
-  const signature = webhookSignature(secret, payload);
-  let delivered = false;
-  let attempts = 0;
-  for (const wait of [0, 600, 1800]) {
-    if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
-    attempts += 1;
-    try {
-      if(developerTarget){delivered=Boolean(secret)&&await deliverDeveloperWebhook(target,payload,signature);if(delivered)break;continue;}
-      const res = await fetch(target, {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-anyway-signature": signature },
-        body: payload,
-        signal: AbortSignal.timeout(8000),
-        redirect:"error",
-      });
-      delivered = res.ok;
-    } catch { delivered = false; }
-    if (delivered) break;
-  }
-  let targetHost = "";
-  try { targetHost = new URL(target).host; } catch {}
-  const hook:WebhookLog = {
-    id: crypto.randomUUID(), event, sendId: send.id,
-    signature: signature.slice(0, 16) + "...", delivered,
-    at: new Date().toISOString(), attempts, target: targetHost,
-  };
-  await saveStore({sends:[],webhooks:[hook]});
+  if(!target)target=baseUrl("http://localhost:3210")+"/api/webhook-receiver";
+  const signature=secret?webhookSignature(secret,job.payload):"";
+  let delivered=false;
+  try{
+    if(secret)delivered=developerTarget?await deliverDeveloperWebhook(target,job.payload,signature):
+      (await fetch(target,{method:"POST",headers:{"content-type":"application/json","x-anyway-signature":signature},body:job.payload,signal:AbortSignal.timeout(8000),redirect:"error"})).ok;
+  }catch{}
+  const attempts=job.attempts+1;
+  let targetHost="";try{targetHost=new URL(target).host;}catch{}
+  await saveStore({sends:[],webhooks:[{id:job.id,event:job.event,sendId:job.send_id,signature:signature.slice(0,16)+"...",delivered,at:new Date().toISOString(),attempts,target:targetHost}]});
+  if(sql)await sql`update webhook_jobs set attempts=${attempts}, delivered=${delivered},
+    next_attempt_at=now()+(${Math.min(3600,30*2**Math.min(attempts,7))}*interval '1 second'),locked_until=null
+    where id=${job.id}`;
   return delivered;
+}
+export async function processWebhookJobs(limit=5,id?:string){
+  const sql=db();
+  if(!sql)return 0;
+  // Atomic job claim; expired leases recover interrupted workers.
+  const jobs:DeliveryJob[]=await sql`with due as (
+    select id from webhook_jobs where not delivered and attempts<8 and next_attempt_at<=now()
+    and (locked_until is null or locked_until<=now()) and (${id||null}::text is null or id=${id||null})
+    order by next_attempt_at limit ${Math.min(10,limit)} for update skip locked
+  ) update webhook_jobs j set locked_until=now()+interval '2 minutes'
+    from due where j.id=due.id returning j.*`;
+  await Promise.all(jobs.map(job=>deliverJob(job).catch(()=>false)));
+  return jobs.length;
+}
+export async function fireWebhook(event: string, send: Send) {
+  const id=crypto.createHash("md5").update(send.id+":"+event).digest("hex");
+  const payload=JSON.stringify({
+    eventId:id,event,sendId:send.id,status:send.status,amount:send.amount,
+    asset:String(send.asset||"").replace(/ \(.*\)$/,""),network:send.network||"testnet",
+    createTx:send.createTx||null,claimTx:send.claimTx||null,expiresAt:send.expiresAt,at:new Date().toISOString()
+  });
+  const job={id,event,send_id:send.id,payload,owner:send.owner||null,via_api:Boolean(send.viaApi),attempts:0};
+  const sql=db();
+  if(!sql)return deliverJob(job);
+  await sql`insert into webhook_jobs (id,event,send_id,payload,owner,via_api)
+    values (${id},${event},${send.id},${payload},${job.owner},${job.via_api}) on conflict (id) do nothing`;
+  // Try once now, then let scheduled worker handle failures outside request.
+  await processWebhookJobs(1,id);
+  return true;
 }

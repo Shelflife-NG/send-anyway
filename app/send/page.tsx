@@ -39,6 +39,7 @@ function SendInner() {
   const [stage, setStage] = useState<FlowStage>("idle");
   const [stageMessage, setStageMessage] = useState("");
   const [sentKey, setSentKey] = useState("");
+  const [pendingRecord,setPendingRecord]=useState<any>(null);
   const [review, setReview] = useState<PreparedTransfer | null>(null);
   const transferInput = {wallet, mode, asset, amount, contact, confirmation: confirmContact, expiry, note};
   const draftKey = transferKey(transferInput);
@@ -100,6 +101,17 @@ function SendInner() {
     catch (e: any) { setStage("failed"); setStageMessage(e?.message || "Could not prepare transfer."); }
     finally { setBusy(""); }
   }
+  async function retryRecord(){
+    if(!pendingRecord||pendingRecord.record.sender!==wallet||busy)return;
+    setBusy("record");
+    try{
+      const recorded=await recordSendWithRetry(pendingRecord);
+      if(!recorded){setStageMessage("Record still unavailable. Keep this page open and do not send again.");return;}
+      setPendingRecord(null);setStage("done");setResult({send:recorded.send,claimLink:pendingRecord.claimLink,reason:"Record confirmed"});
+      setStageMessage("Transfer record confirmed.");await refresh();
+    }finally{setBusy("");}
+  }
+
   async function walletSend() {
     if (!review || review.key !== draftKey || busy) return;
     if (Date.now() - review.preparedAt > 120000) { setReview(null); setStage("failed"); setStageMessage("Review expired. Review the transfer again."); return; }
@@ -133,17 +145,20 @@ function SendInner() {
       const packed = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(send)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
       const claimToken = claimKeys ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : "";
       const claimLink = claimKeys ? `/claim/${send.id}#${claimToken}.${packed}` : `/claim/${send.id}#.${packed}`;
-      const recorded = await recordSendWithRetry({ record: send, claimLink, escrowSecret: claimKeys?.secret(), claimToken });
+      const payload={record:send,claimLink,escrowSecret:claimKeys?.secret(),claimToken};
+      setPendingRecord(payload);
+      const recorded=await recordSendWithRetry(payload);
+      if(recorded)setPendingRecord(null);
       setSentKey(draftKey); setReview(null);
       setStage("done");
-      setStageMessage(ready
+      setStageMessage(!recorded ? "The Stellar transaction was submitted, but Anyway could not confirm its record. Do not send again. Check Activity or contact support with the transaction hash." : ready
         ? "Sent. Money landed in their wallet."
         : recorded?.send?.emailStatus === "sent"
           ? `Sent. Claim email sent to ${contact}.`
           : contact.includes("@")
             ? `Sent. We could not email ${contact}. Copy the claim link below and send it to them yourself. Do not send the money again.`
             : "Sent. Copy the claim link below and send it to them yourself. Do not send the money again.");
-      setResult({ send: recorded?.send || send, reason: ready ? "Landed." : "Waiting safely.", claimLink, emailConfigured: recorded?.emailConfigured });
+      setResult({ send: recorded?.send || {...send,id:""}, reason: !recorded ? "Record not confirmed" : ready ? "Landed." : "Waiting safely.", claimLink:recorded?claimLink:"", emailConfigured: recorded?.emailConfigured });
       await refresh();
     } catch (e: any) {
       setReview(null); setStage("failed");
@@ -274,12 +289,13 @@ function SendInner() {
                   )}
                   {error && <p className="err">{error}</p>}
                   <div className="row">
-                    <button className="btn grow" onClick={reviewSend} disabled={Boolean(busy || review) || !validTransferAmount(amount) || !validRecipient(contact, confirmContact) || sentKey === draftKey}>{busy === "send" ? "Checking transfer…" : sentKey === draftKey ? "Transfer submitted" : "Review transfer"}</button>
+                    <button className="btn grow" onClick={reviewSend} disabled={Boolean(busy || review) || !validTransferAmount(amount) || !validRecipient(contact, confirmContact) || (sentKey === draftKey || Boolean(pendingRecord))}>{busy === "send" ? "Checking transfer…" : sentKey === draftKey ? "Transfer submitted" : "Review transfer"}</button>
                     <button className="btn-ghost" onClick={doCheck} disabled={Boolean(busy || review) || !contact.startsWith("G")}>{busy === "check" ? "Checking…" : "Check receiver"}</button>
 
                   </div>
                   {review && <TransferReviewCard review={review} busy={Boolean(busy)} onEdit={() => setReview(null)} onConfirm={walletSend} />}
                   <FlowStatus stage={stage} message={stageMessage} />
+                  {pendingRecord&&pendingRecord.record.sender===wallet&&<div className="note-box"><p>Keep this page open until the transfer record is saved. This will not send another payment.</p><button type="button" className="btn-ghost" disabled={Boolean(busy)} onClick={retryRecord}>Retry saving record</button></div>}
                                   </div>
               </>
             )}

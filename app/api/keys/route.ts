@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (rateLimited(clientKey(req, "keys"), 30)) {
+  if (await rateLimited(clientKey(req, "keys"), 30)) {
     return NextResponse.json({ error: "Too many tries. Wait a minute." }, { status: 429 });
   }
   const owner = requestOwner(req);

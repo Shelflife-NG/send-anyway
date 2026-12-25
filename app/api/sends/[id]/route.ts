@@ -1,3 +1,5 @@
+import { consumeProof } from "@/lib/proof-use";
+import { acquireSendLock } from "@/lib/send-lock";
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import * as StellarSdk from "@stellar/stellar-sdk";
@@ -34,11 +36,14 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 }
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
-  if (rateLimited(clientKey(req, "send-action"), 60)) {
+  if (await rateLimited(clientKey(req, "send-action"), 60)) {
     return NextResponse.json({ error: "Too many tries. Wait a minute." }, { status: 429 });
   }
   const { id } = await ctx.params;
   const body = await req.json().catch(() => ({}));
+  const unlock=await acquireSendLock("send:"+id);
+  if(!unlock)return NextResponse.json({error:"This transfer is being updated. Wait and check its status."},{status:409});
+  try {
   const send:any=await findSend(id);
   const store={sends:send?[send]:[],webhooks:[]};
   if (!send) return NextResponse.json({ error: "Send not found" }, { status: 404 });
@@ -80,11 +85,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (send.status !== "waiting") return NextResponse.json({ error: `Already ${send.status}` }, { status: 400 });
     const proofOk = verifySenderProof(send, String(body.proofXdr || ""), {
       name: "sa-action",
-      value: `${body.action}:${send.id}`,
+      value: body.action==="edit-email"?hashValue(`edit-email:${send.id}:${String(body.email||"").trim()}`):`${body.action}:${send.id}`,
     });
     if (!proofOk) {
       return NextResponse.json({ error: "Sign this change with the sender wallet first." }, { status: 403 });
     }
+    if(!await consumeProof("sender-action",String(body.proofXdr||"")))return NextResponse.json({error:"Approval already used. Approve again."},{status:409});
     const rows = send.audit ? JSON.parse(send.audit) : [];
     const base = baseUrl(new URL(req.url).origin);
 
@@ -129,10 +135,12 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
     const token = crypto.randomBytes(32).toString("base64url");
     send.claimTokenHash = hashValue(token);
+    send.otpHash=undefined;send.otpVerifiedAt=undefined;send.otpExpiresAt=undefined;
     send.audit = JSON.stringify(rows.slice(-50));
     const packed = Buffer.from(JSON.stringify(publicSend(send))).toString("base64url");
     const claimLink = `/claim/${send.id}#${token}.${packed}`;
     const creds = await emailCredsFor(send);
+    await saveStore(store); // invalidate the old link before delivering a new one
     await cancelReminder(send, creds);
     Object.assign(send, await sendClaimEmails(send, `${base}${claimLink}`, creds, crypto.randomBytes(6).toString("hex")));
     await recordActivity({
@@ -149,4 +157,5 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   return NextResponse.json({ error: "Unknown action" }, { status: 400 });
+  } finally { await unlock().catch(()=>{}); }
 }

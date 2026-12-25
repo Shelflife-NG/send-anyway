@@ -1,7 +1,7 @@
 import fs from "fs";
 import path from "path";
 import crypto from "crypto";
-import { neon } from "@neondatabase/serverless";
+import { database } from "./database";
 import { pageRows,encodeCursor } from "./paging.mjs";
 import { maskContact } from "@/lib/vault";
 
@@ -36,14 +36,10 @@ const FILE = path.join(DATA, "activity.json");
 const memory: ActivityRow[] =
   (globalThis as any).__anywayActivity || ((globalThis as any).__anywayActivity = []);
 
-let sqlClient: any = null;
 let schemaReady: Promise<void> | null = null;
-function db() {
-  if (!process.env.DATABASE_URL) return null;
-  if (!sqlClient) sqlClient = neon(process.env.DATABASE_URL);
-  return sqlClient;
-}
+const db = (): any => database();
 async function ensureSchema(sql: any) {
+  if(process.env.VERCEL==="1"||process.env.NODE_ENV==="production")return;
   if (!schemaReady) {
     schemaReady = (async () => {
       await sql`create table if not exists wallet_activity (
@@ -65,7 +61,7 @@ async function ensureSchema(sql: any) {
       await sql`create unique index if not exists wallet_activity_tx_idx on wallet_activity (wallet, kind, tx_hash) where tx_hash <> ''`;
     })();
   }
-  await schemaReady;
+  try { await schemaReady; } catch (error) { schemaReady = null; throw error; }
 }
 
 function clean(value: unknown, max: number) {

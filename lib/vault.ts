@@ -45,7 +45,7 @@ export function verifySenderProof(
     if (tx.source !== send.sender) return false;
     const nowSec = Math.floor(Date.now() / 1000);
     const bounds = tx.timeBounds || tx._timeBounds;
-    if (bounds?.maxTime && Number(bounds.maxTime) > 0 && Number(bounds.maxTime) < nowSec) return false;
+    if (!bounds?.maxTime || Number(bounds.maxTime) < nowSec || Number(bounds.maxTime)>nowSec+600) return false;
     if (bounds?.minTime && Number(bounds.minTime) > nowSec + 300) return false;
     if (expected) {
       const ops = tx.operations || [];

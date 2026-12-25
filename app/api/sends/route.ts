@@ -1,3 +1,4 @@
+import { acquireSendLock } from "@/lib/send-lock";
 import { NextRequest, NextResponse } from "next/server";
 import { testAssetIssuer, readSendPage, findSend, saveStore, fireWebhook, verifyCreateTx } from "@/lib/stellar";
 import { emailConfigured, sendClaimEmails, emailCredsFor } from "@/lib/email";
@@ -31,12 +32,15 @@ export async function GET(req: NextRequest) {
   // Preserve historical SDK callers (no limit parameter) while UI clients
   // opt into smaller pages, scoped in the database itself.
   const limit=query.has("limit")?pageLimit(query.get("limit")):500;
-  const page=await readSendPage({owner,sender:/^G[A-Z2-7]{55}$/.test(sender)?sender:"",network,limit,cursor});
+  const filter=query.get("status");
+  if(filter&&!["waiting","landed","claimed","returned","cancelled"].includes(filter))return NextResponse.json({error:"Invalid status"},{status:400});
+  const statuses=filter==="landed"?["landed","claimed"]:filter?[filter]:[];
+  const page=await readSendPage({owner,sender:/^G[A-Z2-7]{55}$/.test(sender)?sender:"",network,limit,cursor,statuses});
   return NextResponse.json({sends:page.sends.map(owner?publicSend:maskedSend),webhooks:owner?page.webhooks:page.webhooks.map(({signature,...rest}:any)=>({...rest,signature:""})),issuer,emailConfigured:emailConfigured(),nextCursor:page.nextCursor});
 }
 
 export async function POST(req: NextRequest) {
-  if (rateLimited(clientKey(req, "sends"), 60)) {
+  if (await rateLimited(clientKey(req, "sends"), 60)) {
     return NextResponse.json({ error: "Too many sends recorded. Wait a minute." }, { status: 429 });
   }
   const body = await req.json().catch(() => ({}));
@@ -86,6 +90,12 @@ export async function POST(req: NextRequest) {
     try{if(StellarSdk.Keypair.fromSecret(String(body.escrowSecret||"")).publicKey()!==record.destination)throw Error();}catch{return NextResponse.json({error:"Claim wallet does not match the transaction."},{status:400});}
   }
   const claimPathFor=(send:any)=>`/claim/${send.id}#${claimToken}.${Buffer.from(JSON.stringify(publicSend(send))).toString("base64url")}`;
+  const unlockTx=await acquireSendLock("tx:"+record.network+":"+record.createTx);
+  if(!unlockTx)return NextResponse.json({error:"This transaction is being recorded. Check its status before retrying."},{status:409});
+  let unlockId: Awaited<ReturnType<typeof acquireSendLock>>=null;
+  try {
+  unlockId=await acquireSendLock("send:"+record.id);
+  if(!unlockId)return NextResponse.json({error:"This transfer is being updated. Try again shortly."},{status:409});
   const existing:any=await findSend(record.id,record.network,record.createTx);
   if(existing){
     if(existing.id!==record.id||existing.createTx!==record.createTx||existing.sender!==record.sender||existing.network!==record.network)return NextResponse.json({error:"This transfer has already been recorded."},{status:409});
@@ -97,6 +107,7 @@ export async function POST(req: NextRequest) {
       await saveStore({sends:[existing],webhooks:[]});
     }
     const full=tokenOk||Boolean(proofOwner&&[existing.owner,existing.sender].includes(proofOwner));
+    if(process.env.DATABASE_URL&&(existing.status==="waiting"||existing.status==="landed"))await fireWebhook(existing.status==="landed"?"send.landed":"send.waiting",existing);
     return NextResponse.json({send:full?publicSend(existing):maskedSend(existing),emailConfigured:emailConfigured()});
   }
 
@@ -116,11 +127,13 @@ export async function POST(req: NextRequest) {
     record.claimTokenHash = hashValue(String(body.claimToken));
     record.audit = JSON.stringify([{ at: new Date().toISOString(), action: "created", by: record.sender }]);
   }
+  // Persist the signed transfer and encrypted escrow before notifying the recipient.
+  await saveStore({sends:[record],webhooks:[]});
   if (record.status === "waiting" && isEmail) {
     const creds = await emailCredsFor(record);
     Object.assign(record, await sendClaimEmails(record, `${baseUrl()}${claimPathFor(record)}`, creds));
+    await saveStore({sends:[record],webhooks:[]});
   }
-  await saveStore({sends:[record],webhooks:[]});
   await recordActivity({
     wallet: record.sender, kind: "send",
     title: record.status === "landed" ? "Sent" : "Sent, waiting to be claimed",
@@ -145,4 +158,5 @@ export async function POST(req: NextRequest) {
   await fireWebhook(record.status === "landed" ? "send.landed" : "send.waiting", record);
   const creds = await emailCredsFor(record);
   return NextResponse.json({ send: publicSend(record), emailConfigured: emailConfigured(creds) });
+  } finally { if(unlockId)await unlockId().catch(()=>{}); await unlockTx().catch(()=>{}); }
 }

@@ -1,3 +1,4 @@
+import { consumeProof } from "@/lib/proof-use";
 import { NextRequest, NextResponse } from "next/server";
 import { findSend } from "@/lib/stellar";
 import { hashValue, maskContact, safeEqual } from "@/lib/vault";
@@ -18,7 +19,7 @@ import { recordActivity } from "@/lib/activity";
 // The only key material stored is the PIN-encrypted backup ciphertext,
 // which the server cannot open. Restore needs the email code plus the PIN.
 export async function POST(req: NextRequest) {
-  if (rateLimited(clientKey(req, "wallet-link"), 30)) {
+  if (await rateLimited(clientKey(req, "wallet-link"), 30)) {
     return NextResponse.json({ error: "Too many tries. Wait a minute." }, { status: 429 });
   }
   const body = await req.json().catch(() => ({}));
@@ -58,7 +59,8 @@ export async function POST(req: NextRequest) {
     let backupSaved = false;
     if (body.backup?.ciphertext) {
       try {
-        await saveEncryptedBackup({ email, publicKey, ciphertext: String(body.backup.ciphertext), salt: String(body.backup.salt || ""), iv: String(body.backup.iv || ""), iterations: Number(body.backup.iterations) || 600000 });
+        if(!await consumeProof("backup:"+publicKey,String(body.signature||"")))return NextResponse.json({error:"Approval already used. Approve again."},{status:409});
+    await saveEncryptedBackup({ email, publicKey, ciphertext: String(body.backup.ciphertext), salt: String(body.backup.salt || ""), iv: String(body.backup.iv || ""), iterations: Number(body.backup.iterations) || 600000 });
         backupSaved = true;
       } catch {}
     }
@@ -74,7 +76,7 @@ export async function POST(req: NextRequest) {
     if (!isEmailAddress(email)) {
       return NextResponse.json({ error: "Enter a valid email address." }, { status: 400 });
     }
-    if (rateLimited(clientKey(req, `signin:${email}`), 5)) {
+    if (await rateLimited(`signin-email:${email}`, 5)) {
       return NextResponse.json({ error: "Too many codes for this email. Wait a minute." }, { status: 429 });
     }
     const pendingPublicKey = isWalletAddress(body.publicKey) ? String(body.publicKey) : "";
@@ -86,7 +88,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, note: "If this email has an Anyway wallet, a code is on its way." });
     }
     try {
-      const code = await createSigninCode(email, pendingPublicKey);
+      const code = await createSigninCode(email, existing ? "" : pendingPublicKey);
       await sendSigninCodeEmail(email, code);
     } catch (e: any) {
       return NextResponse.json({ error: e?.message || "Code email failed." }, { status: 502 });
@@ -99,7 +101,7 @@ export async function POST(req: NextRequest) {
     if (!isEmailAddress(email)) {
       return NextResponse.json({ error: "Enter a valid email address." }, { status: 400 });
     }
-    if (rateLimited(clientKey(req, `signin-verify:${email}`), 10)) {
+    if (await rateLimited(`signin-verify-email:${email}`, 10)) {
       return NextResponse.json({ error: "Too many code tries. Ask for a new code." }, { status: 429 });
     }
     const result = await verifySigninCode(email, String(body.code || ""));
@@ -110,14 +112,18 @@ export async function POST(req: NextRequest) {
         detail: "Email confirmed for this wallet", network: "testnet",
       });
     }
-    await upsertUser({ email, publicKey: result.link?.publicKey || "", emailVerified: true }).catch(() => null);
+    const profile=body.profile;
+    const approvedProfile=profile && normalizeEmail(profile.email)===email && profile.publicKey===result.link?.publicKey;
+    const profileSaved=await upsertUser({ email, publicKey: result.link?.publicKey || "", emailVerified: true,
+      ...(approvedProfile ? {consentPromo:typeof profile.consentPromo==="boolean"?profile.consentPromo:undefined,consentSource:"verified-onboarding",survey:profile.survey||{}} : {}) }).catch(() => null);
     const backup = await encryptedBackupForEmail(email).catch(() => null);
     return NextResponse.json({
       ok: true,
       email,
       linked: Boolean(result.link),
+      profileSaved:Boolean(profileSaved&&approvedProfile),
       publicKey: result.link?.publicKey || "",
-      backup: backup ? { ciphertext: backup.ciphertext, salt: backup.salt, iv: backup.iv, iterations: backup.iterations, publicKey: backup.publicKey } : null,
+      backup: backup && backup.publicKey===result.link?.publicKey ? { ciphertext: backup.ciphertext, salt: backup.salt, iv: backup.iv, iterations: backup.iterations, publicKey: backup.publicKey } : null,
     });
   }
 
@@ -144,7 +150,7 @@ export async function POST(req: NextRequest) {
     if (!link || link.publicKey !== publicKey) {
       return NextResponse.json({ error: "Link this email to this wallet first." }, { status: 403 });
     }
-    const message = `Anyway encrypted backup for ${email} at ${issuedAt}`;
+    const message = JSON.stringify(["anyway-backup-v2",email,publicKey,issuedAt,String(body.backup.ciphertext),String(body.backup.salt||""),String(body.backup.iv||""),Number(body.backup.iterations)||600000]);
     let signed = false;
     try {
       signed = Keypair.fromPublicKey(publicKey).verify(
@@ -152,6 +158,7 @@ export async function POST(req: NextRequest) {
       );
     } catch {}
     if (!signed) return NextResponse.json({ error: "Wallet approval did not check out." }, { status: 403 });
+    if(!await consumeProof("backup:"+publicKey,String(body.signature||"")))return NextResponse.json({error:"Approval already used. Approve again."},{status:409});
     await saveEncryptedBackup({ email, publicKey, ciphertext: String(body.backup.ciphertext), salt: String(body.backup.salt || ""), iv: String(body.backup.iv || ""), iterations: Number(body.backup.iterations) || 600000 });
     await recordActivity({ wallet: publicKey, kind: "wallet", title: "Encrypted backup saved", detail: "Email code plus PIN can restore this wallet", network: "testnet" });
     return NextResponse.json({ ok: true });

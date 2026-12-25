@@ -1,0 +1,52 @@
+name: Reliability QA
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: qa
+          POSTGRES_PASSWORD: qa-local-only
+          POSTGRES_DB: anyway_qa
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U qa"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      NEXT_TELEMETRY_DISABLED: 1
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: qa
+      PGPASSWORD: qa-local-only
+      PGDATABASE: anyway_qa
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint && npm test && npm run build
+      - name: SQL install and repeatable migration
+        run: |
+          psql -v ON_ERROR_STOP=1 -f db/schema.sql
+          psql -v ON_ERROR_STOP=1 -f db/schema.sql
+          psql -v ON_ERROR_STOP=1 -f db/verify.sql
+          psql -v ON_ERROR_STOP=1 -f db/qa.sql
+      - run: node scripts/api-qa.mjs
+      - run: npx playwright-core install --with-deps chromium
+      - name: Responsive and interaction checks
+        run: |
+          ANYWAY_LOCAL_QA=1 npx next start -H 127.0.0.1 -p 3211 > /tmp/anyway-qa.log 2>&1 &
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:3211/ > /dev/null && break; sleep 1; done
+          QA_BASE_URL=http://127.0.0.1:3211 node scripts/browser-qa.mjs
