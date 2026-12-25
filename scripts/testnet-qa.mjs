@@ -59,4 +59,22 @@ try{
  r=await req("/api/sends/"+pending.id,{action:"claimed",claimTx:claim.hash,destination});assert.equal(r.status,200,JSON.stringify(r.data));
  assert.equal((await req("/api/receipt/"+pending.id)).data.receipt.status,"claimed");console.log("PASS actual claimable balance creation, claim and receipt update");
  r=await req("/api/sends?sender="+wallet+"&network=testnet&status=landed&limit=1");assert.equal(r.status,200);assert.equal(r.data.sends.length,1);assert(r.data.nextCursor);console.log("PASS live-chain records status filter and pagination");
+ // Test a separate balance with a short, real ledger expiry. No simulated clock.
+ const expiry=new Date(Math.floor(Date.now()/1000)*1000+45000);
+ const cutoff=String(expiry.getTime()/1000);
+ const returning=await submit(sender,Stellar.Operation.createClaimableBalance({asset:Stellar.Asset.native(),amount:"1",claimants:[new Stellar.Claimant(destination,Stellar.Claimant.predicateBeforeAbsoluteTime(cutoff)),new Stellar.Claimant(wallet,Stellar.Claimant.predicateNot(Stellar.Claimant.predicateBeforeAbsoluteTime(cutoff)))]}));
+ const returnId=Stellar.getClaimableBalanceIdFromResult(Stellar.xdr.TransactionResult.fromXdr(returning.result_xdr,"base64"),0);
+ const waiting=await record(returning,"XLM","1","claimable",expiry,returnId);
+ const early=await req("/api/sends/"+waiting.id,{action:"returned",claimTx:"0".repeat(64)});assert.equal(early.status,400);
+ await pause(Math.max(0,expiry.getTime()-Date.now()+7000));
+ const returned=await submit(sender,Stellar.Operation.claimClaimableBalance({balanceId:returnId}));
+ r=await req("/api/sends/"+waiting.id,{action:"returned",claimTx:returned.hash});assert.equal(r.status,200,JSON.stringify(r.data));
+ assert.equal((await req("/api/receipt/"+waiting.id)).data.receipt.status,"returned");console.log("PASS actual expiry, early-return rejection and on-chain return");
+ // Verify the grant binds the setup template to the signed destination.
+ const fresh=Stellar.Keypair.random();
+ r=await req("/api/sponsor",{action:"status",network:"testnet"});assert.equal(r.status,200);assert.equal(r.data.available,true);
+ r=await req("/api/sponsor",{destination:fresh.publicKey(),asset:"XLM",network:"testnet"});assert.equal(r.status,200,JSON.stringify(r.data));assert(r.data.setupGrant);
+ const setup=Stellar.TransactionBuilder.fromXDR(r.data.xdr,passphrase);setup.sign(fresh);
+ const sponsored=await req("/api/sponsor",{action:"submit",network:"testnet",xdr:setup.toXDR(),setupGrant:r.data.setupGrant});
+ assert.equal(sponsored.status,200,JSON.stringify(sponsored.data));await horizon.loadAccount(fresh.publicKey());console.log("PASS actual sponsored XLM wallet setup with bound approval grant");
 }finally{if(child){child.kill("SIGTERM");await pause(400);}await rm(dir,{recursive:true,force:true});}
