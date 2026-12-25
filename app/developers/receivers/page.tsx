@@ -4,11 +4,11 @@ import { useSends, money, short } from "../../dashboard/data";
 import { receiverTotals } from "../../../lib/transfer-rules.mjs";
 
 export default function ReceiversPage() {
-  const { sends, state, refresh } = useSends();
+  const { sends, state, refresh, loadMore, hasMore } = useSends();
   const rows = receiverTotals(sends);
   return (
     <>
-      <header className="topbar"><h1>Receivers</h1><div className="top-actions"><Link href="/wallet?tab=send" className="btn">New transfer</Link></div></header>
+      <header className="topbar"><h1>Receivers</h1><div className="top-actions"><Link href="/wallet/send" className="btn">New transfer</Link></div></header>
       {state === "loading" && <div className="skeleton skeleton-row" role="status" aria-label="Loading receivers" />}
       {state === "error" && <p role="status">Receivers unavailable. <button className="btn-link" onClick={refresh}>Retry</button></p>}
       <section className="tx table-scroll">
@@ -27,6 +27,7 @@ export default function ReceiversPage() {
           </tbody>
         </table>
       </section>
+      {hasMore&&<button type="button" className="btn-ghost list-load-more" disabled={state==="loading"} onClick={loadMore}>Load more</button>}
     </>
   );
 }

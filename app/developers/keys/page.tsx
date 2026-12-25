@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useWallet, useMode } from "../../wallet";
-import { ensureOwnerToken, cachedOwnerToken } from "../../owner-session";
+import { ensureOwnerToken, cachedOwnerToken, forgetOwnerSession } from "../../owner-session";
 import { useToast } from "../../toast";
 
 export default function ApiKeysPage() {
@@ -27,12 +27,14 @@ export default function ApiKeysPage() {
     if (!token) { setKeys([]); setState("ready"); return; }
     try {
       const res = await fetch("/api/keys", { headers: { "x-anyway-owner-token": token } });
+      if(res.status===401){forgetOwnerSession(wallet);setNeedsApproval(true);setKeys([]);setState("ready");return;}
       if (!res.ok) throw new Error();
       const data = await res.json(); setKeys(data.keys || []); setState("ready");
     } catch { setState("error"); }
   }
   useEffect(() => { setSecret(""); setKeys([]); setRevokeId(""); refresh(); }, [wallet]);
 
+  useEffect(()=>{const hide=()=>{if(document.visibilityState!=="visible")setSecret("");};document.addEventListener("visibilitychange",hide);return()=>document.removeEventListener("visibilitychange",hide);},[]);
   async function createKey() {
     if (!wallet || busy) return;
     setBusy(true);

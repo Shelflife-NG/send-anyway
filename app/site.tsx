@@ -25,7 +25,7 @@ export function SiteNav() {
         </nav>
         <div className="site-actions">
           <Link href="/wallet" className="sign-in">Sign in</Link>
-          <Link href="/wallet" className="btn">Open wallet</Link>
+          <Link href="/wallet" className="btn">Get started</Link>
           <button type="button" className="mobile-menu-btn" aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} onClick={() => setOpen(!open)}>
             <span /><span />
           </button>

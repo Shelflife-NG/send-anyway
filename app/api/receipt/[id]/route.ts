@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { loadStore } from "@/lib/stellar";
+import { findSend, horizonFor } from "@/lib/stellar";
 import { maskContact } from "@/lib/vault";
 import { getActivityByTx } from "@/lib/activity";
 
@@ -16,38 +16,18 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       return NextResponse.json({ error: "Receipt not found" }, { status: 404 });
     }
     const network = req.nextUrl.searchParams.get("n") === "mainnet" ? "mainnet" : "testnet";
-    const row = await getActivityByTx(hash);
-    if (row && row.network === network) {
-      return NextResponse.json({
-        receipt: {
-          kind: row.kind,
-          title: row.title,
-          detail: row.detail,
-          amount: row.amount,
-          asset: row.asset,
-          status: row.status,
-          network: row.network,
-          from: maskContact(row.wallet),
-          to: "",
-          createdAt: row.createdAt,
-          txHash: row.txHash,
-          sendId: row.sendId || "",
-        },
-      });
-    }
-    // No app record, for example an older swap. The chain is the proof.
-    const horizon = network === "mainnet" ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org";
-    const found = await fetch(`${horizon}/transactions/${hash}`, { cache: "no-store" })
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null);
+    const horizon=horizonFor(network);
+    const found:any=await horizon.transactions().transaction(hash).call().catch(()=>null);
+    const operations:any=found?await horizon.operations().forTransaction(hash).limit(50).call().catch(()=>null):null;
+    const swap=(operations?.records||[]).find((o:any)=>["path_payment_strict_send","path_payment_strict_receive"].includes(o.type));
     if (!found) return NextResponse.json({ error: "Receipt not found" }, { status: 404 });
     return NextResponse.json({
       receipt: {
         kind: "swap",
-        title: "Transaction",
+        title: swap?"Swap":"Transaction",
         detail: "",
-        amount: "",
-        asset: "",
+        amount: swap?String(swap.amount||""):"",
+        asset: swap?(swap.asset_type==="native"?"XLM":swap.asset_code||""):"",
         status: found.successful ? "done" : "failed",
         network,
         from: maskContact(found.source_account || ""),
@@ -59,7 +39,7 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     });
   }
 
-  const send = (await loadStore()).sends.find((s: any) => s.id === id);
+  const send = await findSend(id);
   if (!send) return NextResponse.json({ error: "Receipt not found" }, { status: 404 });
   const title = send.status === "claimed" ? "Claimed"
     : send.status === "landed" ? "Sent"

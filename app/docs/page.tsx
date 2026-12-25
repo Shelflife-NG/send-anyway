@@ -8,7 +8,7 @@ import { CodeExample } from "./code-example";
 const code = `// Use the SDK source from lib/sdk.ts in the project repository.
 import { Anyway } from "./sdk";
 
-const pay = new Anyway(process.env.ANYWAY_KEY);
+const pay = new Anyway(process.env.ANYWAY_KEY!);
 // Key from Anyway Send, API keys. Sent as x-api-key.
 
 const check = await pay.check("G...receiver", "USDC", "testnet");
@@ -51,9 +51,10 @@ export default function Docs() {
           <div className="docs-body">
             <h1 id="overview">Anyway Send docs</h1>
             <p>
-              Anyway Send is the sending infrastructure for apps. Check the destination, route direct or claimable, make the receiver ready at claim, and let the sender reclaim after expiry.
+              Integrate wallet-signed Stellar payments and claim links. Check a destination before signing, record the transfer and track its status through webhooks.
             </p>
 
+            <div className="docs-quick-actions"><Link href="/developers/keys" className="btn">Create API key</Link><Link href="/developers/api-test" className="btn-ghost">Try the API</Link></div>
             <h2 id="quickstart">Quickstart</h2>
             <CodeExample code={code} />
 
@@ -95,11 +96,12 @@ export default function Docs() {
             </div>
             <p>The sender wallet signs on Stellar first. The API checks that transaction really is on Stellar, records it, sends the claim email from your own Resend settings, and fires signed webhooks to your webhook URL. Contact is an email or a Stellar address. Expiry: 48 hours, 7 days default, or 30 days. Reads are scoped to your key: nobody can list another app&apos;s sends or receiver emails.</p>
 
+            <p>Paginate with <code>?limit=25&amp;network=testnet</code>. Pass the returned <code>nextCursor</code> as <code>cursor</code> until it is null. The SDK also supports <code>listSendsPage</code>. Keep API keys server-side.</p>
             <h2 id="wallet">Anyway Wallet and claim onboarding</h2>
             <p>Anyway Wallet is separate from Anyway Send: create one on the device (passkey gate where supported, key encrypted on device, backup key shown once), import a backup key, or connect Varial, xBull, LOBSTR or a mobile wallet. Balances, send, receive QR, history and sponsored USDC setup live there. API keys and webhooks live in Anyway Send.</p>
             <p>Claim links land in the receiver&apos;s own wallet. The receiver confirms the email with a 6-digit code when email delivery is configured, then creates a wallet here, connects an existing wallet, or pastes an address. When sponsorship is available, it can cover account and trustline reserves. Live sponsoring requires a funded mainnet sponsor account.</p>
             <h2 id="mistakes">Wrong email, cancel, resend</h2>
-            <p>Before claim, the sender can fix the receiver email, resend a fresh claim link, or cancel and take the money back from Transactions. The sender signs the change with their wallet. Every change rotates the claim token so the old link dies, and writes to the audit log on the send. After expiry, the sender can reclaim the balance.</p>
+            <p>For an email-based waiting transfer, the sender can fix the receiver email, resend a fresh claim link, or cancel from Activity. A transfer to a wallet address cannot be cancelled early. The sender signs the change with their wallet. Every change rotates the claim token so the old link dies, and writes to the audit log on the send. After expiry, the sender can reclaim the balance.</p>
             <div className="endpoint"><span className="method">POST</span><code>/api/claim</code><span>email code, verify, execute claim to receiver wallet</span></div>
             <div className="endpoint"><span className="method">POST</span><code>/api/sponsor</code><span>sponsored account and trustline setup, fee bump</span></div>
             <div className="endpoint"><span className="method">POST</span><code>/api/sends/:id</code><span>edit-email, resend, cancel with sender signature</span></div>
@@ -110,7 +112,7 @@ export default function Docs() {
               Delivered to the webhook URL in your Anyway Send settings,
               HMAC SHA-256 signed with your webhook secret, header
               x-anyway-signature. Verify the signature over the exact raw
-              body before trusting the status. Failed deliveries retry.
+              body before trusting the status. Use a public HTTPS URL on port 443 and configure your own webhook secret. Redirects are not followed. Failed deliveries retry.
             </p>
             <CodeExample code={hook} />
           </div>

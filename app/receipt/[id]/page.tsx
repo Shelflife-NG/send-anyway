@@ -3,6 +3,7 @@ import { use, useEffect, useState } from "react";
 import Link from "next/link";
 import { Logo } from "../../site";
 import { useToast } from "../../toast";
+import { AssetIcon } from "../../asset-icon";
 import { ReceiptActions } from "../../receipt-actions";
 
 // Minimal fintech receipt. One amount, one status, few rows, share link.
@@ -41,7 +42,7 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
         <Logo />
         {receipt && (live
           ? <span className="live-tag">Live</span>
-          : <span className="testnet-tag">Test · Practice money</span>)}
+          : <span className="testnet-tag">Testnet · No real value</span>)}
       </header>
       <main className="claim-card receipt-card">
         {state === "loading" && <p className="muted">Loading receipt...</p>}
@@ -57,7 +58,7 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
           <>
             <h1 className="receipt-title">{receipt.title}</h1>
             {receipt.amount
-              ? <div className="claim-amount num">{Number(receipt.amount).toLocaleString()} <small>{receipt.asset}</small></div>
+              ? <div className="claim-amount num">{Number(receipt.amount).toLocaleString()} <small className="asset-label"><AssetIcon asset={receipt.asset} size={22}/>{receipt.asset}</small></div>
               : null}
             {receipt.detail && <p className="muted receipt-detail">{receipt.detail}</p>}
             <dl className="kv receipt-kv">

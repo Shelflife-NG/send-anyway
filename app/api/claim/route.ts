@@ -2,17 +2,17 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import {
-  loadStore, saveStore, fireWebhook, horizonFor,
+  findSend as readSend, saveStore, fireWebhook, horizonFor,
   releaseEscrow, plainStellarError,
 } from "@/lib/stellar";
-import { decryptSecret, hashValue } from "@/lib/vault";
+import { decryptSecret, hashValue, safeEqual } from "@/lib/vault";
 import { emailCredsFor, sendOtpEmail, cancelReminder } from "@/lib/email";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
 import { recordActivity } from "@/lib/activity";
 
 async function findSend(id: string, token: string) {
-  const store = await loadStore();
-  const send: any = store.sends.find((s) => s.id === id);
+  const send:any=await readSend(id);
+  const store={sends:send?[send]:[],webhooks:[]};
   if (!send) return { store, send: null, error: "Payment not found." };
   if (!send.claimTokenHash || hashValue(token || "") !== send.claimTokenHash) {
     return { store, send: null, error: "This claim link is no longer valid. It may have been replaced. Ask the sender for the newest link." };
@@ -34,6 +34,7 @@ export async function POST(req: NextRequest) {
   const { store, send, error } = await findSend(String(body.id || ""), String(body.token || ""));
   if (!send) return NextResponse.json({ error }, { status: 400 });
   if (send.status !== "waiting") return NextResponse.json({ error: `Already ${send.status}.` }, { status: 400 });
+  if(Date.now()>=Date.parse(send.expiresAt))return NextResponse.json({error:"The claim window expired."},{status:400});
   const creds = await emailCredsFor(send);
 
   if (body.action === "otp-send") {
@@ -70,17 +71,19 @@ export async function POST(req: NextRequest) {
     if (rateLimited(clientKey(req, `otp:${send.id}`), 10)) {
       return NextResponse.json({ error: "Too many code tries. Ask for a new code." }, { status: 429 });
     }
-    if (!send.otpHash || !send.otpExpiresAt || Date.now() > new Date(send.otpExpiresAt).getTime()) {
+    if (send.otpVerifiedAt || !send.otpHash || !send.otpExpiresAt || Date.now() > new Date(send.otpExpiresAt).getTime()) {
       return NextResponse.json({ error: "Code expired. Ask for a new code." }, { status: 400 });
     }
     if (hashValue(`${send.id}:${String(body.code || "").replace(/\D/g, "")}`) !== send.otpHash) {
       return NextResponse.json({ error: "That code is not right. Check the email and try again." }, { status: 400 });
     }
     send.otpVerifiedAt = new Date().toISOString();
-    send.otpHash = undefined;
+    const grant=crypto.randomBytes(32).toString("base64url");
+    send.otpHash=hashValue("claim-grant:"+grant);
+    send.otpExpiresAt=new Date(Date.now()+10*60000).toISOString();
     audit(send, "email-confirmed", "receiver");
     await saveStore(store);
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, grant });
   }
 
   if (body.action === "execute") {
@@ -88,7 +91,7 @@ export async function POST(req: NextRequest) {
     if (!/^G[A-Z2-7]{55}$/.test(destination)) {
       return NextResponse.json({ error: "Choose a valid wallet first." }, { status: 400 });
     }
-    if (creds && String(send.contact).includes("@") && !send.otpVerifiedAt) {
+    if (creds && String(send.contact).includes("@") && (!send.otpVerifiedAt||!send.otpHash||Date.now()>=Date.parse(send.otpExpiresAt)||!safeEqual(hashValue("claim-grant:"+String(body.grant||"")),send.otpHash))) {
       return NextResponse.json({ error: "Confirm your email with the code first, then claim." }, { status: 403 });
     }
     if (!send.escrowSecretEnc) {
@@ -120,6 +123,7 @@ export async function POST(req: NextRequest) {
       send.claimTx = hash;
       send.destination = destination;
       send.claimTokenHash = undefined;
+      send.otpHash=undefined;send.otpExpiresAt=undefined;
       audit(send, "claimed", destination);
       await recordActivity({
         wallet: destination, kind: "claim", title: "Claimed",

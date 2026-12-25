@@ -65,6 +65,13 @@ export class Anyway {
     return this.call(`/api/sends/${encodeURIComponent(id)}`);
   }
 
+  listSendsPage(options: { limit?: number; cursor?: string; network?: "testnet" | "mainnet" } = {}) {
+    const query=new URLSearchParams({limit:String(options.limit??25)});
+    if(options.cursor)query.set("cursor",options.cursor);
+    if(options.network)query.set("network",options.network);
+    return this.call("/api/sends?"+query);
+  }
+
   listSends() {
     return this.call("/api/sends");
   }

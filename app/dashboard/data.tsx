@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { money, short, signWithWallet, useMode, useWallet } from "../wallet";
+import { localAccountActivity } from "../activity-client";
 import { cachedOwnerToken } from "../owner-session";
 import { useToast } from "../toast";
 import * as StellarSdk from "@stellar/stellar-sdk";
@@ -16,33 +17,36 @@ export const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { 
 export const usdcSum = (rows: any[]) => rows.filter((s) => String(s.asset).startsWith("USDC")).reduce((x, s) => x + Number(s.amount || 0), 0);
 export const xlmSum = (rows: any[]) => rows.filter((s) => String(s.asset).startsWith("XLM")).reduce((x, s) => x + Number(s.amount || 0), 0);
 
-export function useSends() {
-  const { wallet } = useWallet();
-  const { mode } = useMode();
-  const network = mode === "live" ? "mainnet" : "testnet";
-  const scope = wallet + ":" + network;
-  const [data, setData] = useState<{ scope: string; sends: any[]; webhooks: any[]; issuer: string; emailConfigured: boolean; state: "loading" | "ready" | "error" }>({ scope: "", sends: [], webhooks: [], issuer: "", emailConfigured: false, state: "loading" });
-  const version = useRef(0);
-  async function refresh() {
-    const request = ++version.current;
-    if (!wallet) {
-      setData({ scope, sends: [], webhooks: [], issuer: "", emailConfigured: false, state: "ready" }); return;
-    }
-    setData(prev => prev.scope === scope ? { ...prev, state: "loading" } : { scope, sends: [], webhooks: [], issuer: "", emailConfigured: false, state: "loading" });
-    try {
-      const token = cachedOwnerToken(wallet);
-      const res = await fetch("/api/sends?sender=" + encodeURIComponent(wallet) + "&network=" + network, { headers: token ? { "x-anyway-owner-token": token } : {}, cache: "no-store" });
-      if (!res.ok) throw new Error("Unable to load transfers");
-      const result = await res.json();
-      const sends = (result.sends || []).filter((row: any) => sameNetwork(row, network));
-      const ids = new Set(sends.map((row: any) => row.id));
-      if (request === version.current) setData({ scope, sends, webhooks: (result.webhooks || []).filter((hook: any) => ids.has(hook.sendId)), issuer: result.issuer || "", emailConfigured: Boolean(result.emailConfigured), state: "ready" });
-    } catch {
-      if (request === version.current) setData(prev => ({ ...prev, scope, state: "error" }));
-    }
+export function useSends({enabled=true,pageSize=25}:{enabled?:boolean;pageSize?:number}={}) {
+  const {wallet}=useWallet(); const {mode}=useMode(); const network=mode==="live"?"mainnet":"testnet";
+  const scope=wallet+":"+network;
+  const [data,setData]=useState<{scope:string;sends:any[];webhooks:any[];issuer:string;emailConfigured:boolean;state:"loading"|"ready"|"error";nextCursor:string|null}>({scope:"",sends:[],webhooks:[],issuer:"",emailConfigured:false,state:"loading",nextCursor:null});
+  const version=useRef(0);
+  const pending=useRef(false);
+  async function load(append=false) {
+    if(!enabled||pending.current&&append)return;
+    if(append&&(!data.nextCursor||data.scope!==scope))return;
+    const request=++version.current;pending.current=true;
+    if(!wallet){setData({scope,sends:[],webhooks:[],issuer:"",emailConfigured:false,state:"ready",nextCursor:null});pending.current=false;return;}
+    setData(prev=>prev.scope===scope?{...prev,state:"loading"}:{scope,sends:[],webhooks:[],issuer:"",emailConfigured:false,state:"loading",nextCursor:null});
+    try{
+      const token=cachedOwnerToken(wallet);
+      const q=new URLSearchParams({sender:wallet,network,limit:String(pageSize)});
+      if(append&&data.nextCursor)q.set("cursor",data.nextCursor);
+      const res=await fetch("/api/sends?"+q,{headers:token?{"x-anyway-owner-token":token}:{},cache:"no-store"});
+      if(!res.ok)throw Error("Unable to load transfers");
+      const result=await res.json();const sends=(result.sends||[]).filter((row:any)=>sameNetwork(row,network));
+      if(request===version.current)setData(prev=>{
+        const merged=append&&prev.scope===scope?[...prev.sends,...sends]:sends;
+        const unique=Array.from(new Map(merged.map((row:any)=>[row.id,row])).values());
+        const hooks=Array.from(new Map([...(append&&prev.scope===scope?prev.webhooks:[]),...(result.webhooks||[])].map((row:any)=>[row.id,row])).values());
+        return {scope,sends:unique,webhooks:hooks,issuer:result.issuer||"",emailConfigured:Boolean(result.emailConfigured),state:"ready",nextCursor:result.nextCursor||null};
+      });
+    }catch{if(request===version.current)setData(prev=>({...prev,scope,state:"error"}));}
+    finally{if(request===version.current)pending.current=false;}
   }
-  useEffect(() => { refresh(); return () => { version.current++; }; }, [wallet, network]);
-  return { sends: data.scope === scope ? data.sends : [], webhooks: data.scope === scope ? data.webhooks : [], issuer: data.scope === scope ? data.issuer : "", emailConfigured: data.scope === scope && data.emailConfigured, state: data.scope === scope ? data.state : "loading", refresh };
+  useEffect(()=>{if(enabled)load();return()=>{version.current++;pending.current=false;};},[wallet,network,enabled,pageSize]);
+  return {sends:data.scope===scope?data.sends:[],webhooks:data.scope===scope?data.webhooks:[],issuer:data.scope===scope?data.issuer:"",emailConfigured:data.scope===scope&&data.emailConfigured,state:data.scope===scope?data.state:"loading",refresh:()=>load(),loadMore:()=>load(true),hasMore:data.scope===scope&&!!data.nextCursor};
 }
 
 export type ActivityItem = {
@@ -58,34 +62,38 @@ const assetCode = (op: any, prefix = "") =>
 // app actions (swap, claim, ready, cash out, developers, wallet), and the
 // wallet's own Stellar history from Horizon, so swaps and receives from
 // before activity recording existed still show. Deduped by transaction.
-export function useActivity(sends: any[]) {
-  const { wallet } = useWallet();
-  const { mode } = useMode();
-  const [recorded, setRecorded] = useState<any[]>([]);
-  const [chain, setChain] = useState<any[]>([]);
-  const [loadedScope, setLoadedScope] = useState("");
-  const [activityState, setActivityState] = useState<"loading" | "ready" | "error">("loading");
-  const requestVersion = useRef(0);
-  const live = mode === "live";
-
-  const scope = wallet + ":" + mode;
-  async function refreshActivity() {
-    const request = ++requestVersion.current;
-    if (!wallet) { setRecorded([]); setChain([]); setLoadedScope(scope); setActivityState("ready"); return; }
+export function useActivity(sends:any[],enabled=true) {
+  const {wallet}=useWallet();const {mode}=useMode();const live=mode==="live";
+  const [recorded,setRecorded]=useState<any[]>([]);const [chain,setChain]=useState<any[]>([]);
+  const [loadedScope,setLoadedScope]=useState("");
+  const [activityState,setActivityState]=useState<"loading"|"ready"|"error">("loading");
+  const [localCursor,setLocalCursor]=useState<string|null>(null);
+  const [chainCursor,setChainCursor]=useState<string|null>(null);
+  const requestVersion=useRef(0);const pending=useRef(false);
+  const scope=wallet+":"+mode;
+  async function load(append=false) {
+    if(!enabled||pending.current&&append)return;
+    const request=++requestVersion.current;pending.current=true;
+    if(!wallet){setRecorded([]);setChain([]);setLoadedScope(scope);setActivityState("ready");pending.current=false;return;}
     setActivityState("loading");
-    const network = live ? "mainnet" : "testnet";
-    const horizon = new StellarSdk.Horizon.Server(live ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
-    const [local, stellar] = await Promise.allSettled([
-      fetch("/api/activity?wallet=" + encodeURIComponent(wallet) + "&network=" + network, { cache: "no-store" }).then(r => { if (!r.ok) throw new Error(); return r.json(); }),
-      horizon.operations().forAccount(wallet).limit(50).order("desc").call(),
+    const network=live?"mainnet":"testnet";
+    const horizon=new StellarSdk.Horizon.Server(live?"https://horizon.stellar.org":"https://horizon-testnet.stellar.org");
+    const q=new URLSearchParams({wallet,network,limit:"15"});if(append&&localCursor)q.set("cursor",localCursor);
+    const token=cachedOwnerToken(wallet);
+    let ops=horizon.operations().forAccount(wallet).limit(15).order("desc");
+    if(append&&chainCursor)ops=ops.cursor(chainCursor);
+    const [local,stellar]=await Promise.allSettled([
+      append&&!localCursor?Promise.resolve(null):fetch("/api/activity?"+q,{cache:"no-store",headers:token?{"x-anyway-owner-token":token}:{}}).then(r=>{if(!r.ok)throw Error();return r.json();}),
+      append&&!chainCursor?Promise.resolve(null):ops.call(),
     ]);
-    if (request !== requestVersion.current) return;
-    setRecorded(local.status === "fulfilled" ? local.value.activity || [] : []);
-    setChain(stellar.status === "fulfilled" ? (stellar.value as any).records || [] : []);
-    setLoadedScope(scope);
-    setActivityState(local.status === "fulfilled" && (stellar.status === "fulfilled" || (stellar.reason as any)?.response?.status === 404) ? "ready" : "error");
+    if(request!==requestVersion.current)return;
+    if(local.status==="fulfilled"&&local.value){const records=local.value.activity||[];setRecorded(prev=>Array.from(new Map([...(append?prev:[]),...records,...localAccountActivity(wallet,network)].map((r:any)=>[r.id,r])).values()));setLocalCursor(local.value.nextCursor||null);}
+    else if(!append){setRecorded(localAccountActivity(wallet,network));setLocalCursor(null);}
+    if(stellar.status==="fulfilled"&&stellar.value){const records=(stellar.value as any).records||[];setChain(prev=>Array.from(new Map([...(append?prev:[]),...records].map((r:any)=>[r.id,r])).values()));setChainCursor(records.length===15?records.at(-1)?.paging_token||null:null);}
+    else if(!append){setChain([]);setChainCursor(null);}
+    setLoadedScope(scope);setActivityState(local.status==="fulfilled"&&(stellar.status==="fulfilled"||(stellar.reason as any)?.response?.status===404)?"ready":"error");pending.current=false;
   }
-  useEffect(() => { refreshActivity(); return () => { requestVersion.current++; }; }, [wallet, live]);
+  useEffect(()=>{if(enabled)load();return()=>{requestVersion.current++;pending.current=false;};},[wallet,live,enabled]);
 
   const items: ActivityItem[] = [];
   const seenTx = new Set<string>();
@@ -102,7 +110,7 @@ export function useActivity(sends: any[]) {
       title: mine ? "Sent" : "Received",
       detail: `${send.contact?.startsWith("G") && send.contact.length > 20 ? short(send.contact) : send.contact || ""} · ${label[send.status] || send.status}`,
       amountText: `${mine ? "-" : "+"}${money(Number(send.amount))} ${String(send.asset).replace(/ \(.*\)$/, "")}`,
-      status: send.status, at: send.createdAt, txHash: send.createTx || "",
+      status: send.status==="waiting"&&new Date(send.expiresAt).getTime()<=Date.now()?"expired":send.status, at: send.createdAt, txHash: send.createTx || "",
       network: send.network || network, send, sender: send.sender || "", receiver: send.contact || send.destination || "",
     });
     if (send.createTx) seenTx.add(send.createTx);
@@ -162,7 +170,7 @@ export function useActivity(sends: any[]) {
 
   items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
   accountActivity.sort((a, b) => String(b.at).localeCompare(String(a.at)));
-  return { activity: items, accountActivity, activityState: loadedScope === scope ? activityState : "loading", refreshActivity };
+  return { activity: items, accountActivity, activityState: loadedScope === scope ? activityState : "loading", refreshActivity:()=>load(),loadMore:()=>load(true),hasMore:loadedScope===scope&&Boolean(localCursor||chainCursor) };
 }
 
 export function SendsTable({ rows, activity, initialSelection, state = "ready", onRefresh }: { rows: any[]; activity?: ActivityItem[]; initialSelection?: string | null; state?: string; onRefresh?: () => void }) {

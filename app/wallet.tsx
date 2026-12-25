@@ -45,6 +45,7 @@ export function useWallet() {
     return () => { window.removeEventListener("sa-wallet", sync); window.removeEventListener("storage", sync); };
   }, []);
   function connect(value: string, nextKind: WalletKind = "varial") {
+    const prior=localStorage.getItem("sa-wallet");if(prior && prior!==value){sessionStorage.removeItem("anyway-owner-token:"+prior);localStorage.removeItem("anyway-owner-token:"+prior);void fetch("/api/owner-session",{method:"DELETE"}).catch(()=>{});}
     setWallet(value);
     setKind(nextKind);
     localStorage.setItem("sa-wallet", value);
@@ -53,6 +54,8 @@ export function useWallet() {
     window.dispatchEvent(new Event("sa-wallet"));
   }
   function disconnect() {
+    if(wallet){sessionStorage.removeItem("anyway-owner-token:"+wallet);localStorage.removeItem("anyway-owner-token:"+wallet);}
+    void fetch("/api/owner-session",{method:"DELETE"}).catch(()=>{});
     setWallet("");
     localStorage.removeItem("sa-wallet");
     localStorage.removeItem("sa-wallet-kind");

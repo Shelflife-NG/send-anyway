@@ -35,6 +35,7 @@ const b64 = (buf: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...new U
 const unb64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
 export async function createBrowserWallet(contact: string) {
+  if(await idbGet("current"))throw new Error("A wallet is already saved here. Sign in to it or import a backed-up wallet explicitly.");
   const keys = StellarSdk.Keypair.random();
   let passkeyId = "";
   if (window.PublicKeyCredential && navigator.credentials?.create) {
@@ -49,7 +50,7 @@ export async function createBrowserWallet(contact: string) {
             displayName: contact || "Anyway wallet",
           },
           pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
-          authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" },
+          authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
           timeout: 60000,
         },
       });
@@ -101,9 +102,7 @@ export async function setBrowserWalletPin(pin: string, currentPin = "") {
   const saved = await idbGet("current");
   if (!saved) throw new Error("No wallet saved on this device.");
   if (saved.pinHash) {
-    if (!currentPin || await pinDigest(currentPin, saved.pinSalt) !== saved.pinHash) {
-      throw new Error("Current PIN is not right.");
-    }
+    await verifyBrowserWalletPin(currentPin);
   }
   const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
   await idbSet("current", {
@@ -145,9 +144,10 @@ export async function approveBrowserWallet(options: {
 }) {
   const saved = await idbGet("current");
   if (!saved) throw new Error("No wallet saved on this device. Create one here or connect another wallet.");
+  if(saved.passkeyId && !navigator.credentials?.get && !saved.pinHash)throw new Error("Passkey approval is unavailable in this browser.");
   if (saved.passkeyId && navigator.credentials?.get) {
     try {
-      await navigator.credentials.get({
+      const credential=await navigator.credentials.get({
         publicKey: {
           challenge: options.challenge ? new Uint8Array(options.challenge) : crypto.getRandomValues(new Uint8Array(32)),
           allowCredentials: [{ type: "public-key", id: unb64(saved.passkeyId.replace(/-/g, "+").replace(/_/g, "/")) }],
@@ -155,6 +155,7 @@ export async function approveBrowserWallet(options: {
           timeout: 60000,
         },
       });
+      if(!credential || credential.id!==saved.passkeyId)throw new Error("Passkey verification did not complete.");
       return "passkey" as const;
     } catch {
       if (!saved.pinHash) throw new Error("Passkey approval was cancelled or failed. Nothing was sent.");
@@ -191,8 +192,11 @@ export async function unlockBrowserWallet(options?: { title: string; detail: str
   return StellarSdk.Keypair.fromSecret(new TextDecoder().decode(plain));
 }
 
-export async function importBrowserWallet(secret: string, contact: string) {
+export async function importBrowserWallet(secret: string, contact: string, replaceExisting=false) {
   const keys = StellarSdk.Keypair.fromSecret(secret.trim());
+  const existing=await idbGet("current");
+  if(existing?.publicKey===keys.publicKey())return {publicKey:keys.publicKey(),passkey:Boolean(existing.passkeyId)};
+  if(existing && !replaceExisting)throw new Error("A different wallet is saved here. Back it up before replacing it.");
   let passkeyId = "";
   if (window.PublicKeyCredential && navigator.credentials?.create) {
     try {
@@ -202,7 +206,7 @@ export async function importBrowserWallet(secret: string, contact: string) {
           rp: { name: "Anyway", id: window.location.hostname },
           user: { id: crypto.getRandomValues(new Uint8Array(16)), name: contact || "Anyway wallet", displayName: contact || "Anyway wallet" },
           pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
-          authenticatorSelection: { residentKey: "preferred", userVerification: "preferred" },
+          authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
           timeout: 60000,
         },
       });
