@@ -4,6 +4,8 @@ import path from "path";
 import crypto from "crypto";
 import { neon } from "@neondatabase/serverless";
 import { baseUrl } from "./site-url";
+import { deliverDeveloperWebhook } from "./webhook-target";
+import { encodeCursor, pageRows } from "./paging.mjs";
 
 export const HORIZON = "https://horizon-testnet.stellar.org";
 export const server = new StellarSdk.Horizon.Server(HORIZON);
@@ -85,6 +87,9 @@ async function ensureSchema(sql: any) {
       await sql`create index if not exists sends_sender_idx on sends (sender)`;
       await sql`create table if not exists receivers (contact text primary key, destination text, first_seen_at timestamptz not null default now(), last_seen_at timestamptz not null default now(), send_count integer not null default 0)`;
       await sql`create index if not exists sends_created_at_idx on sends (created_at desc)`;
+      await sql`create index if not exists sends_owner_page_idx on sends (owner,network,created_at desc,id desc)`;
+      await sql`create index if not exists sends_sender_page_idx on sends (sender,network,created_at desc,id desc)`;
+      await sql`create index if not exists sends_tx_idx on sends (network,create_tx)`;
       await sql`create index if not exists sends_status_idx on sends (status)`;
       await sql`create index if not exists webhooks_at_idx on webhooks (at desc)`;
     })();
@@ -92,14 +97,7 @@ async function ensureSchema(sql: any) {
   await schemaReady;
 }
 
-export async function loadStore(): Promise<{ sends: Send[]; webhooks: WebhookLog[] }> {
-  const sql = db();
-  if (!sql) return loadLocalStore();
-  await ensureSchema(sql);
-  const sendRows = await sql`select * from sends order by created_at desc limit 500`;
-  const hookRows = await sql`select * from webhooks order by at desc limit 100`;
-  return {
-    sends: sendRows.map((row: any) => ({
+function sendFromRow(row: any): Send { return {
       id: row.id, amount: row.amount, asset: row.asset, issuer: row.issuer,
       destination: row.destination, contact: row.contact, note: row.note,
       route: row.route, status: row.status,
@@ -117,7 +115,16 @@ export async function loadStore(): Promise<{ sends: Send[]; webhooks: WebhookLog
       otpHash: row.otp_hash || undefined, otpExpiresAt: row.otp_expires_at ? new Date(row.otp_expires_at).toISOString() : undefined,
       otpVerifiedAt: row.otp_verified_at ? new Date(row.otp_verified_at).toISOString() : undefined, audit: row.audit || undefined,
       owner: row.owner || row.sender || undefined, viaApi: Boolean(row.via_api),
-    })),
+    }; }
+
+export async function loadStore(): Promise<{ sends: Send[]; webhooks: WebhookLog[] }> {
+  const sql = db();
+  if (!sql) return loadLocalStore();
+  await ensureSchema(sql);
+  const sendRows = await sql`select * from sends order by created_at desc limit 500`;
+  const hookRows = await sql`select * from webhooks order by at desc limit 100`;
+  return {
+    sends: sendRows.map(sendFromRow),
     webhooks: hookRows.map((row: any) => ({
       id: row.id, event: row.event, sendId: row.send_id, signature: row.signature,
       delivered: row.delivered, at: new Date(row.at).toISOString(),
@@ -126,9 +133,32 @@ export async function loadStore(): Promise<{ sends: Send[]; webhooks: WebhookLog
   };
 }
 
+/** A scoped read, not the global write/reconciliation snapshot. */
+export async function readSendPage({owner,sender,network,limit,cursor}: {owner:string|null;sender:string;network:string|null;limit:number;cursor:{at:string;id:string}|null}) {
+  if (!owner&&!sender) return {sends:[],webhooks:[],nextCursor:null};
+  const sql=db();
+  if(!sql){
+    const store=loadLocalStore();
+    const scoped=store.sends.filter(s=>(owner?(s.owner||s.sender)===owner||s.sender===owner:s.sender===sender)&&(!network||s.network===network));
+    const {items,nextCursor}=pageRows(scoped,limit,cursor);
+    const ids=new Set(items.map((s:Send)=>s.id));
+    return {sends:items,webhooks:store.webhooks.filter(h=>ids.has(h.sendId)).slice(0,50),nextCursor};
+  }
+  await ensureSchema(sql);
+  const rows=await sql`select * from sends where
+    ((${owner}::text is not null and (owner=${owner} or sender=${owner})) or (${owner}::text is null and sender=${sender}))
+    and (${network}::text is null or network=${network})
+    and (${cursor?.at||null}::timestamptz is null or (created_at,id)<(${cursor?.at||null}::timestamptz,${cursor?.id||""}))
+    order by created_at desc,id desc limit ${limit+1}`;
+  const sends=rows.slice(0,limit).map(sendFromRow);
+  const ids=sends.map((s:Send)=>s.id);
+  const hooks=ids.length?await sql`select * from webhooks where send_id=any(${ids}::text[]) order by at desc limit 50`:[];
+  return {sends,webhooks:hooks.map((r:any)=>({id:r.id,event:r.event,sendId:r.send_id,signature:r.signature,delivered:r.delivered,at:new Date(r.at).toISOString(),attempts:r.attempts||1,target:r.target||undefined})),nextCursor:rows.length>limit?encodeCursor(sends.at(-1)):null};
+}
+
 export async function saveStore(store: { sends: Send[]; webhooks: WebhookLog[] }) {
   const sql = db();
-  if (!sql) { saveLocalStore(store); return; }
+  if (!sql) { const saved=loadLocalStore();for(const send of store.sends){const i=saved.sends.findIndex(s=>s.id===send.id);if(i>=0)saved.sends[i]=send;else saved.sends.unshift(send);}for(const hook of store.webhooks){const i=saved.webhooks.findIndex(h=>h.id===hook.id);if(i>=0)saved.webhooks[i]=hook;else saved.webhooks.unshift(hook);}saveLocalStore(saved);return; }
   await ensureSchema(sql);
   for (const send of store.sends) {
     await sql`insert into sends (id, amount, asset, issuer, destination, contact, note, route, status, created_at, expires_at, create_tx, claim_tx, balance_id, claim_public, network, sender, email_status, email_id, email_sent_at, email_provider, email_fallback, email_error, reminder_id, reminder_at, escrow_secret_enc, claim_token_hash, otp_hash, otp_expires_at, otp_verified_at, audit, owner, via_api, updated_at)
@@ -142,7 +172,6 @@ export async function saveStore(store: { sends: Send[]; webhooks: WebhookLog[] }
       values (${hook.id}, ${hook.event}, ${hook.sendId}, ${hook.signature}, ${hook.delivered}, ${hook.at}, ${hook.attempts || 1}, ${hook.target || null})
       on conflict (id) do update set delivered = excluded.delivered, attempts = excluded.attempts, target = excluded.target`;
   }
-  saveLocalStore(store);
 }
 
 async function friendbot(publicKey: string) {
@@ -164,6 +193,18 @@ async function seedTestMarket(issuer: StellarSdk.Keypair, asset: StellarSdk.Asse
   const tx = builder.setTimeout(120).build();
   tx.sign(issuer);
   await server.submitTransaction(tx);
+}
+
+export function testAssetIssuer() {
+  const envSecret=process.env.TEST_ISSUER_SECRET;
+  if (envSecret) return StellarSdk.Keypair.fromSecret(envSecret).publicKey();
+  let saved=readJson(KEYS_FILE,null);
+  if(!saved?.issuerSecret){
+    if(process.env.VERCEL==="1") throw new Error("Test issuer is not configured.");
+    saved={issuerSecret:StellarSdk.Keypair.random().secret(),ready:false};
+    writeJson(KEYS_FILE,saved);
+  }
+  return StellarSdk.Keypair.fromSecret(saved.issuerSecret).publicKey();
 }
 
 let issuerCache: any = null;
@@ -202,6 +243,8 @@ export async function fundTestWallet(destination: string) {
 export const CIRCLE_USDC_ISSUER = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
 
 export function horizonFor(network?: string) {
+  const qa=process.env.ANYWAY_LOCAL_QA_HORIZON;
+  if(network!=="mainnet" && process.env.ANYWAY_LOCAL_QA==="1" && process.env.VERCEL!=="1" && !process.env.DATABASE_URL && qa && /^http:\/\/127\.0\.0\.1:\d+$/.test(qa))return new StellarSdk.Horizon.Server(qa,{allowHttp:true});
   return new StellarSdk.Horizon.Server(
     network === "mainnet" ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org",
   );
@@ -209,13 +252,13 @@ export function horizonFor(network?: string) {
 
 export async function checkDestination(destination: string, assetCode: string = "USDC", network: string = "testnet") {
   const mainnet = network === "mainnet";
-  const issuer = mainnet ? CIRCLE_USDC_ISSUER : (await testIssuer()).asset.getIssuer();
+  const issuer = mainnet ? CIRCLE_USDC_ISSUER : testAssetIssuer();
   const horizon = horizonFor(network);
   try {
     const account: any = await horizon.loadAccount(destination);
     const trust = account.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
     const xlm = account.balances.find((b: any) => b.asset_type === "native");
-    const reserve = 1 + 0.5 * (account.subentry_count || 0);
+    const reserve = 0.5 * (2 + (account.subentry_count || 0) + (account.num_sponsoring || 0) - (account.num_sponsored || 0));
     return {
       destination, network: mainnet ? "mainnet" : "testnet", accountExists: true,
       hasTrustline: assetCode === "XLM" ? true : Boolean(trust),
@@ -358,35 +401,62 @@ export async function releaseEscrow(send: Send, escrow: StellarSdk.Keypair, dest
 
 // Verify a recorded send really happened on Stellar as described, so nobody
 // can invent sends, claims or returns through the API.
-export async function verifyTxOnChain(send: any, hash: string, kinds: string[]) {
-  if (!/^[0-9a-f]{64}$/i.test(hash || "")) return false;
-  const horizon = horizonFor(send.network);
-  try {
-    const tx: any = await horizon.transactions().transaction(hash).call();
-    if (!tx.successful) return false;
-    const ops: any = await horizon.operations().forTransaction(hash).limit(20).call();
-    return (ops.records || []).some((op: any) => kinds.includes(op.type));
-  } catch {
-    return false;
-  }
+export async function verifyTxOnChain(send:any,hash:string,action:"claimed"|"returned",destination:string){
+ if(!/^[a-f0-9]{64}$/i.test(hash)||!send.balanceId)return false;
+ try{
+ const horizon=horizonFor(send.network);
+ const tx:any=await horizon.transactions().transaction(hash).call();
+ if(!tx.successful)return false;
+ const ops:any=await horizon.operations().forTransaction(hash).limit(50).call();
+ const records=ops.records||[];
+ const claimant=action==="returned"?send.sender:send.destination;
+ if(!records.some((op:any)=>op.type==="claim_claimable_balance"&&op.balance_id===send.balanceId&&op.claimant===claimant))return false;
+ if(action==="returned")return true;
+ if(destination===claimant)return !send.escrowSecretEnc;
+ return records.some((op:any)=>op.type==="payment"&&op.from===claimant&&op.to===destination&&amountKey(op.amount)===amountKey(send.amount)&&(send.asset==="XLM"?op.asset_type==="native":op.asset_code===send.asset&&op.asset_issuer===send.issuer));
+ }catch{return false;}
 }
 
+export async function findSend(id: string, network?:string, tx?:string):Promise<Send|undefined>{
+  const sql=db();
+  if(!sql)return loadLocalStore().sends.find(s=>s.id===id||(tx&&s.network===network&&s.createTx===tx));
+  await ensureSchema(sql);
+  const rows=await sql`select * from sends where id=${id} or (${tx||null}::text is not null and network=${network||null} and create_tx=${tx||null}) limit 1`;
+  return rows[0]?sendFromRow(rows[0]):undefined;
+}
+function amountKey(value:unknown){
+ const m=String(value).match(/^(\d*?)(?:\.(\d{1,7}))?$/);if(!m||(!m[1]&&!m[2]))return null;
+ try{return BigInt(m[1]||"0")*10000000n+BigInt((m[2]||"").padEnd(7,"0"));}catch{return null;}
+}
+function beforeMatches(predicate:any,expiresAt:string){
+ const at=predicate?.abs_before?Date.parse(predicate.abs_before):Number(predicate?.abs_before_epoch)*1000;
+ return Number.isFinite(at)&&Math.abs(at-Date.parse(expiresAt))<1000;
+}
 export async function verifyCreateTx(send: any) {
   if (!send?.createTx || !send?.sender) return false;
   const horizon = horizonFor(send.network);
   try {
     const tx: any = await horizon.transactions().transaction(send.createTx).call();
     if (!tx.successful || tx.source_account !== send.sender) return false;
-    const ops: any = await horizon.operations().forTransaction(send.createTx).limit(20).call();
-    return (ops.records || []).some((op: any) => {
-      if (send.route === "direct") {
-        return op.type === "payment" && op.to === send.destination
-          && Number(op.amount) === Number(send.amount);
-      }
-      return op.type === "create_claimable_balance"
-        && Number(op.amount) === Number(send.amount)
-        && (op.claimants || []).some((c: any) => c.destination === send.destination);
+    const ops: any = await horizon.operations().forTransaction(send.createTx).limit(50).call();
+    const expectedIssuer=send.asset==="XLM"?"native":send.network==="mainnet"?CIRCLE_USDC_ISSUER:testAssetIssuer();
+    if(send.issuer!==expectedIssuer)return false;
+    const matches=(ops.records||[]).map((op:any,index:number)=>({op,index})).filter(({op}:any)=>{
+      if(op.source_account!==send.sender || amountKey(op.amount)!==amountKey(send.amount))return false;
+      if(send.route==="direct")return op.type==="payment" && op.from===send.sender && op.to===send.destination && (send.asset==="XLM"?op.asset_type==="native":op.asset_code==="USDC"&&op.asset_issuer===expectedIssuer);
+      if(op.type!=="create_claimable_balance"||op.asset!==(send.asset==="XLM"?"native":"USDC:"+expectedIssuer))return false;
+      const claimants=op.claimants||[];
+      return claimants.length===2 && claimants.some((c:any)=>c.destination===send.destination&&beforeMatches(c.predicate,send.expiresAt)) && claimants.some((c:any)=>c.destination===send.sender&&beforeMatches(c.predicate?.not,send.expiresAt));
     });
+    if(matches.length!==1)return false;
+    if(send.route==="claimable"){
+      const result=StellarSdk.xdr.TransactionResult.fromXdr(tx.result_xdr,"base64");
+      const id=StellarSdk.getClaimableBalanceIdFromResult(result,matches[0].index);
+      if(send.balanceId&&send.balanceId!==id)return false;
+      send.balanceId=id;
+    }
+    if(tx.created_at&&Number.isFinite(Date.parse(tx.created_at)))send.createdAt=new Date(tx.created_at).toISOString();
+    return true;
   } catch {
     return false;
   }
@@ -407,13 +477,15 @@ export async function fireWebhook(event: string, send: Send) {
   // Developer sends go to the developer's own webhook URL, signed with their
   // own secret. Wallet sends go to Anyway's internal receiver.
   let target = "";
+  let developerTarget=false;
   let secret = process.env.WEBHOOK_SECRET || "send-anyway-local-webhook-secret";
   if (send.viaApi && send.owner) {
     const { devSecrets } = await import("./dev-config");
     const dev = await devSecrets(send.owner).catch(() => null);
     if (dev?.webhookUrl) {
       target = dev.webhookUrl;
-      if (dev.webhookSecret) secret = dev.webhookSecret;
+      developerTarget=true;
+      secret = dev.webhookSecret || "";
     }
   }
   if (!target) {
@@ -427,11 +499,13 @@ export async function fireWebhook(event: string, send: Send) {
     if (wait) await new Promise((resolve) => setTimeout(resolve, wait));
     attempts += 1;
     try {
+      if(developerTarget){delivered=Boolean(secret)&&await deliverDeveloperWebhook(target,payload,signature);if(delivered)break;continue;}
       const res = await fetch(target, {
         method: "POST",
         headers: { "content-type": "application/json", "x-anyway-signature": signature },
         body: payload,
         signal: AbortSignal.timeout(8000),
+        redirect:"error",
       });
       delivered = res.ok;
     } catch { delivered = false; }
@@ -439,12 +513,11 @@ export async function fireWebhook(event: string, send: Send) {
   }
   let targetHost = "";
   try { targetHost = new URL(target).host; } catch {}
-  const store = await loadStore();
-  store.webhooks.unshift({
+  const hook:WebhookLog = {
     id: crypto.randomUUID(), event, sendId: send.id,
     signature: signature.slice(0, 16) + "...", delivered,
     at: new Date().toISOString(), attempts, target: targetHost,
-  });
-  await saveStore(store);
+  };
+  await saveStore({sends:[],webhooks:[hook]});
   return delivered;
 }

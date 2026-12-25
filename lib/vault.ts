@@ -1,8 +1,9 @@
 import crypto from "crypto";
+import { vaultSecret } from "./server-secret";
 import * as StellarSdk from "@stellar/stellar-sdk";
 
 function vaultKey() {
-  const raw = process.env.CLAIM_VAULT_KEY || process.env.WEBHOOK_SECRET || "send-anyway-local-vault-key-change-me";
+  const raw = vaultSecret();
   return crypto.createHash("sha256").update(raw).digest();
 }
 

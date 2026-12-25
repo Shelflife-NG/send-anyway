@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useSends, when, short } from "../../dashboard/data";
 
 export default function WebhooksPage() {
-  const { webhooks, state, refresh } = useSends();
+  const { webhooks, state, refresh, loadMore, hasMore } = useSends();
   return (
     <>
       <header className="topbar"><h1>Webhooks</h1><div className="top-actions"><Link href="/docs#webhooks" className="btn-ghost">Webhook docs</Link></div></header>
@@ -18,6 +18,7 @@ export default function WebhooksPage() {
           </tbody>
         </table>
       </section>
+      {hasMore&&<button type="button" className="btn-ghost list-load-more" disabled={state==="loading"} onClick={loadMore}>Load more</button>}
     </>
   );
 }

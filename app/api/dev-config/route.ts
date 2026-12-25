@@ -3,6 +3,7 @@ import { getDevConfig, saveDevConfig, publicDevConfig } from "@/lib/dev-config";
 import { verifySenderProof } from "@/lib/vault";
 import { requestOwner } from "@/lib/owner-auth";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
+import { validWebhookTarget } from "@/lib/webhook-target";
 import { recordActivity } from "@/lib/activity";
 
 // Reading or saving a developer's config needs their owner session token or
@@ -36,8 +37,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Email from must be an email address on your verified Resend domain." }, { status: 400 });
   }
   const webhookUrl = String(body.webhookUrl || "").trim();
-  if (webhookUrl && !/^https:\/\//.test(webhookUrl)) {
-    return NextResponse.json({ error: "Webhook URL must start with https://." }, { status: 400 });
+  if (webhookUrl && !validWebhookTarget(webhookUrl)) {
+    return NextResponse.json({ error: "Use a public HTTPS webhook URL without credentials or a custom port." }, { status: 400 });
   }
   const saved = await saveDevConfig(owner, {
     emailFrom,

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import {
-  loadStore, saveStore, fireWebhook,
+  loadStore, findSend, saveStore, fireWebhook,
   releaseEscrow, plainStellarError, verifyTxOnChain,
 } from "@/lib/stellar";
 import { cancelReminder, sendClaimEmails, emailCredsFor } from "@/lib/email";
@@ -27,7 +27,7 @@ async function canSeeFull(req: NextRequest, send: any) {
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const { id } = await ctx.params;
-  const send = (await loadStore()).sends.find((s) => s.id === id);
+  const send = await findSend(id);
   if (!send) return NextResponse.json({ error: "Send not found" }, { status: 404 });
   const full = await canSeeFull(req, send);
   return NextResponse.json({ send: full ? publicSend(send) : maskedSend(send) });
@@ -39,8 +39,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
   const { id } = await ctx.params;
   const body = await req.json().catch(() => ({}));
-  const store = await loadStore();
-  const send: any = store.sends.find((s) => s.id === id);
+  const send:any=await findSend(id);
+  const store={sends:send?[send]:[],webhooks:[]};
   if (!send) return NextResponse.json({ error: "Send not found" }, { status: 404 });
 
   if (body.action === "claimed" || body.action === "returned") {
@@ -53,10 +53,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     }
     const hash = String(body.claimTx || "");
     if (!hash) return NextResponse.json({ error: "Sign it in your wallet first." }, { status: 400 });
-    const kinds = body.action === "claimed"
-      ? ["claim_claimable_balance", "payment"]
-      : ["claim_claimable_balance"];
-    if (!(await verifyTxOnChain(send, hash, kinds))) {
+    if (!(await verifyTxOnChain(send, hash, body.action, String(body.destination||send.destination)))) {
       return NextResponse.json({ error: "We could not find that transaction on Stellar yet. Wait a few seconds, then try again." }, { status: 400 });
     }
     send.status = body.action === "claimed" ? "claimed" : "returned";

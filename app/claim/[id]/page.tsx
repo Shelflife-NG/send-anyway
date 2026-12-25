@@ -6,6 +6,7 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 import { Logo } from "../../site";
 import { WalletPicker, useWallet, signWithWallet, short } from "../../wallet";
 import { createBrowserWallet, savedBrowserWallet, unlockBrowserWallet, setBrowserWalletEmail, approveBrowserWallet, setBrowserWalletPin } from "@/lib/browser-wallet";
+import { AssetIcon } from "../../asset-icon";
 import { encryptBackup } from "@/lib/encrypted-backup";
 import { askWalletPin } from "../../approval-gate";
 import { recordActivity } from "../../activity-client";
@@ -42,6 +43,7 @@ export default function ClaimPage() {
   const [claimedTo, setClaimedTo] = useState("");
   const [otp, setOtp] = useState("");
   const [otpState, setOtpState] = useState("idle");
+  const [claimGrant,setClaimGrant]=useState("");
   const [otpNote, setOtpNote] = useState("");
   const [promo, setPromo] = useState(false);
   const [backupSaved, setBackupSaved] = useState(false);
@@ -136,7 +138,7 @@ export default function ClaimPage() {
         const token = window.location.hash.slice(1).split(".")[0];
         const linked = await fetch("/api/wallet-link", {
           method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ action: "link-claim", id, token, publicKey: made.publicKey, consentPromo: promo, backup }),
+          body: JSON.stringify({ action: "link-claim", id, token, grant:claimGrant, publicKey: made.publicKey, consentPromo: promo, backup }),
         }).then((r) => r.json()).catch(() => null);
         if (linked?.ok) { setLinkedEmail(linked.email); setBackupSaved(Boolean(linked.backupSaved)); await setBrowserWalletEmail(linked.email); }
       }
@@ -215,7 +217,7 @@ export default function ClaimPage() {
         setMessage("Wallet ready. Claiming your money into it...");
         const res = await fetch("/api/claim", {
           method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ action: "execute", id, token: fragment, destination }),
+          body: JSON.stringify({ action: "execute", id, token: fragment, grant:claimGrant, destination }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Claim failed. Money still waiting safely.");
@@ -285,6 +287,7 @@ export default function ClaimPage() {
     const res = await fetch("/api/claim", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "otp-verify", id, token: fragment, code: otp }) });
     const data = await res.json();
     if (!res.ok) { setOtpState("sent"); setOtpNote(data.error || "Code not right."); return; }
+    setClaimGrant(data.grant||"");
     setOtpState("verified");
     setOtpNote("Email confirmed. Now choose where the money lands.");
     } catch { setOtpState("sent"); setOtpNote("Could not verify the code. Try again."); }
@@ -300,7 +303,7 @@ export default function ClaimPage() {
     <div className="claim-wrap">
       <header className="claim-top">
         <Logo />
-        {send && (mainnet ? <span className="live-tag">Live · Real money</span> : <span className="testnet-tag">Test · Practice money</span>)}
+        {send && (mainnet ? <span className="live-tag">Live · Real money</span> : <span className="testnet-tag">Testnet · No real value</span>)}
       </header>
       <main className="claim-card">
         {state === "loading" && <p>Loading your payment...</p>}
@@ -308,8 +311,8 @@ export default function ClaimPage() {
         {send && (
           <>
             <p className="from">{send.status === "claimed" || state === "done" ? "Received" : send.status === "returned" ? "Returned to sender" : send.status === "cancelled" ? "Cancelled" : expired ? "Claim window expired" : "Payment to claim"}</p>
-            <div className="claim-amount num">{Number(send.amount).toLocaleString()} <small>{send.asset}</small></div>
-            {String(send.asset).startsWith("USDC") && <p className="muted small">{mainnet ? "USDC is a dollar-linked stablecoin on Stellar." : "Practice USDC has no real-world value."}</p>}
+            <div className="claim-amount num">{Number(send.amount).toLocaleString()} <small className="asset-label"><AssetIcon asset={send.asset} size={22}/>{send.asset}</small></div>
+            {String(send.asset).startsWith("USDC") && <p className="muted small">{mainnet ? "USDC is a dollar-linked stablecoin on Stellar." : "Testnet USDC has no real-world value."}</p>}
             {send.status === "waiting" && send.expiresAt && <p className="claim-deadline">Claim before {when(send.expiresAt)}</p>}
             {send.note && <p className="claim-note">{send.note}</p>}
 
@@ -427,16 +430,7 @@ export default function ClaimPage() {
               />
             )}
             {send.status === "waiting" && !expired && state !== "done" && (
-              <details className="disclose claim-howto">
-                <summary>How to claim</summary>
-                <div className="disclose-body">
-                  <p>1. Confirm your email with the code we send you.</p>
-                  <p>2. Choose where the money lands. Creating a wallet here is easiest.</p>
-                  <p>3. Tap Claim. The money goes into that wallet.</p>
-                  <small>Claim before {when(send.expiresAt)}. After expiry, the sender can reclaim it. Keep the link and code private. Setup reserves may be sponsored when funding is available.</small>
-                  <button type="button" className="btn-link" onClick={() => setHowToOpen(true)}>Show me step by step</button>
-                </div>
-              </details>
+              <button type="button" className="btn-link claim-howto" onClick={() => setHowToOpen(true)}>Need help claiming?</button>
             )}
           </>
         )}

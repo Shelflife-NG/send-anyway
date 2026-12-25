@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { listActivity, recordActivity, ACTIVITY_KINDS } from "@/lib/activity";
+import { listActivityPage, recordActivity, ACTIVITY_KINDS } from "@/lib/activity";
+import { pageLimit,decodeCursor } from "@/lib/paging.mjs";
+import { requestOwner } from "@/lib/owner-auth";
 import { horizonFor } from "@/lib/stellar";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
 
@@ -13,22 +15,11 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ activity: [] });
   }
   const network = req.nextUrl.searchParams.get("network");
-  const activity = await listActivity(wallet);
-  return NextResponse.json({ activity: network ? activity.filter(row => row.network === network) : activity });
-}
-
-async function txInvolvesWallet(wallet: string, hash: string, network: string) {
-  try {
-    const horizon = horizonFor(network);
-    const tx: any = await horizon.transactions().transaction(hash).call();
-    if (tx.source_account === wallet) return true;
-    const ops: any = await horizon.operations().forTransaction(hash).limit(50).call();
-    return (ops.records || []).some((op: any) =>
-      [op.source_account, op.from, op.to, op.account, op.funder, op.claimant, op.trustor, op.destination]
-        .includes(wallet));
-  } catch {
-    return false;
-  }
+  if(network&&!["testnet","mainnet"].includes(network))return NextResponse.json({error:"Invalid network"},{status:400});
+  const requested=req.nextUrl.searchParams.get("cursor");const cursor=decodeCursor(requested);
+  if(requested&&!cursor)return NextResponse.json({error:"Invalid page cursor"},{status:400});
+  const page=await listActivityPage(wallet,network,pageLimit(req.nextUrl.searchParams.get("limit"),20),cursor,requestOwner(req)===wallet);
+  return NextResponse.json({activity:page.items,nextCursor:page.nextCursor});
 }
 
 export async function POST(req: NextRequest) {
@@ -43,23 +34,16 @@ export async function POST(req: NextRequest) {
   }
   const network = body.network === "mainnet" ? "mainnet" : "testnet";
   const txHash = String(body.txHash || "");
-  if (txHash && !(await txInvolvesWallet(wallet, txHash, network))) {
-    return NextResponse.json(
-      { error: "We could not find that transaction for this wallet on Stellar yet." },
-      { status: 400 },
-    );
-  }
-  const row = await recordActivity({
-    wallet,
-    kind,
-    title: String(body.title || ""),
-    detail: String(body.detail || ""),
-    amount: String(body.amount || ""),
-    asset: String(body.asset || ""),
-    status: String(body.status || "done"),
-    network,
-    txHash,
-    sendId: String(body.sendId || ""),
-  });
-  return NextResponse.json({ ok: true, activity: row });
+  if(!/^[a-f0-9]{64}$/i.test(txHash)||!["swap","ready"].includes(kind))return NextResponse.json({error:"Only verified wallet operations can be recorded here."},{status:400});
+  try{
+    const horizon=horizonFor(network);
+    const tx:any=await horizon.transactions().transaction(txHash).call();
+    if(!tx.successful)return NextResponse.json({error:"Transaction unsuccessful."},{status:400});
+    const ops:any=await horizon.operations().forTransaction(txHash).limit(50).call();
+    const op=(ops.records||[]).find((o:any)=>o.source_account===wallet&&(kind==="ready"?o.type==="change_trust":["path_payment_strict_send","path_payment_strict_receive"].includes(o.type)&&o.from===wallet&&o.to===wallet));
+    if(!op)return NextResponse.json({error:"No matching wallet operation."},{status:400});
+    const asset=op.asset_type==="native"?"XLM":op.asset_code||"";
+    const row=await recordActivity({wallet,kind,title:kind==="swap"?"Swapped":"Asset enabled",detail:kind==="swap"?"Verified on Stellar":"Trustline added",amount:kind==="swap"?String(op.amount||""):"",asset,status:"done",network,txHash});
+    return NextResponse.json({ok:true,activity:row});
+  }catch{return NextResponse.json({error:"Could not verify this transaction on Stellar."},{status:400});}
 }

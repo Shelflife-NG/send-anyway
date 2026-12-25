@@ -20,7 +20,7 @@ export async function prepareTransfer(input: TransferInput) {
   const passphrase = live ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
   const network = live ? "mainnet" : "testnet";
   const horizon = new StellarSdk.Horizon.Server(live ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
-  const issuer = asset === "XLM" ? "native" : live ? CIRCLE_USDC_ISSUER : (await fetch("/api/sends").then(r => r.json())).issuer;
+  const issuer = asset === "XLM" ? "native" : live ? CIRCLE_USDC_ISSUER : (await fetch("/api/sends?issuerOnly=1").then(r => r.json())).issuer;
   const assetObj = asset === "XLM" ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", issuer);
   const isAddress = !contact.includes("@");
   const claimKeys = isAddress ? null : StellarSdk.Keypair.random();

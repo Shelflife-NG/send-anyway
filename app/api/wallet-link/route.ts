@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { loadStore } from "@/lib/stellar";
-import { hashValue, maskContact } from "@/lib/vault";
+import { findSend } from "@/lib/stellar";
+import { hashValue, maskContact, safeEqual } from "@/lib/vault";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
 import { sendSigninCodeEmail } from "@/lib/email";
 import {
@@ -37,8 +37,7 @@ export async function POST(req: NextRequest) {
     if (!isWalletAddress(publicKey)) {
       return NextResponse.json({ error: "Choose a valid wallet first." }, { status: 400 });
     }
-    const store = await loadStore();
-    const send: any = store.sends.find((row) => row.id === String(body.id || ""));
+    const send:any=await findSend(String(body.id||""));
     const token = String(body.token || "");
     if (!send || !send.claimTokenHash || hashValue(token) !== send.claimTokenHash) {
       return NextResponse.json({ error: "This claim link is no longer valid." }, { status: 400 });
@@ -47,9 +46,11 @@ export async function POST(req: NextRequest) {
     if (!isEmailAddress(email)) {
       return NextResponse.json({ error: "This payment was not sent to an email." }, { status: 400 });
     }
-    if (!send.otpVerifiedAt) {
+    if (!send.otpVerifiedAt || !send.otpHash || Date.now()>=Date.parse(send.otpExpiresAt) || !safeEqual(hashValue("claim-grant:"+String(body.grant||"")),send.otpHash)) {
       return NextResponse.json({ error: "Confirm your email with the code first, then we link your wallet." }, { status: 403 });
     }
+    const previous=await walletLinkForEmail(email);
+    if(previous&&previous.publicKey!==publicKey)return NextResponse.json({error:"An existing wallet is linked to this email. Sign in to that wallet to avoid replacing your backup."},{status:409});
     const link = await linkWalletEmail(email, publicKey);
     if (!link) return NextResponse.json({ error: "Could not link this email yet." }, { status: 400 });
     const consentPromo = typeof body.consentPromo === "boolean" ? body.consentPromo : undefined;
@@ -123,7 +124,8 @@ export async function POST(req: NextRequest) {
   if (action === "backup-status") {
     const publicKey = String(body.publicKey || "");
     if (!isWalletAddress(publicKey)) return NextResponse.json({ hasBackup: false, email: "" });
-    return NextResponse.json(await encryptedBackupStatus(publicKey));
+    const status=await encryptedBackupStatus(publicKey);
+    return NextResponse.json({...status,email:maskContact(status.email)});
   }
 
   // Settings save: the wallet itself signs the request after the passkey/PIN

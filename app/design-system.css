@@ -944,3 +944,63 @@ html[data-theme="dark"] .wallet-balance-card h1 small{color:var(--text-muted)}
 .faq summary{justify-content:space-between;gap:20px}
 .faq summary::after{content:"+";font-size:24px;line-height:1;color:var(--text-muted);font-weight:500}
 .faq details[open] summary::after{content:"−"}
+
+/* Application-wide interaction refinements. Keep scrolling outside nav targets. */
+.docs-side,.docs-drawer-nav{scrollbar-gutter:stable;scrollbar-width:thin;padding-inline-end:14px;overflow-y:auto;overscroll-behavior:contain}
+.wallet-app:not(.wallet-auth-only) .wallet-mini-top,.dev-mini-top{display:none}
+.help-tip{position:relative;display:inline-flex;vertical-align:middle;flex:none;align-items:center;color:var(--text-muted,var(--muted))}
+.help-tip>button,.icon-action{display:inline-grid;place-items:center;min-width:36px;min-height:36px;padding:4px;background:transparent;border:0;color:inherit;border-radius:8px;cursor:pointer}
+.help-tip>button:hover,.icon-action:hover{background:var(--surface-muted)}
+.help-popover{position:absolute;display:block;z-index:40;top:calc(100% + 4px);left:0;width:min(248px,60vw);padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-raised);box-shadow:var(--shadow-pop);color:var(--text);font-size:13px;font-weight:500;line-height:1.5;white-space:normal;text-align:left;overflow-wrap:anywhere}
+.field-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.field-heading .help-popover{left:auto;right:0}
+.balance-heading{display:flex;align-items:center;gap:6px;min-width:0}
+.balance-refresh{margin-left:auto}
+.balance-number{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.balance-number small{font-size:16px;font-weight:600}
+.balance-skeleton{display:inline-block;width:150px;height:48px;vertical-align:middle}
+.balance-row-skeleton{display:inline-block;width:82px;height:18px}
+.settings-layout{display:grid;grid-template-columns: minmax(158px, .65fr) minmax(0,2.2fr);gap:20px;align-items:start}
+.settings-nav{display:grid;gap:4px;position:sticky;top:20px}
+.settings-nav button,.activity-tabs button{min-height:44px;display:flex;align-items:center;gap:9px;text-align:left;border:0;background:transparent;border-radius:9px;color:var(--text);padding:9px 12px;font-weight:600;cursor:pointer}
+.settings-nav button.on,.activity-tabs button.on{background:var(--brand-soft);color:#171400}
+.settings-groups{min-width:0}.settings-section h2{font-size:19px;margin:0 0 12px}.settings-group-body{display:grid;gap:0}
+.settings-group-body>div{min-width:0;border-bottom:1px solid var(--line);padding:15px 0;display:grid;gap:8px;align-items:start}
+.settings-group-body>div:last-of-type{border-bottom:0}
+.settings-group-body .input{min-width:0;width:100%}
+.settings-group-body .row{flex-wrap:wrap}.settings-group-body .row>*{flex:1;min-width:140px}
+.settings-group-body>div>button{justify-self:start}
+.activity-tabs{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:12px}
+.wallet-receive-panel,.wallet-claim-panel{max-width:560px}
+.receive-qr{display:grid;place-items:center;margin:12px auto;background:white;border-radius:12px;padding:12px;width:max-content;max-width:100%}
+.receive-address{overflow-wrap:anywhere;word-break:break-all}
+.dev-start-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.dev-start-link{display:flex;align-items:center;gap:14px;padding:20px;border:1px solid var(--line);background:var(--surface-raised);border-radius:12px;color:var(--text);text-decoration:none}
+.dev-start-link:hover{border-color:var(--text-muted);background:var(--surface-muted)}
+.dev-start-link>div{flex:1;min-width:0}.dev-start-link h2,.dev-connect h2,.dev-monitor h2{font-size:17px;margin:0 0 4px}.dev-start-link p,.dev-connect p{margin:0;color:var(--text-muted);font-size:14px;line-height:1.5}
+.dev-connect{display:flex;align-items:center;gap:14px;margin-bottom:20px}.dev-connect>div{flex:1}
+.dev-monitor{margin-top:20px}.dev-monitor>a{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);color:var(--text);text-decoration:none}
+.config-heading{font-size:17px;margin:18px 0 4px}.config-heading:first-of-type{margin-top:0}
+.api-tester{max-width:720px}.api-result{margin-top:20px}.api-result pre{overflow:auto;max-width:100%}
+.hero-transfer-form{display:grid;gap:12px;width:100%;max-width:460px;margin:0 auto;padding:26px!important}
+.hero-transfer-form h2{margin:0 0 5px;font-size:23px}.hero-transfer-form label{font-size:14px;font-weight:650}
+.hero-transfer-amount{display:grid;grid-template-columns:minmax(0,1fr) 105px;gap:10px}
+.hero-transfer-amount input{min-width:0;font-size:24px}.hero-transfer-form .btn{width:100%;margin-top:8px}.hero-transfer-form p{margin:0;text-align:center}
+.hero-in{grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);align-items:center;gap:clamp(24px,5vw,76px)}
+@media(max-width:900px){.hero-in{grid-template-columns:1fr}.hero-transfer-form{max-width:520px}.hero-product{width:100%}}
+@media(max-width:767px){.wallet-app:not(.wallet-auth-only) .wallet-mini-top,.dev-mini-top{display:flex;justify-content:flex-start;align-items:center;padding:0;margin:0 0 20px}.wallet-header-brand{display:flex;align-items:center;gap:8px}.wallet-header-brand span{display:inline!important}.settings-layout{grid-template-columns:1fr;gap:14px}.settings-nav{position:static;display:flex;flex-wrap:wrap;gap:4px}.settings-nav button{font-size:13px;padding:8px;gap:5px}.dev-start-grid{grid-template-columns:1fr}.dev-connect{flex-wrap:wrap}.dev-connect .btn{width:100%}.help-popover{max-width:72vw}.hero-transfer-form{padding:20px!important}.wallet-actions-popup{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:360px){.wallet-bottom-nav button{font-size:10px;gap:2px}.settings-nav button svg{display:none}.hero-transfer-form{padding:16px!important}}
+.pricing-main-plans .plan{display:flex;flex-direction:column;align-items:flex-start;gap:12px}.pricing-main-plans .plan h2,.pricing-main-plans .plan p{margin:0}.pricing-main-plans .plan .btn,.pricing-main-plans .plan .btn-ghost{margin-top:8px}.pricing-main-plans .price small{font-size:14px;font-weight:500;color:var(--text-muted)}.pricing-entry{border-color:var(--brand)!important}.pricing-explainer{max-width:700px;margin:32px 0 0}.pricing-explainer h2{font-size:20px;margin:24px 0 8px}.pricing-explainer p{color:var(--text-muted);max-width:64ch;line-height:1.6}
+.docs-quick-actions{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0 28px}.docs-quick-actions a{min-height:44px}
+.wallet-settings{max-width:860px}.wallet-settings .wallet-options>section{min-width:0}.wallet-settings .wallet-options button{font-weight:600}.wallet-settings .wallet-options .mode-toggle button{min-height:40px}.wallet-settings .settings-group-body>div>b{display:flex;align-items:center;gap:5px}.wallet-settings .settings-group-body>div>button.btn-ghost{border:1px solid var(--line);padding:8px 12px}
+.receive-address{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;width:100%}.receive-address .wallet-address{margin:0;text-align:left}.qr-skeleton{width:220px;height:220px;display:block}.wallet-receive img{max-width:100%;height:auto}.hero-product{padding-bottom:0}.hero-transfer-form .input{width:100%}
+.asset-logo{display:inline-block;flex:none;vertical-align:middle;border-radius:50%;object-fit:contain}
+.asset-label{display:inline-flex;gap:6px;align-items:center}
+.wallet-seg button,.form .seg button{display:inline-flex;align-items:center;justify-content:center;gap:7px}
+.wallet-actions{grid-template-columns:repeat(4,minmax(0,1fr))}
+.wallet-backup-prompt{display:flex;align-items:center;gap:12px;padding:18px;border:1px solid var(--line);border-radius:14px;background:var(--surface-raised)}
+.wallet-backup-prompt>div{flex:1;min-width:0}.wallet-backup-prompt h2{font-size:17px;margin:0 0 4px}.wallet-backup-prompt p{font-size:13px;color:var(--text-muted);line-height:1.5;margin:0}.wallet-backup-prompt .btn{white-space:nowrap}
+@media(max-width:550px){.wallet-backup-prompt{flex-wrap:wrap}.wallet-backup-prompt .btn{width:100%}.wallet-actions button{min-width:0;padding-inline:2px}}
+@media(prefers-reduced-motion:no-preference){.wallet-bottom-nav button,.dev-start-link,.hero-transfer-form .btn{transition:background-color .15s ease,color .15s ease,border-color .15s ease}}
+.wallet-waiting{grid-template-columns:42px minmax(0,1fr) auto}.wallet-waiting>span{grid-row:auto}.wallet-waiting>svg{justify-self:end}
+.wallet-home .wallet-backup-prompt{grid-column:1/-1}

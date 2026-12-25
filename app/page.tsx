@@ -20,10 +20,10 @@ export default function Landing() {
         <section className="hero">
           <div className="wrap hero-in">
             <div>
-              <h1>Send crypto by email. They can claim it when they're ready.</h1>
-              <p className="hero-sub">Send USDC or XLM on Stellar to an email or wallet address, even when the recipient doesn't have a wallet yet.</p>
+              <h1>Send crypto to anyone, even without a wallet.</h1>
+              <p className="hero-sub">Send USDC or XLM on Stellar using an email or wallet address. Recipients who aren't ready can claim their payment later.</p>
               <div className="hero-cta">
-                <Link href="/wallet" className="btn btn-dark">Open wallet</Link>
+                <Link href="/wallet" className="btn btn-dark">Get started for free</Link>
                 <Link href="/developers" className="btn-ghost">For developers</Link>
               </div>
             </div>
@@ -46,7 +46,7 @@ export default function Landing() {
               <h2>Add Stellar payments and claim links to your app.</h2>
               <p>Check destinations, record wallet-signed transfers and track their status with signed webhooks.</p>
               <div className="hero-cta">
-                <Link href="/developers" className="btn">Open Anyway Send</Link>
+                <Link href="/developers" className="btn">Get started with the API</Link>
                 <Link href="/docs" className="btn-ghost btn-light">Read the API docs</Link>
               </div>
             </div>

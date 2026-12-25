@@ -22,7 +22,7 @@ await context.exposeFunction("__qaSign", (xdr,passphrase) => {
 await context.addInitScript(({wallet}) => {
   localStorage.setItem("sa-wallet",wallet); localStorage.setItem("sa-wallet-kind","xbull");
   localStorage.setItem("sa-mode","test");
-  localStorage.setItem("anyway-owner-token:"+wallet,JSON.stringify({token:"fixture",expiresAt:"2099-01-01"}));
+  sessionStorage.setItem("anyway-owner-token:"+wallet,JSON.stringify({session:true,expiresAt:"2099-01-01"}));
   window.xBullSDK={connect:async()=>{},getPublicKey:async()=>wallet,signXDR:(xdr,options)=>window.__qaSign(xdr,options.network)};
 },{wallet});
 const fulfill=async(route,obj,status=200)=>route.fulfill({status,contentType:"application/json",headers:{"access-control-allow-origin":"*"},body:JSON.stringify(obj)});
@@ -33,7 +33,8 @@ async function routeFixture(route) {
   let body={}; try { body=req.postDataJSON?.() || {}; } catch {}
   requests.push([url.hostname,path,req.method(),body.action||""]);
   if (url.origin===base) {
-    if (path==="/api/sends" && req.method()==="GET") return fulfill(route,{sends:testRows,issuer,emailConfigured:true,webhooks:[]});
+    if (path==="/api/sends" && req.method()==="GET") return fulfill(route,{sends:url.searchParams.has("cursor")?[{...claim,id:"sample03",contact:"third@example.test"}]:testRows,issuer,emailConfigured:true,webhooks:[],nextCursor:url.searchParams.has("cursor")?null:"fixture-next"});
+    if(path==="/api/check")return fulfill(route,{accountExists:true,hasTrustline:true,route:"direct",usdcBalance:"100",xlmBalance:"100"});
     if (path==="/api/sends" && req.method()==="POST") { submissions.push(body.record); return fulfill(route,{send:{...body.record,emailStatus:omitEmail?"failed":"sent"}}); }
     if (path==="/api/sends/sample01") return fulfill(route,{send:claim});
     if (path==="/api/sends/expired01") return fulfill(route,{send:{...claim,id:"expired01",expiresAt:"2000-01-01"}});
@@ -73,7 +74,7 @@ page.on("pageerror",e=>errors.push(e.message));
 page.setDefaultTimeout(7000);
 async function open(path) { const r=await page.goto(base+path,{waitUntil:"domcontentloaded"}); assert(r?.ok(),path); await page.waitForTimeout(350); }
 async function check(label,fn){try{await fn();console.log("PASS",label)}catch(e){failures.push(label+": "+e.message);console.log("FAIL",label,e.message, "\nPAGE:",(await page.locator("body").innerText().catch(()=>"")).slice(-1600))}}
-const routes=["/","/pricing","/docs","/privacy","/terms","/wallet","/wallet?tab=send","/wallet?tab=receive","/wallet?tab=swap","/wallet?tab=activity","/wallet?tab=more","/send","/claim/sample01#fixture-token","/claim/expired01#fixture-token","/receipt/sample01","/receipt/missing1","/developers","/developers/keys","/developers/transactions","/developers/receivers","/developers/webhooks","/developers/settings"];
+const routes=["/","/pricing","/docs","/privacy","/terms","/wallet","/wallet/send","/wallet/receive","/wallet/swap","/wallet/activity","/wallet/settings","/wallet/claim","/wallet?tab=more","/send","/claim/sample01#fixture-token","/claim/expired01#fixture-token","/receipt/sample01","/receipt/missing1","/developers","/developers/keys","/developers/transactions","/developers/receivers","/developers/webhooks","/developers/settings","/developers/api-test"];
 let examined=0;
 try {
   if (!process.env.QA_AUTH_ONLY) {
@@ -162,8 +163,9 @@ try {
   });
   await check("receivers scoped in Test",async()=>{await open("/developers/receivers");await page.getByText("recipient@example.test",{exact:true}).waitFor();assert.equal(await page.getByText("live-only@example.test").count(),0);});
   await check("mobile wallet menu and receive QR",async()=>{
-    await open("/wallet"); await page.getByRole("button",{name:"Open wallet actions"}).click();
-    await page.locator(".wallet-actions-popup").getByRole("button",{name:"Receive",exact:true}).click();
+    await open("/wallet"); await page.locator(".wallet-actions").getByRole("button",{name:"Claim",exact:true}).click();
+    await page.getByRole("heading",{name:"Claim a payment"}).waitFor();
+    await page.locator(".wallet-bottom-nav").getByRole("button",{name:"Receive",exact:true}).click();
     await page.getByRole("button",{name:"Copy wallet address"}).waitFor();
     assert(await page.locator("img[alt*=QR]").count()||await page.locator(".qr").count()||await page.getByText(wallet,{exact:true}).count());
   });
@@ -175,6 +177,9 @@ try {
     await page.getByRole("dialog",{name:"API docs menu"}).getByRole("link",{name:"Quickstart"}).click();
     assert.equal(new URL(page.url()).hash,"#quickstart");
   });
+  await check("homepage draft, direct route and no auto-send",async()=>{await open("/");await page.locator("#hero-amount").fill("12");await page.locator("#hero-recipient").fill("friend@example.test");await page.getByRole("button",{name:"Continue",exact:true}).click();await page.waitForURL("**/wallet/send");assert.equal(await page.locator("#send-amount").inputValue(),"12");assert.equal(await page.locator("#send-recipient").inputValue(),"friend@example.test");assert(await page.getByRole("button",{name:"Review transfer"}).isDisabled());});
+  await check("balance privacy and direct activity pagination",async()=>{await open("/wallet");await page.getByRole("button",{name:"Hide balance"}).click();assert(await page.locator(".balance-number").innerText().then(t=>t.includes("••")));await page.getByRole("button",{name:"Show balance"}).click();await open("/wallet/activity");await page.getByRole("button",{name:"Load more",exact:true}).click();await page.getByText(/third@example.test/).first().waitFor();});
+  await check("API tester",async()=>{await open("/developers/api-test");await page.getByLabel("Stellar address").fill(dest);await page.getByRole("button",{name:"Run request"}).click();await page.getByText("Response · HTTP 200").waitFor();});
   await check("receipt not found",async()=>{await open("/receipt/missing1");await page.getByRole("heading",{name:"Receipt not found"}).waitFor();});
   }
   await check("browser wallet create, PIN, sign out and reopen",async()=>{
@@ -196,10 +201,12 @@ try {
       await ap.getByLabel("Wallet PIN again",{exact:true}).fill("135790");
       await ap.getByRole("button",{name:"Set PIN and approve"}).click();
       await ap.getByText("Recent activity").waitFor();
-      await ap.getByText(/Wallet created on this device/).first().waitFor();
-      await ap.locator(".wallet-bottom-nav").getByRole("button",{name:"More",exact:true}).click();
-      await ap.getByRole("heading",{name:"More",exact:true}).waitFor();
-      await ap.locator("details.settings-group summary").nth(1).click();
+      await ap.getByRole("button",{name:"Set up backup"}).waitFor();
+      await ap.getByRole("button",{name:"Set up backup"}).click();
+      await ap.getByText("1. Confirm your email").waitFor();
+      await ap.locator(".wallet-bottom-nav").getByRole("button",{name:"Settings",exact:true}).click();
+      await ap.getByRole("heading",{name:"Settings",exact:true}).waitFor();
+      await ap.locator(".settings-nav").getByRole("button",{name:"Wallet",exact:true}).click();
       await ap.getByRole("button",{name:"Sign out"}).click();
       await ap.getByRole("button",{name:"Open my wallet"}).click();
       await ap.getByText("Recent activity").waitFor();

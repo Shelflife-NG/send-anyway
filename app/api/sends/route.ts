@@ -1,53 +1,38 @@
 import { NextRequest, NextResponse } from "next/server";
-import { testIssuer, loadStore, saveStore, fireWebhook, verifyCreateTx } from "@/lib/stellar";
+import { testAssetIssuer, readSendPage, findSend, saveStore, fireWebhook, verifyCreateTx } from "@/lib/stellar";
 import { emailConfigured, sendClaimEmails, emailCredsFor } from "@/lib/email";
-import { encryptSecret, hashValue, publicSend, maskedSend } from "@/lib/vault";
+import { encryptSecret, hashValue, publicSend, maskedSend, safeEqual } from "@/lib/vault";
 import { authenticateKey, presentedKey } from "@/lib/api-keys";
 import { requestOwner } from "@/lib/owner-auth";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
 import { recordActivity } from "@/lib/activity";
+import { pageLimit,decodeCursor } from "@/lib/paging.mjs";
+import * as StellarSdk from "@stellar/stellar-sdk";
+import { validTransferAmount } from "@/lib/transfer-rules.mjs";
 import { baseUrl } from "@/lib/site-url";
 
 // Reads are scoped. API key or owner session: your full sends and webhook
 // log. No proof: only the named sender's sends, receiver details masked,
 // or nothing but the test issuer the wallet screens need.
 export async function GET(req: NextRequest) {
-  const store = await loadStore();
-  const network = req.nextUrl.searchParams.get("network");
-  const rowsInMode = store.sends.filter((s: any) => !network || s.network === network);
-  const { asset } = await testIssuer();
-  const key = presentedKey(req);
-  let owner: string | null = null;
-  if (key) {
-    owner = await authenticateKey(key);
-    if (!owner) return NextResponse.json({ error: "That API key is not valid." }, { status: 401 });
-  } else {
-    owner = requestOwner(req);
-  }
-  if (owner) {
-    const mine = rowsInMode.filter((s: any) => (s.owner || s.sender) === owner || s.sender === owner);
-    const ids = new Set(mine.map((s) => s.id));
-    return NextResponse.json({
-      sends: mine.map(publicSend),
-      webhooks: store.webhooks.filter((h) => ids.has(h.sendId)).slice(0, 50),
-      issuer: asset.getIssuer(),
-      emailConfigured: emailConfigured(),
-    });
-  }
-  const sender = req.nextUrl.searchParams.get("sender") || "";
-  const rows = /^G[A-Z2-7]{55}$/.test(sender)
-    ? rowsInMode.filter((s: any) => s.sender === sender)
-    : [];
-  const ids = new Set(rows.map((s) => s.id));
-  return NextResponse.json({
-    sends: rows.map(maskedSend),
-    webhooks: store.webhooks
-      .filter((h) => ids.has(h.sendId))
-      .slice(0, 12)
-      .map(({ signature, ...rest }) => ({ ...rest, signature: "" })),
-    issuer: asset.getIssuer(),
-    emailConfigured: emailConfigured(),
-  });
+  const query=req.nextUrl.searchParams;
+  const network=query.get("network");
+  if(network && !["testnet","mainnet"].includes(network)) return NextResponse.json({error:"Invalid network"},{status:400});
+  const key=presentedKey(req);
+  const owner=key?await authenticateKey(key):requestOwner(req);
+  if(key&&!owner)return NextResponse.json({error:"That API key is not valid."},{status:401});
+  let issuer:string;
+  try {issuer=testAssetIssuer();}catch{return NextResponse.json({error:"Test issuer is not configured."},{status:503});}
+  if(query.get("issuerOnly")==="1") return NextResponse.json({issuer,emailConfigured:emailConfigured()});
+  const sender=query.get("sender")||"";
+  const requested=query.get("cursor");
+  const cursor=decodeCursor(requested);
+  if(requested&&!cursor)return NextResponse.json({error:"Invalid page cursor"},{status:400});
+  // Preserve historical SDK callers (no limit parameter) while UI clients
+  // opt into smaller pages, scoped in the database itself.
+  const limit=query.has("limit")?pageLimit(query.get("limit")):500;
+  const page=await readSendPage({owner,sender:/^G[A-Z2-7]{55}$/.test(sender)?sender:"",network,limit,cursor});
+  return NextResponse.json({sends:page.sends.map(owner?publicSend:maskedSend),webhooks:owner?page.webhooks:page.webhooks.map(({signature,...rest}:any)=>({...rest,signature:""})),issuer,emailConfigured:emailConfigured(),nextCursor:page.nextCursor});
 }
 
 export async function POST(req: NextRequest) {
@@ -55,7 +40,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Too many sends recorded. Wait a minute." }, { status: 429 });
   }
   const body = await req.json().catch(() => ({}));
-  const record = body.record;
+  const input = body.record;
+  const record:any = input && Object.fromEntries(["id","amount","asset","issuer","destination","contact","note","route","status","createdAt","expiresAt","createTx","balanceId","network","sender"].map(k=>[k,input[k]]));
   if (!record?.id || !record?.createTx || !record?.sender) {
     return NextResponse.json(
       { error: "Sign the send in your wallet first, then record it. Anyway does not send from a server wallet." },
@@ -65,13 +51,21 @@ export async function POST(req: NextRequest) {
   if (!/^[A-Za-z0-9_-]{6,40}$/.test(String(record.id))
     || !/^G[A-Z2-7]{55}$/.test(String(record.sender))
     || !/^G[A-Z2-7]{55}$/.test(String(record.destination || ""))
-    || !Number.isFinite(Number(record.amount)) || Number(record.amount) <= 0
+    || !validTransferAmount(record.amount)
+    || !["USDC","XLM"].includes(record.asset)
+    || !/^[a-f0-9]{64}$/i.test(String(record.createTx))
+    || (record.network!=null&&!["mainnet","testnet"].includes(record.network))
+    || !Number.isFinite(Date.parse(record.expiresAt))
+    || !Number.isFinite(Date.parse(record.createdAt))
+    || (record.route==="direct"?record.status!=="landed":record.status!=="waiting")
     || !["direct", "claimable"].includes(record.route)
     || !["waiting", "landed"].includes(record.status)
     || String(record.contact || "").length > 160
     || String(record.note || "").length > 300) {
     return NextResponse.json({ error: "That send record is not valid. Check the amount, receiver and route." }, { status: 400 });
   }
+  record.amount=String(record.amount).trim();
+  record.createTx=String(record.createTx).toLowerCase();
   record.network = record.network === "mainnet" ? "mainnet" : "testnet";
   record.contact = String(record.contact || "").trim();
   record.note = String(record.note || "");
@@ -84,21 +78,26 @@ export async function POST(req: NextRequest) {
     if (!apiOwner) return NextResponse.json({ error: "That API key is not valid." }, { status: 401 });
   }
 
-  const store = await loadStore();
-  const existing: any = store.sends.find((send) => send.id === record.id);
-  if (existing) {
-    // A retry of recording must not silently keep a failed email. If the
-    // claim email never went, try again now with a fresh attempt key.
-    const claimPath = String(body.claimLink || "");
-    if (existing.status === "waiting" && existing.emailStatus !== "sent"
-      && existing.sender === record.sender && existing.createTx === record.createTx
-      && claimPath.startsWith(`/claim/${existing.id}#`)) {
-      const base = baseUrl(new URL(req.url).origin);
-      const creds = await emailCredsFor(existing);
-      Object.assign(existing, await sendClaimEmails(existing, `${base}${claimPath}`, creds, `retry${Date.now()}`));
-      await saveStore(store);
+  const claimToken=String(body.claimToken||"");
+  const isEmail=record.contact.includes("@");
+  if(isEmail && (record.route!=="claimable"||!/^\S+@[^\s@]+\.[^\s@]+$/.test(record.contact)||!/^[A-Za-z0-9_-]{43,128}$/.test(claimToken)))return NextResponse.json({error:"A waiting email transfer requires a valid claim token."},{status:400});
+  if(!isEmail && record.contact && record.contact!==record.destination)return NextResponse.json({error:"Recipient does not match the transaction."},{status:400});
+  if(isEmail){
+    try{if(StellarSdk.Keypair.fromSecret(String(body.escrowSecret||"")).publicKey()!==record.destination)throw Error();}catch{return NextResponse.json({error:"Claim wallet does not match the transaction."},{status:400});}
+  }
+  const claimPathFor=(send:any)=>`/claim/${send.id}#${claimToken}.${Buffer.from(JSON.stringify(publicSend(send))).toString("base64url")}`;
+  const existing:any=await findSend(record.id,record.network,record.createTx);
+  if(existing){
+    if(existing.id!==record.id||existing.createTx!==record.createTx||existing.sender!==record.sender||existing.network!==record.network)return NextResponse.json({error:"This transfer has already been recorded."},{status:409});
+    const proofOwner=apiOwner||requestOwner(req);
+    const tokenOk=Boolean(claimToken&&existing.claimTokenHash&&safeEqual(hashValue(claimToken),existing.claimTokenHash));
+    if(existing.status==="waiting"&&existing.emailStatus!=="sent"&&tokenOk){
+      const creds=await emailCredsFor(existing);
+      Object.assign(existing,await sendClaimEmails(existing,`${baseUrl()}${claimPathFor(existing)}`,creds,`retry${Date.now()}`));
+      await saveStore({sends:[existing],webhooks:[]});
     }
-    return NextResponse.json({ send: publicSend(existing), emailConfigured: emailConfigured() });
+    const full=tokenOk||Boolean(proofOwner&&[existing.owner,existing.sender].includes(proofOwner));
+    return NextResponse.json({send:full?publicSend(existing):maskedSend(existing),emailConfigured:emailConfigured()});
   }
 
   // The transaction must really be on Stellar, from this sender, for this
@@ -112,21 +111,16 @@ export async function POST(req: NextRequest) {
 
   record.owner = apiOwner || record.sender;
   record.viaApi = Boolean(apiOwner);
-  if (body.escrowSecret && body.claimToken) {
+  if (isEmail) {
     record.escrowSecretEnc = encryptSecret(String(body.escrowSecret));
     record.claimTokenHash = hashValue(String(body.claimToken));
     record.audit = JSON.stringify([{ at: new Date().toISOString(), action: "created", by: record.sender }]);
   }
-  store.sends.unshift(record);
-
-  const claimPath = String(body.claimLink || "");
-  if (record.status === "waiting" && claimPath.startsWith(`/claim/${record.id}#`)) {
-    const base = baseUrl(new URL(req.url).origin);
+  if (record.status === "waiting" && isEmail) {
     const creds = await emailCredsFor(record);
-    Object.assign(record, await sendClaimEmails(record, `${base}${claimPath}`, creds));
+    Object.assign(record, await sendClaimEmails(record, `${baseUrl()}${claimPathFor(record)}`, creds));
   }
-
-  await saveStore(store);
+  await saveStore({sends:[record],webhooks:[]});
   await recordActivity({
     wallet: record.sender, kind: "send",
     title: record.status === "landed" ? "Sent" : "Sent, waiting to be claimed",

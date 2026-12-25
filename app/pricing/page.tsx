@@ -8,13 +8,14 @@ const monthly = [
 ];
 export default function Pricing() {
   return <><SiteNav /><main className="wrap pricing-page">
-    <header className="page-head"><h1>Anyway Send pricing</h1><p>Planned infrastructure pricing for developers. Billing is not active yet.</p></header>
+    <header className="page-head"><h1>Start free. Pay as your transfers grow.</h1><p>Planned pricing for Anyway Send integrations. Billing is not active yet.</p></header>
     <div className="plans pricing-main-plans">
-      <article className="plan"><h2>Free allowance</h2><div className="price num">$0</div><p>First 20 delivered transfers per verified workspace.</p></article>
-      <article className="plan"><h2>Pay as you go</h2><div className="price num">$0.10</div><p>Per delivered transfer after the free 20. No monthly fee.</p></article>
+      <article className="plan pricing-entry"><h2>Free allowance</h2><div className="price num">$0</div><p>First 20 delivered transfers per verified workspace.</p><Link href="/developers" className="btn">Get started for free</Link><p className="small muted">Explore the API without activating billing.</p></article>
+      <article className="plan"><h2>Pay as you go</h2><div className="price num">$0.10 <small>per delivery</small></div><p>After the first 20 delivered transfers. No monthly fee under the planned usage-based option.</p><Link href="/docs" className="btn-ghost">Explore the API</Link></article>
     </div>
-    <section className="compare"><h2>Monthly plans</h2><div className="table-scroll"><table className="sends pricing-table"><thead><tr><th>Plan</th><th>Monthly</th><th>Included transfers</th><th>Extra transfer</th></tr></thead><tbody>
+    <section className="compare"><h2>Monthly plans for higher volume</h2><p className="muted">Compare the included monthly transfers and the cost of additional deliveries.</p><div className="table-scroll"><table className="sends pricing-table"><thead><tr><th>Plan</th><th>Monthly</th><th>Included transfers</th><th>Extra transfer</th></tr></thead><tbody>
       {monthly.map(plan => <tr key={plan.name}><td>{plan.name}</td><td className="num">{plan.price}</td><td>{plan.included}</td><td className="num">{plan.extra}</td></tr>)}
-    </tbody></table></div><p className="muted">Destination checks, waiting transfers and returned transfers do not count toward the planned usage fee. Stellar network fees and locked reserves are separate. Wallet fees are shown during the transfer review.</p><Link href="/developers" className="btn">Open developer dashboard</Link></section>
+    </tbody></table></div></section>
+    <section className="pricing-explainer"><h2>What counts as a delivery?</h2><p>Only payments that reach the recipient count toward planned usage fees. Destination checks, waiting transfers and returned transfers do not count.</p><h2>What about network fees?</h2><p>Stellar network fees and locked reserves are separate. Wallet fees are shown during transfer review.</p><Link href="/developers" className="btn">Start building</Link></section>
   </main><SiteFooter /></>;
 }

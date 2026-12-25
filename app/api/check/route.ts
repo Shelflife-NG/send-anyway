@@ -19,6 +19,7 @@ export async function POST(req: NextRequest) {
   if (!destination || typeof destination !== "string" || !/^G[A-Z2-7]{55}$/.test(destination.trim())) {
     return NextResponse.json({ error: "destination must be a Stellar address starting with G" }, { status: 400 });
   }
+  if(asset!=null&&!["USDC","XLM"].includes(asset)||network!=null&&!["testnet","mainnet"].includes(network))return NextResponse.json({error:"Invalid asset or network."},{status:400});
   try {
     const check = await checkDestination(
       destination.trim(),

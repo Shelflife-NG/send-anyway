@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import crypto from "crypto";
 import { neon } from "@neondatabase/serverless";
+import { pageRows,encodeCursor } from "./paging.mjs";
 import { maskContact } from "@/lib/vault";
 
 // One activity record for everything that happens in the app: swap, send,
@@ -60,6 +61,7 @@ async function ensureSchema(sql: any) {
         created_at timestamptz not null default now()
       )`;
       await sql`create index if not exists wallet_activity_wallet_idx on wallet_activity (wallet, created_at desc)`;
+      await sql`create index if not exists wallet_activity_page_idx on wallet_activity (wallet,network,created_at desc,id desc)`;
       await sql`create unique index if not exists wallet_activity_tx_idx on wallet_activity (wallet, kind, tx_hash) where tx_hash <> ''`;
     })();
   }
@@ -156,27 +158,21 @@ export async function getActivityByTx(txHash: string): Promise<ActivityRow | nul
   return [...memory, ...saved].find((r) => r.txHash.toLowerCase() === hash) || null;
 }
 
-export async function listActivity(wallet: string, limit = 100): Promise<ActivityRow[]> {
-  if (!/^G[A-Z2-7]{55}$/.test(wallet)) return [];
-  try {
-    const sql = db();
-    if (sql) {
-      await ensureSchema(sql);
-      const rows = await sql`select * from wallet_activity where wallet = ${wallet}
-        order by created_at desc limit ${Math.min(limit, 200)}`;
-      return rows.map((r: any) => ({
-        id: r.id, wallet: r.wallet, kind: r.kind, title: r.title, detail: r.detail,
-        amount: r.amount, asset: r.asset, status: r.status, network: r.network,
-        txHash: r.tx_hash, sendId: r.send_id,
-        createdAt: new Date(r.created_at).toISOString(),
-      }));
-    }
-  } catch {}
-  let saved: ActivityRow[] = [];
-  try { saved = JSON.parse(fs.readFileSync(FILE, "utf8")); } catch {}
-  const seen = new Set<string>();
-  return [...memory, ...saved]
-    .filter((r) => r.wallet === wallet && !seen.has(r.id) && seen.add(r.id))
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .slice(0, limit);
+export async function listActivityPage(wallet:string, network:string|null, limit=20, cursor:{at:string;id:string}|null=null, includeAccount=false) {
+  if(!/^G[A-Z2-7]{55}$/.test(wallet))return {items:[],nextCursor:null};
+  const sql=db();
+  if(sql){
+    await ensureSchema(sql);
+    const rows=await sql`select * from wallet_activity where wallet=${wallet}
+      and (${network}::text is null or network=${network})
+      and (${includeAccount} or tx_hash <> '')
+      and (${cursor?.at||null}::timestamptz is null or (created_at,id)<(${cursor?.at||null}::timestamptz,${cursor?.id||""}))
+      order by created_at desc,id desc limit ${limit+1}`;
+    const items=rows.slice(0,limit).map((r:any)=>({id:r.id,wallet:r.wallet,kind:r.kind,title:r.title,detail:r.detail,amount:r.amount,asset:r.asset,status:r.status,network:r.network,txHash:r.tx_hash,sendId:r.send_id,createdAt:new Date(r.created_at).toISOString()}));
+    return {items,nextCursor:rows.length>limit?encodeCursor(items.at(-1)):null};
+  }
+  let saved:ActivityRow[]=[];try{saved=JSON.parse(fs.readFileSync(FILE,"utf8"));}catch{}
+  const seen=new Set<string>();
+  return pageRows([...memory,...saved].filter(r=>r.wallet===wallet&&(!network||r.network===network)&&(includeAccount||r.txHash)&&!seen.has(r.id)&&seen.add(r.id)),limit,cursor);
 }
+export async function listActivity(wallet:string,limit=100){return (await listActivityPage(wallet,null,limit,null,true)).items;}

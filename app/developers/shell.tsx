@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { House, Key, WebhooksLogo, ListBullets, Users, Gear, BookOpen, Wallet, DotsThree, X, ArrowSquareOut, Code } from "@phosphor-icons/react";
 import { useDialogFocus } from "../dialog-focus";
 import { LogoMark } from "../site";
-import { ModePill, ModeToggle, useWallet, short } from "../wallet";
+
 
 const links = [
   { href: "/developers", name: "Overview", icon: House },
@@ -13,12 +13,13 @@ const links = [
   { href: "/developers/webhooks", name: "Webhooks", icon: WebhooksLogo },
   { href: "/developers/transactions", name: "Transactions", icon: ListBullets },
   { href: "/developers/receivers", name: "Receivers", icon: Users },
+  { href: "/developers/api-test", name: "API tester", icon: Code },
   { href: "/developers/settings", name: "Settings", icon: Gear },
 ];
 
 export function DeveloperShell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
-  const { wallet, displayName } = useWallet();
+
   const [menu, setMenu] = useState(false);
   const drawer = useDialogFocus(menu, () => setMenu(false));
   useEffect(() => {
@@ -56,12 +57,7 @@ export function DeveloperShell({ children }: { children: React.ReactNode }) {
       <div className="dev-body">
         <main className="main dev-main">
         <header className="dev-mini-top">
-          <span className="dev-top-spacer" aria-hidden="true" />
-          <ModePill />
-          <Link href="/wallet" className="dev-profile" aria-label="Open wallet profile">
-            <span className="dev-profile-text">{wallet ? `${displayName} · ${short(wallet)}` : "No wallet connected"}</span>
-            <span className="wallet-avatar" aria-hidden="true">{wallet ? wallet.slice(1, 3).toUpperCase() : "A"}</span>
-          </Link>
+          <Link href="/developers" className="wallet-header-brand"><LogoMark /><span>Anyway Send</span></Link>
         </header>
         {children}
         </main>
@@ -76,7 +72,7 @@ export function DeveloperShell({ children }: { children: React.ReactNode }) {
             </Link>
           );
         })}
-        <button type="button" className={path === "/developers/receivers" || path === "/developers/settings" ? "on" : ""} aria-label="Open developer menu" aria-expanded={menu} onClick={() => setMenu(true)}>
+        <button type="button" className={path === "/developers/receivers" || path === "/developers/settings" || path === "/developers/api-test" ? "on" : ""} aria-label="Open developer menu" aria-expanded={menu} onClick={() => setMenu(true)}>
           <DotsThree size={22} weight="bold" /><span>More</span>
         </button>
       </nav>

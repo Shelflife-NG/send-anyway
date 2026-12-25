@@ -28,3 +28,13 @@ Before merging or deploying:
 - Inspect preview at zoom/landscape, with keyboard, screen reader and reduced motion. Fix any remaining accessibility issues.
 - Verify legal, support, billing, launch and sponsor gates. Existing client-side protections cannot guarantee preventing all duplicate transfers across reloads; reconcile ambiguous transactions before retrying.
 - No real funds moved or production release authorized here.
+
+## Second pass, 25 December 2026
+
+The revised branch goes beyond the earlier visual refresh. See the documentation repository's 12-engineering-readiness.md for the release gates.
+
+- Homepage now starts a real, unsent transfer draft. Pricing is still planned, with explicit free-start and delivery-based terms. No invented checkout, popularity claim or active billing.
+- Direct wallet routes, direct mobile Send, Home Swap/Claim, visible first-device backup prompt, grouped Settings, balance privacy, contextual help, actual asset identification marks, improved docs gutter and a developer API tester.
+- Scoped, paginated list reads and chain-verified record/receipt handling; browser owner session cookie, no known production vault key fallback, stricter claim verification and webhook target checks. Existing URL bookmarks/legacy API list contract retained.
+- Tests: TypeScript and production build, 19 unit tests; 9 real HTTP/SDK integration test groups against a local server and controlled Horizon fixture; 450 layout checks (25 routes/states x 9 widths x 2 themes). Browser flow regression checks cover send, approval cancellation, claim/email fallback, swap, receipts, API keys, navigation, pagination, privacy toggle and API tester. A first-creation backup CTA race was found and corrected. The final full run passed all 15 interaction groups and all 450 layout checks, with zero browser page errors.
+- No real funds or real production credentials used. External provider delivery, live database migration, native mobile wallet handoffs, penetration/security audit, concurrency/replay protection, durable reconciliation and legal/billing remain release gates. Do not represent a successful local fixture test as a complete mainnet security audit.

@@ -9,6 +9,8 @@ import { FlowStatus, type FlowStage } from "../feedback";
 import { recordSendWithRetry, plainSendError } from "../send-record";
 import { useToast } from "../toast";
 import { recordActivity } from "../activity-client";
+import { AssetIcon } from "../asset-icon";
+import { HelpTip } from "../help-tip";
 import { AmountHint } from "../amount-hint";
 import { ClaimShareActions } from "../claim-share";
 import { ReceiptActions } from "../receipt-actions";
@@ -43,7 +45,7 @@ function SendInner() {
   useEffect(() => setReview(null), [draftKey]);
 
   async function refresh() {
-    const res = await fetch(wallet ? "/api/sends?sender=" + wallet + "&network=" + (live ? "mainnet" : "testnet") : "/api/sends");
+    const res = await fetch(wallet ? "/api/sends?sender=" + wallet + "&network=" + (live ? "mainnet" : "testnet")+"&limit=5" : "/api/sends?issuerOnly=1");
     const data = await res.json();
     setHistory((data.sends || []).filter((row: any) => row.network === (live ? "mainnet" : "testnet")).slice(0, 5));
     if (!wallet) { setBalances(null); return; }
@@ -234,8 +236,8 @@ function SendInner() {
                 <div className="form">
                   <label>Money</label>
                   <div className="seg">
-                    <button type="button" className={asset === "USDC" ? "on" : ""} disabled={Boolean(busy || review)} onClick={() => setAsset("USDC")}>{live ? "Dollars (USDC)" : "Practice dollars"}</button>
-                    <button type="button" className={asset === "XLM" ? "on" : ""} disabled={Boolean(busy || review)} onClick={() => setAsset("XLM")}>XLM</button>
+                    <button type="button" className={asset === "USDC" ? "on" : ""} disabled={Boolean(busy || review)} onClick={() => setAsset("USDC")}><AssetIcon asset="USDC" size={19}/>USDC</button>
+                    <button type="button" className={asset === "XLM" ? "on" : ""} disabled={Boolean(busy || review)} onClick={() => setAsset("XLM")}><AssetIcon asset="XLM" size={19}/>XLM</button>
                   </div>
                   <label htmlFor="standalone-amount">Amount</label>
                   <input id="standalone-amount" className="input amount-input num" placeholder="0.00" value={amount} disabled={Boolean(busy || review)} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
@@ -250,21 +252,21 @@ function SendInner() {
                   <input id="standalone-recipient" className="input" value={contact} disabled={Boolean(busy || review)} onChange={(e) => { setContact(e.target.value); setCheck(null); }} placeholder="Email or wallet address" />
                   {contact.includes("@") && (
                     <>
-                      <p className="muted small">Check this email twice. The wrong inbox can claim.</p>
+                      <p className="muted small">Confirm the recipient email to avoid sending to the wrong inbox.</p>
                       <label htmlFor="standalone-confirm">Confirm recipient email</label>
                       <input id="standalone-confirm" type="email" className="input" disabled={Boolean(busy || review)} value={confirmContact} onChange={(e) => setConfirmContact(e.target.value)} placeholder="ada@example.com" />
                     </>
                   )}
-                  <details className="disclose"><summary>More options</summary><div className="disclose-body">
+                  
                     <label htmlFor="standalone-note">Note</label>
                     <input id="standalone-note" maxLength={300} className="input" disabled={Boolean(busy || review)} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What is this payment for" />
-                    <label htmlFor="standalone-expiry">Claim window</label>
+                    <div className="field-heading"><label htmlFor="standalone-expiry">Claim window</label><HelpTip label="About the claim window">The recipient can claim a waiting transfer until this deadline. The sender can reclaim afterward.</HelpTip></div>
                     <select id="standalone-expiry" className="input" disabled={Boolean(busy || review)} value={expiry} onChange={(e) => setExpiry(e.target.value)}>
                       <option value="2880">48 hours</option>
                       <option value="10080">7 days</option>
                       <option value="43200">30 days</option>
                     </select>
-                  </div></details>
+
                   {check && <div className="note-box"><b>{check.route === "direct" ? "Ready." : "Not ready."}</b> {check.reason}</div>}
                   {result?.send?.id && <ReceiptActions id={result.send.id} />}
                   {result?.send?.status === "waiting" && result.claimLink && (
@@ -290,7 +292,7 @@ function SendInner() {
                 <p className="muted">No wallet connected.</p>
               ) : balances ? (
                 <>
-                  <div className="balance-row"><span>{live ? "Dollars" : "Practice dollars"}</span><b className="num">{money(Number(balances.usdcBalance || 0))}</b></div>
+                  <div className="balance-row"><span>USDC</span><b className="num">{money(Number(balances.usdcBalance || 0))}</b></div>
                   <div className="balance-row"><span>XLM</span><b className="num">{money(Number(balances.xlmBalance || 0))}</b></div>
                   {!balances.accountExists && <p className="muted small">This wallet has no {live ? "real-money" : "practice-money"} balance yet.</p>}
                   {!live && (
@@ -310,7 +312,7 @@ function SendInner() {
                   <div className="history-amt"><b className="num">{money(Number(send.amount))} {send.asset}</b><span className={`badge b-${send.status}`}>{send.status}</span></div>
                 </div>
               ))}
-              <Link href="/wallet?tab=activity" className="btn-link">See all</Link>
+              <Link href="/wallet/activity" className="btn-link">See all</Link>
             </section>
           </aside>
         </div>
