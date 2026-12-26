@@ -250,7 +250,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       } catch {}
       if (email.includes("@")) {
         setSigninEmail(email);
-        localStorage.setItem("anyway-pending-profile",JSON.stringify({email,publicKey:made.publicKey,consentPromo:createPromo,survey:{}}));
+        localStorage.setItem("anyway-pending-profile",JSON.stringify({email,publicKey:made.publicKey,consentPromo:Boolean(email && createPromo),survey:{}}));
       }
       localStorage.setItem("anyway-onboarding-pending", "1");
       setMessage(email.includes("@") ? "Wallet created. Confirm your email and save your encrypted backup from Home." : "Wallet created on this device. Set up your backup from Home.");
@@ -700,15 +700,16 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
 
             {authView === "create" && (
               <>
-                <button className="btn wallet-big-btn" onClick={createWallet} disabled={busy}>{busy ? "Creating..." : "Create my wallet"}</button>
-                <details className="disclose"><summary>Add email for backup (optional)</summary><div className="disclose-body">
-                  <input className="input" type="email" value={createEmail} onChange={(e) => setCreateEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
-                  <small>Helps you sign back in on a new phone.</small>
-                  <label className="consent-row">
-                    <input type="checkbox" checked={createPromo} onChange={(e) => setCreatePromo(e.target.checked)} />
-                    <span>Email me Anyway product updates and offers.</span>
-                  </label>
-                </div></details>
+                <form className="create-wallet-form" onSubmit={e=>{e.preventDefault();void createWallet();}}>
+                  <label htmlFor="create-email">Email address <span>(optional)</span></label>
+                  <input id="create-email" className="input" type="email" value={createEmail} onChange={(e) => setCreateEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" disabled={busy} aria-describedby="create-email-help" />
+                  <small id="create-email-help">Add an email now to set up wallet recovery after creation.</small>
+                  {createEmail.trim() && <label className="consent-row">
+                    <input type="checkbox" checked={createPromo} onChange={(e) => setCreatePromo(e.target.checked)} disabled={busy} />
+                    <span>Email me product updates and offers.</span>
+                  </label>}
+                  <button type="submit" className="btn wallet-big-btn" disabled={busy}>{busy ? "Creating..." : "Create my wallet"}</button>
+                </form>
 
               </>
             )}
@@ -778,7 +779,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
           </div>
         ) : tab === "send" ? (
           <section className="wallet-panel">
-            <h1>Send money</h1><div className="transaction-context">{live?"Stellar mainnet":"Test mode · no real value"}</div>
+            <h1>Send money</h1>{!live && <div className="transaction-context">Test mode · no real value</div>}
             {review ? <TransferReviewCard review={review} busy={busy} onEdit={() => setReview(null)} onConfirm={sendMoney} /> : <>
             <label htmlFor="send-amount">Amount</label>
             <div className="seg wallet-seg" role="group" aria-label="Asset">
@@ -825,7 +826,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
           </section>
         ) : tab === "swap" ? (
           <section className="wallet-panel wallet-swap">
-            <h1>Swap</h1><div className="transaction-context">{live?"Stellar mainnet":"Stellar testnet · no real value"}</div>
+            <h1>Swap</h1>{!live && <div className="transaction-context">Test mode · no real value</div>}
             <div className="swap-box">
               <label>You pay</label>
               <div className="swap-row">
@@ -888,13 +889,13 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
         ) : (
           <section className="wallet-panel wallet-settings">
             <h1>Settings</h1><div className="settings-layout"><nav className="settings-nav" aria-label="Settings sections">{[["general","General",Gear],["security","Security",ShieldCheck],["advanced","Advanced",Code]].map(([id,name,Icon]:any)=><button key={id} className={settingsSection===id?"on":""} aria-pressed={settingsSection===id} onClick={()=>setSettingsSection(id)}><Icon size={19}/>{name}</button>)}</nav><div className="wallet-options settings-groups">
-              {settingsSection==="advanced"&&<section className="settings-section"><h2>Network</h2><div className="settings-group-body"><div><b>Test mode</b><span>{live ? "Off · real money" : "On · test assets only"}</span><ModeToggle disabled={busy}/></div></div></section>}
+              {settingsSection==="advanced"&&<section className="settings-section"><h2>Network</h2><div className="settings-group-body"><div><b>Test mode</b><span>{live ? "Off" : "On · test assets only"}</span><ModeToggle disabled={busy}/></div></div></section>}
               {settingsSection==="general"&&<section className="settings-section"><div className="settings-group-body">
               <div><b>Appearance</b><span>Use your device setting or choose light or dark.</span><ThemeToggle /></div>
-              <div><b>Balance visibility</b><span>{showBalance ? "Your balance is visible." : "Your balance is hidden."}</span><button type="button" onClick={()=>{setShowBalance(v=>!v);localStorage.setItem("anyway-hide-balance",showBalance?"yes":"no");}}>{showBalance?"Hide balance":"Show balance"}</button></div>
-              {wallet && <div><b>Wallet address</b><span>{displayName} · {short(wallet)}</span><button type="button" onClick={async () => { await navigator.clipboard?.writeText(wallet); toast("Wallet address copied.", "ok"); }}>Copy</button></div>}
-              {wallet && <div><b>{kind === "browser" ? "Signed in" : "Connected wallet"}</b><span>{kind === "browser" ? "Wallet stays on this device." : displayName}</span><button type="button" onClick={disconnectWallet}>{kind === "browser" ? "Sign out" : "Disconnect"}</button></div>}
-              <div><b>Developer tools</b><span>API keys, webhooks and integration settings.</span><Link href="/developers" className="btn-link">Open developer workspace</Link></div>
+              <div><b>Balance visibility</b><span>{showBalance ? "Your balance is visible." : "Your balance is hidden."}</span><button type="button" className="settings-action" onClick={()=>{setShowBalance(v=>!v);localStorage.setItem("anyway-hide-balance",showBalance?"yes":"no");}}>{showBalance?"Hide balance":"Show balance"}</button></div>
+              {wallet && <div><b>Wallet address</b><span>{displayName} · {short(wallet)}</span><button type="button" className="settings-action" onClick={async () => { try { await navigator.clipboard.writeText(wallet); toast("Wallet address copied.", "ok"); } catch { toast("Could not copy the address.", "err"); } }}><Copy size={17}/> Copy</button></div>}
+              {wallet && <div><b>{kind === "browser" ? "Signed in" : "Connected wallet"}</b><span>{kind === "browser" ? "Wallet stays on this device." : displayName}</span><button type="button" className="settings-action" onClick={disconnectWallet}>{kind === "browser" ? "Sign out" : "Disconnect"}</button></div>}
+              <div><b>Developer tools</b><span>API keys, webhooks and integration settings.</span><Link href="/developers" className="settings-action">Open developer workspace <CaretRight size={17}/></Link></div>
               </div></section>}
               {settingsSection==="security"&&<section className="settings-section"><h2>Security and backup</h2><div className="settings-group-body">
               <div className="private-key-box">

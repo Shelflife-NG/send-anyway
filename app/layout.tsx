@@ -35,9 +35,9 @@ export const metadata: Metadata = {
     googleBot: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1, "max-video-preview": -1 },
   },
   icons: {
-    icon: [{ url: "/anyway-logo.png?v=bceef7cc", sizes: "1024x1024", type: "image/png" }],
-    apple: [{ url: "/anyway-logo.png?v=bceef7cc", sizes: "1024x1024", type: "image/png" }],
-    shortcut: "/anyway-logo.png?v=bceef7cc",
+    icon: [{ url: "/anyway-app-icon.png", sizes: "1024x1024", type: "image/png" }],
+    apple: [{ url: "/anyway-app-icon.png", sizes: "1024x1024", type: "image/png" }],
+    shortcut: "/anyway-app-icon.png",
   },
   manifest: "/manifest.webmanifest",
   openGraph: {
@@ -47,13 +47,13 @@ export const metadata: Metadata = {
     url: "/",
     title: "Anyway | Send money on Stellar, even if they are not ready",
     description: siteDescription,
-    images: [{ url: "/opengraph-image?v=bceef7cc", width: 1200, height: 630, alt: "Anyway. Send money on Stellar, even if they are not ready." }],
+    images: [{ url: "/opengraph-image?v=brand2", width: 1200, height: 630, alt: "Anyway. Send money on Stellar, even if they are not ready." }],
   },
   twitter: {
     card: "summary_large_image",
     title: "Anyway | Send money on Stellar, even if they are not ready",
     description: siteDescription,
-    images: ["/twitter-image?v=bceef7cc"],
+    images: ["/twitter-image?v=brand2"],
   },
   formatDetection: { telephone: false, address: false, email: false },
 };

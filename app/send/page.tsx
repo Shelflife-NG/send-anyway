@@ -207,11 +207,6 @@ function SendInner() {
           <ModeTag />
         </div>
 
-        {live && (
-          <div className="live-warning">
-            <b>Live · real money.</b> Check the receiver. Payments cannot be reversed.
-          </div>
-        )}
         <div className="app-grid">
           <section className="swap-card">
             {!wallet ? (
@@ -295,7 +290,7 @@ function SendInner() {
                 <>
                   <div className="balance-row"><span>USDC</span><b className="num">{money(Number(balances.usdcBalance || 0))}</b></div>
                   <div className="balance-row"><span>XLM</span><b className="num">{money(Number(balances.xlmBalance || 0))}</b></div>
-                  {!balances.accountExists && <p className="muted small">This wallet has no {live ? "real-money" : "testnet"} balance yet.</p>}
+                  {!balances.accountExists && <p className="muted small">This wallet has no {live ? "" : "Testnet "}balance yet.</p>}
                   {!live && (
                     <button type="button" className="btn-ghost wide" onClick={getTestFunds} disabled={busy !== ""}>
                       {busy === "funds" ? "Adding test USDC..." : "Get 100 test USDC"}

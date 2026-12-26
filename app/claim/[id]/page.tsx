@@ -299,7 +299,7 @@ export default function ClaimPage() {
     <div className="claim-wrap">
       <header className="claim-top">
         <Logo />
-        {send && (mainnet ? <span className="live-tag">Live · Real money</span> : <span className="testnet-tag">Testnet · No real value</span>)}
+        {send && (mainnet ? <span className="live-tag">Stellar mainnet</span> : <span className="testnet-tag">Testnet · No real value</span>)}
       </header>
       <main className="claim-card">
         {state === "loading" && <p>Loading your payment...</p>}

@@ -125,7 +125,7 @@ try {
     await page.evaluate(()=>localStorage.removeItem("sa-mode"));
     await open("/wallet/settings");
     await page.getByRole("button",{name:"Advanced",exact:true}).click();
-    await page.getByText("Off · real money",{exact:true}).waitFor();
+    await page.getByText("Off",{exact:true}).waitFor();
     await page.getByRole("button",{name:"Switch to Test mode",exact:true}).click();
     const dialog=page.getByRole("dialog");await dialog.waitFor();
     await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
@@ -399,6 +399,10 @@ try {
       await open("/wallet/settings");
       await page.getByRole("button",{name:"General",exact:true}).click();
       const link=page.getByRole("link",{name:"Open developer workspace"});
+      for(const action of [page.getByRole("button",{name:"Hide balance",exact:true}),page.getByRole("button",{name:"Copy",exact:true}),link]){
+        const style=await action.evaluate(e=>({background:getComputedStyle(e).backgroundColor,border:getComputedStyle(e).borderTopWidth,height:e.getBoundingClientRect().height}));
+        assert(style.background!=="rgba(0, 0, 0, 0)"&&parseFloat(style.border)>=1&&style.height>=44,"settings action needs visible affordance");
+      }
       const parent=await link.locator("..").boundingBox(),linkBox=await link.boundingBox();
       assert(parent&&linkBox&&linkBox.x>=parent.x-1&&linkBox.x+linkBox.width<=parent.x+parent.width+1,"settings action clipped");
       await open("/wallet/receive");await page.locator(".receive-detail").first().waitFor();
@@ -445,6 +449,17 @@ try {
       await ap.getByRole("heading",{name:"Import your wallet"}).waitFor();
       await ap.getByRole("button",{name:"Back to sign in"}).click();
       await ap.getByRole("tab",{name:"Create wallet"}).click();
+      const emailField=ap.getByLabel("Email address (optional)");
+      await emailField.waitFor();assert(await emailField.isVisible());
+      assert.equal(await ap.locator("details").count(),0,"backup email must not be collapsed");
+      for(const theme of ["dark","light"]){
+        await ap.evaluate(t=>{localStorage.setItem("anyway-theme",t);document.documentElement.dataset.theme=t;window.dispatchEvent(new Event("anyway-theme"));},theme);
+        const black=ap.locator(".wallet-header-brand .logo-light"),white=ap.locator(".wallet-header-brand .logo-dark");
+        assert.equal(await black.isVisible(),theme==="light");assert.equal(await white.isVisible(),theme==="dark");
+      }
+      await emailField.fill("invalid");await ap.getByRole("button",{name:"Create my wallet"}).click();
+      assert.equal(await ap.evaluate(()=>localStorage.getItem("sa-wallet")),null,"invalid email must not create wallet");
+      await emailField.clear();
       await ap.getByRole("button",{name:"Create my wallet"}).click();
       await ap.setViewportSize({width:390,height:450});
       await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");

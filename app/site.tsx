@@ -3,8 +3,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 
 export function LogoMark() {
-  // Exact generated logo image. Do not redraw as SVG.
-  return <img className="logo-mark" src="/anyway-logo.png?v=bceef7cc" alt="" aria-hidden="true" width={1024} height={1024} />;
+  return <span className="logo-mark" aria-hidden="true"><img className="logo-light" src="/anyway-mark-black.svg" alt="" width={837} height={890}/><img className="logo-dark" src="/anyway-mark-white.svg" alt="" width={837} height={890}/></span>;
 }
 
 export function Logo() {
