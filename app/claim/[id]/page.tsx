@@ -73,11 +73,6 @@ export default function ClaimPage() {
   const addressClaim=Boolean(send?.balanceId&&send?.contact===send?.destination&&/^G[A-Z2-7]{55}$/.test(send?.destination||""));
   useEffect(()=>{if(addressClaim&&savedWallet?.publicKey!==send.destination)setChoice("connect");},[addressClaim,savedWallet,send?.destination]);
   const expired = send?.status === "waiting" && new Date(send.expiresAt).getTime() <= Date.now();
-  useEffect(() => {
-    if (!send) return;
-    localStorage.setItem("sa-mode", mainnet ? "live" : "test");
-    window.dispatchEvent(new Event("sa-mode"));
-  }, [send, mainnet]);
   const passphrase = mainnet ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
   const server = () => new StellarSdk.Horizon.Server(mainnet ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
   const assetObj = () => String(send.asset || "").startsWith("XLM") ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", send.issuer);
@@ -404,7 +399,7 @@ export default function ClaimPage() {
                   <div className="claim-panel">
                     {wallet
                       ? <><p>Connected: <b className="mono">{short(wallet)}</b>. Money lands there.</p><button type="button" className="btn-ghost" onClick={() => setClaimWallet(null)}>Use a different wallet</button></>
-                      : <WalletPicker onConnect={(address, walletKind) => setClaimWallet({ address, kind: walletKind })} compact />}
+                      : <WalletPicker onConnect={(address, walletKind) => setClaimWallet({ address, kind: walletKind })} networkMode={mainnet ? "live" : "test"} compact />}
                   </div>
                 )}
 

@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import QRCode from "qrcode";
 
 export const short = (s: string) => (s && s.length > 18 ? `${s.slice(0, 6)}…${s.slice(-5)}` : s);
@@ -453,7 +453,7 @@ export type ReceiverCheckResult = {
   xlmBalance: string;
   reserveXlm: string;
   issuer?: string;
-  route: "direct" | "claimable";
+  route: "direct" | "claimable" | "blocked" | "activate";
   reason: string;
 };
 
@@ -470,12 +470,15 @@ export function WalletPicker({
   onConnect,
   onReceiver,
   compact,
+  networkMode,
 }: {
   onConnect: (value: string, kind: WalletKind) => void;
   onReceiver?: (receiver: string, asset: string, result: ReceiverCheckResult) => void;
   compact?: boolean;
+  networkMode?: Mode;
 }) {
-  const { mode } = useMode();
+  const { mode: savedMode } = useMode();
+  const mode = networkMode ?? savedMode;
   const [receiver, setReceiver] = useState("");
   const [receiverAsset, setReceiverAsset] = useState("USDC");
   const [receiverResult, setReceiverResult] = useState<ReceiverCheckResult | null>(null);
@@ -627,51 +630,13 @@ export function WalletPicker({
     }
     setCheckingReceiver(true);
     try {
-      if (mode === "live") {
-        const StellarSdk = await import("@stellar/stellar-sdk");
-        const horizon = new StellarSdk.Horizon.Server("https://horizon.stellar.org");
-        try {
-          const account: any = await horizon.loadAccount(destination);
-          const usdc = account.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === CIRCLE_USDC_ISSUER);
-          const xlm = account.balances.find((b: any) => b.asset_type === "native");
-          const ready = receiverAsset === "XLM" || Boolean(usdc);
-          setReceiverResult({
-            destination,
-            accountExists: true,
-            hasTrustline: receiverAsset === "XLM" ? true : Boolean(usdc),
-            usdcBalance: usdc?.balance || "0",
-            xlmBalance: xlm?.balance || "0",
-            reserveXlm: (1 + 0.5 * (account.subentry_count || 0)).toFixed(1),
-            issuer: CIRCLE_USDC_ISSUER,
-            route: ready ? "direct" : "claimable",
-            reason: ready
-              ? "This receiver is ready. Money lands straight away."
-              : "This wallet cannot receive dollars yet. Money will wait behind a claim link.",
-          });
-        } catch (e: any) {
-          if (e?.response?.status !== 404) throw e;
-          setReceiverResult({
-            destination,
-            accountExists: false,
-            hasTrustline: receiverAsset === "XLM",
-            usdcBalance: "0",
-            xlmBalance: "0",
-            reserveXlm: "1.5",
-            issuer: CIRCLE_USDC_ISSUER,
-            route: "claimable",
-            reason: "No wallet found yet. Money will wait behind a claim link until they claim it.",
-          });
-        }
-      } else {
-        const res = await fetch("/api/check", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ destination, asset: receiverAsset }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Could not check that receiver.");
-        setReceiverResult(data);
-      }
+      const res = await fetch("/api/check", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ destination, asset: receiverAsset, network: mode === "live" ? "mainnet" : "testnet", directOnly: true }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not check that receiver.");
+      setReceiverResult(data);
     } catch (e: any) {
       setReceiverError(e?.message || "Could not check that receiver. Try again.");
     }
@@ -799,7 +764,7 @@ export function WalletPicker({
               </div>
               <div><dt>XLM balance</dt><dd>{money(Number(receiverResult.xlmBalance || 0))} XLM</dd></div>
               <div><dt>Reserve</dt><dd>{receiverResult.reserveXlm} XLM</dd></div>
-              <div><dt>Route</dt><dd>{receiverResult.route === "direct" ? "Direct payment" : "Claim link"}</dd></div>
+              <div><dt>Route</dt><dd>{receiverResult.route === "direct" ? "Direct payment" : receiverResult.route === "activate" ? "Activate with XLM" : "Not available"}</dd></div>
             </dl>
             <div className="receiver-actions">
               <button type="button" className="btn" onClick={continueToSend}>
@@ -887,67 +852,47 @@ export function WalletPicker({
 export const CIRCLE_USDC_ISSUER = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
 export type Mode = "test" | "live";
 
+export function currentMode(): Mode {
+  return typeof window !== "undefined" && localStorage.getItem("sa-mode") === "test" ? "test" : "live";
+}
+
 export function useMode() {
-  const [mode, setModeState] = useState<Mode>("test");
+  const [mode, setModeState] = useState<Mode>("live");
+  const [ready, setReady] = useState(false);
   useEffect(() => {
-    const saved = localStorage.getItem("sa-mode");
-    if (saved === "live" || saved === "test") setModeState(saved);
-    const sync = () => {
-      const value = localStorage.getItem("sa-mode");
-      if (value === "live" || value === "test") setModeState(value);
-    };
+    const sync = () => { setModeState(currentMode()); setReady(true); };
+    sync();
     window.addEventListener("sa-mode", sync);
-    return () => window.removeEventListener("sa-mode", sync);
+    window.addEventListener("storage", sync);
+    return () => { window.removeEventListener("sa-mode", sync); window.removeEventListener("storage", sync); };
   }, []);
   function setMode(value: Mode) {
-    setModeState(value);
     localStorage.setItem("sa-mode", value);
+    setModeState(value);
     window.dispatchEvent(new Event("sa-mode"));
   }
-  return { mode, setMode };
+  return { mode, setMode, ready };
 }
 
-export function ModeToggle() {
-  const { mode, setMode } = useMode();
-  return (
-    <div className="mode-toggle" role="group" aria-label="Network mode">
-      <button type="button" className={mode === "test" ? "on" : ""} onClick={() => setMode("test")}>Test</button>
-      <button type="button" className={mode === "live" ? "on live-on" : ""} onClick={() => setMode("live")}>Live</button>
-    </div>
-  );
+export function ModeToggle({ disabled = false }: { disabled?: boolean } = {}) {
+  const { mode, setMode, ready } = useMode();
+  const [target, setTarget] = useState<Mode | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (target && !dialog.current?.open) dialog.current?.showModal(); }, [target]);
+  function close() { dialog.current?.close(); setTarget(null); trigger.current?.focus(); }
+  return <>
+    <button ref={trigger} type="button" className="btn-ghost network-switch" disabled={disabled || !ready} onClick={() => setTarget(mode === "live" ? "test" : "live")}>{mode === "live" ? "Switch to practice" : "Switch to live"}</button>
+    {target && <dialog ref={dialog} className="network-dialog" aria-labelledby="network-confirm-title" onCancel={e => { e.preventDefault(); close(); }}>
+      <h2 id="network-confirm-title">{target === "test" ? "Switch to practice mode?" : "Switch to live mode?"}</h2>
+      <p>{target === "test" ? "Practice uses Stellar testnet. Its balances have no real monetary value." : "Live uses Stellar mainnet. Payments use real assets and cannot be reversed once confirmed."}</p>
+      <p>Your live and practice balances are separate. Switching does not send, move or convert any of your funds. You can switch back at any time in Advanced settings.</p>
+      <div className="network-dialog-actions"><button type="button" className="btn-ghost" autoFocus onClick={close}>Cancel</button><button type="button" className="btn" onClick={() => { setMode(target); close(); }}>{target === "test" ? "Switch to practice" : "Switch to live"}</button></div>
+    </dialog>}
+  </>;
 }
-
 export function ModePill({ disabled = false }: { disabled?: boolean } = {}) {
-  const { mode, setMode } = useMode();
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
-    document.addEventListener("keydown", close);
-    return () => document.removeEventListener("keydown", close);
-  }, [open]);
-  const options = [
-    { value: "live" as Mode, name: "Mainnet", detail: "Live · real money" },
-    { value: "test" as Mode, name: "Testnet", detail: "Test · practice money" },
-  ];
-  return (
-    <div className="mode-pill-wrap">
-      <button type="button" className={`mode-pill${mode === "live" ? " live" : ""}`} disabled={disabled} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {mode === "live" ? "Live · Real money" : "Test · Practice money"}<span aria-hidden="true">▾</span>
-      </button>
-      {open && <>
-        <button type="button" className="mode-pill-scrim" aria-label="Close network menu" onClick={() => setOpen(false)} />
-        <div className="mode-menu" role="menu" aria-label="Choose network">
-          {options.map((option) => (
-            <button key={option.value} type="button" role="menuitemradio" aria-checked={mode === option.value} className={mode === option.value ? "on" : ""} onClick={() => { setMode(option.value); setOpen(false); }}>
-              <span><b>{option.name}</b><small>{option.detail}</small></span>
-              {mode === option.value && <span aria-hidden="true">✓</span>}
-            </button>
-          ))}
-        </div>
-      </>}
-    </div>
-  );
+  return <ModeToggle disabled={disabled}/>;
 }
 
 export function ModeTag() {

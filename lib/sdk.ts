@@ -39,8 +39,8 @@ export class Anyway {
 
   // Is this receiver ready? Returns account, trustline, reserve and route:
   // "direct" when money can land now, "claimable" when it must wait.
-  check(destination: string, asset: "USDC" | "XLM" = "USDC", network: "testnet" | "mainnet" = "testnet") {
-    return this.call("/api/check", { destination, asset, network });
+  check(destination: string, asset: "USDC" | "XLM" = "USDC", network: "testnet" | "mainnet" = "testnet", directOnly = false) {
+    return this.call("/api/check", { destination, asset, network, directOnly });
   }
 
   // Record a send your wallet already signed and submitted on Stellar.

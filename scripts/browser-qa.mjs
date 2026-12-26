@@ -13,7 +13,7 @@ const claim = { id:"sample01", sender:wallet, destination:dest, contact:"recipie
 const testRows = [claim,{...claim,id:"sample02",contact:"other@example.test",amount:"5",asset:"XLM",status:"landed",route:"direct",createTx:"b".repeat(64)},{...claim,id:"live001",network:"mainnet",contact:"live-only@example.test",amount:"999"}];
 const errors=[], failures=[], requests=[], submissions=[], widths=[320,360,390,414,768,1024,1280,1440,1920];
 const journals=new Map();
-let databaseReady=true, recordingBlocked=false,broadcasts=0;
+let databaseReady=true, recordingBlocked=false,broadcasts=0,recipientState="ready";
 let keyCreated=false, revoked=false, deny=false, omitEmail=false, otpSent=false, verified=false;
 const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,args:["--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--no-zygote"]});
 const context = await browser.newContext({viewport:{width:390,height:844}});
@@ -23,7 +23,7 @@ await context.exposeFunction("__qaSign", (xdr,passphrase) => {
 });
 await context.addInitScript(({wallet}) => {
   localStorage.setItem("sa-wallet",wallet); localStorage.setItem("sa-wallet-kind","xbull");
-  localStorage.setItem("sa-mode","test");
+  if (!sessionStorage.getItem("qa-mode-initialized")) { localStorage.setItem("sa-mode","test"); sessionStorage.setItem("qa-mode-initialized","1"); }
   sessionStorage.setItem("anyway-owner-token:"+wallet,JSON.stringify({session:true,expiresAt:"2099-01-01"}));
   window.xBullSDK={connect:async()=>{},getPublicKey:async()=>wallet,signXDR:(xdr,options)=>window.__qaSign(xdr,options.network)};
 },{wallet});
@@ -71,8 +71,11 @@ async function routeFixture(route) {
   if (/^horizon(-testnet)?\.stellar\.org$/.test(url.hostname)) {
     if (path.startsWith("/accounts/") && !path.endsWith("/operations")) {
       const account=path.split("/")[2];
+      if(account===dest&&recipientState==="inactive")return fulfill(route,{type:"not_found",status:404},404);
+      if(account===dest&&recipientState==="no-trust")return fulfill(route,{id:account,account_id:account,sequence:"100",balances:[{asset_type:"native",balance:"100.0000000"}],data:{},_links:{}});
       return fulfill(route,{id:account,account_id:account,sequence:"100",balances:[{asset_type:"native",balance:"100.0000000",selling_liabilities:"0"},{asset_type:"credit_alphanum4",asset_code:"USDC",asset_issuer:issuer,balance:"100.0000000",selling_liabilities:"0"}],subentry_count:1,num_sponsoring:0,num_sponsored:0,data:{},data_attr:{},_links:{}});
     }
+    if (path==="/ledgers") return fulfill(route,{_embedded:{records:[{base_reserve_in_stroops:5000000}]}});
     if (path==="/paths/strict-send") return fulfill(route,{_embedded:{records:[{destination_amount:"20.0000000",path:[]}]}});
     if (path==="/transactions" && req.method()==="POST"){broadcasts++;return fulfill(route,{hash,successful:true,result_xdr:""});}
     if (path.endsWith("/operations")) return fulfill(route,{_embedded:{records:path.startsWith("/transactions/")?[{type:"path_payment_strict_send",amount:"19.9"}]:[]}});
@@ -114,6 +117,48 @@ try {
     });
   }
   await page.setViewportSize({width:390,height:844});
+  await check("new wallet defaults live; network confirmation, cancel and persistent practice mode",async()=>{
+    await page.evaluate(()=>localStorage.removeItem("sa-mode"));
+    await open("/wallet/settings");
+    await page.getByRole("button",{name:"Advanced",exact:true}).click();
+    await page.getByText("Off · real money",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"Switch to practice",exact:true}).click();
+    const dialog=page.getByRole("dialog");await dialog.waitFor();
+    await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
+    assert.equal(await page.evaluate(()=>localStorage.getItem("sa-mode")),null);
+    await page.getByRole("button",{name:"Switch to practice",exact:true}).click();
+    await dialog.getByRole("button",{name:"Switch to practice",exact:true}).click();
+    assert.equal(await page.evaluate(()=>localStorage.getItem("sa-mode")),"test");
+    await page.getByRole("button",{name:"Switch to live",exact:true}).click();
+    await dialog.getByText(/separate/).waitFor();
+    await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
+    await open("/wallet/settings");
+    await page.getByRole("button",{name:"Advanced",exact:true}).click();
+    await page.getByText("On · practice money only",{exact:true}).waitFor();
+  });
+  await check("unready address blocked before approval; no claim or broadcast",async()=>{
+    const count=broadcasts;
+    await open("/wallet/send");
+    await page.locator("#send-amount").fill("10");
+    await page.locator("#send-recipient").fill(dest);
+    assert.equal(await page.getByLabel("Claim window",{exact:true}).count(),0);
+    try{
+      recipientState="inactive";await page.getByRole("button",{name:"Review transfer"}).click();
+      await page.getByText(/This address is not active/).waitFor();
+      recipientState="no-trust";await page.getByRole("button",{name:"Review transfer"}).click();
+      await page.getByText(/This wallet cannot receive USDC yet/).waitFor();
+      assert.equal(broadcasts,count);
+      recipientState="inactive";
+      await page.getByRole("button",{name:"XLM",exact:true}).click();
+      await page.locator("#send-amount").fill("0.5");
+      await page.getByRole("button",{name:"Review transfer"}).click();
+      await page.getByText(/needs at least 1 XLM/).waitFor();
+      await page.locator("#send-amount").fill("2");
+      await page.getByRole("button",{name:"Review transfer"}).click();
+      await page.getByText("Activate wallet with XLM",{exact:true}).waitFor();
+      assert.equal(broadcasts,count);
+    }finally{recipientState="ready";}
+  });
   await check("wallet send validation, review, edit, sign, receipt",async()=>{
     await open("/wallet?tab=send");
     const review=page.getByRole("button",{name:"Review transfer"});

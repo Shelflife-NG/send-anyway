@@ -54,3 +54,10 @@ The revised branch goes beyond the earlier visual refresh. See the documentation
 - Corrected incoming claimable balance direction and neutral amounts until claimed; Receive can discover pending balances even for unactivated accounts and restore missing address-only transfers with the recipient's non-broadcast signature. Fixed direct-address claim GET returning a masked destination that could not match the recipient.
 - Balance refresh/info removed; USDC setup moved outside the balance summary; automated refresh on focus/interval; responsive approval controls.
 - Requires full schema/migration 004 and a configured scheduler. Production Neon and actual user's claim are not verified after migration. The API and browser fixture suites and opt-in scripts/recovery-qa.mjs cover the new flow. No real funds used.
+
+
+## Address delivery and network choice (26 Dec)
+- Wallet and standalone send use direct payment for eligible addresses, create-account for unactivated XLM addresses with sufficient current network reserve, and refuse USDC if the address is inactive, the exact trustline is missing/unauthorized or capacity is insufficient. Existing address claims remain recoverable. Email retains claim links; Live email is blocked while sponsorship is unavailable.
+- Fresh wallet sessions default to Live, existing saved network preferences are preserved. Practice mode is under Settings > Advanced; both changes require confirmation and claim links do not overwrite the wallet network.
+- Developer destination check accepts directOnly: true; default legacy API behavior remains intact. SDK adds an optional fourth check argument.
+- TypeScript, 21 unit tests, optimized build and 14 local HTTP API/SDK fixture test groups passed, including signed XLM create-account journal/record verification. New browser regressions cover confirmation, missing trustline, inactive account and XLM minimum/activation review; local Chromium executable is missing, so browser execution is delegated to PR CI. No mainnet funds used.

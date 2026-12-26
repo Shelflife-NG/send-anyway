@@ -458,7 +458,8 @@ export async function verifyCreateTx(send: any) {
     const expectedIssuer=send.asset==="XLM"?"native":send.network==="mainnet"?CIRCLE_USDC_ISSUER:testAssetIssuer();
     if(send.issuer!==expectedIssuer)return false;
     const matches=(ops.records||[]).map((op:any,index:number)=>({op,index})).filter(({op}:any)=>{
-      if(op.source_account!==send.sender || amountKey(op.amount)!==amountKey(send.amount))return false;
+      if(op.source_account!==send.sender || amountKey(op.type==="create_account"?op.starting_balance:op.amount)!==amountKey(send.amount))return false;
+      if(send.route==="direct"&&op.type==="create_account")return send.asset==="XLM"&&op.funder===send.sender&&op.account===send.destination;
       if(send.route==="direct")return op.type==="payment" && op.from===send.sender && op.to===send.destination && (send.asset==="XLM"?op.asset_type==="native":op.asset_code==="USDC"&&op.asset_issuer===expectedIssuer);
       if(op.type!=="create_claimable_balance"||op.asset!==(send.asset==="XLM"?"native":"USDC:"+expectedIssuer))return false;
       const claimants=op.claimants||[];

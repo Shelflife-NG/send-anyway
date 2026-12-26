@@ -22,9 +22,10 @@ export async function prepareJournal(body:any){
   const operations:any[]=tx.operations;
   const covered=operations.length===3&&operations[0].type==="beginSponsoringFutureReserves"&&operations[2].type==="endSponsoringFutureReserves"&&operations[0].sponsoredId===r.sender&&operations[2].source===r.sender;
   const op=covered?operations[1]:operations.length===1?operations[0]:null;
-  if(!op||op.source&&op.source!==r.sender||Number(op.amount)!==Number(r.amount)||op.asset?.getCode()!==r.asset||(!op.asset.isNative()&&op.asset.getIssuer()!==issuer))throw Error("Signed transfer does not match details.");
+  const activation=op?.type==="createAccount" && r.route==="direct" && r.asset==="XLM";
+  if(!op||op.source&&op.source!==r.sender||Number(activation?op.startingBalance:op.amount)!==Number(r.amount)||(!activation&&(op.asset?.getCode()!==r.asset||(!op.asset.isNative()&&op.asset.getIssuer()!==issuer))))throw Error("Signed transfer does not match details.");
   if(r.route==="direct"){
-    if(covered||op.type!=="payment"||op.destination!==r.destination||r.status!=="landed"||r.contact!==r.destination)throw Error("Invalid direct transfer.");
+    if(covered||(!activation&&op.type!=="payment")||op.destination!==r.destination||r.status!=="landed"||r.contact!==r.destination)throw Error("Invalid direct transfer.");
   }else if(r.route==="claimable"){
     const expiry=Date.parse(r.expiresAt);if(!Number.isFinite(expiry)||expiry<=Date.now()||expiry>Date.now()+31*86400000||r.status!=="waiting"||op.type!=="createClaimableBalance"||op.claimants?.length!==2)throw Error("Invalid claimable transfer.");
     const before=Stellar.Claimant.predicateBeforeAbsoluteTime(String(Math.floor(expiry/1000)));

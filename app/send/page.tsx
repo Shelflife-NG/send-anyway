@@ -3,7 +3,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { SiteNav, SiteFooter } from "../site";
-import { WalletPicker, useWallet, useMode, ModeTag, CIRCLE_USDC_ISSUER, short, money, signWithWallet, walletName } from "../wallet";
+import { WalletPicker, useWallet, useMode, currentMode, ModeTag, CIRCLE_USDC_ISSUER, short, money, signWithWallet, walletName } from "../wallet";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { FlowStatus, type FlowStage } from "../feedback";
 import { plainSendError, assertRecordingReady, journalTransfer, recoverTransfer, loadPendingTransfer } from "../send-record";
@@ -22,7 +22,7 @@ function SendInner() {
   const params = useSearchParams();
   const { wallet, kind, displayName, connect, disconnect } = useWallet();
   const toast = useToast();
-  const { mode } = useMode();
+  const { mode, ready: modeReady } = useMode();
   const live = mode === "live";
   const [amount, setAmount] = useState("");
   const [asset, setAsset] = useState("USDC");
@@ -66,7 +66,7 @@ function SendInner() {
     const checkRes = await fetch("/api/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ destination: wallet, asset: "USDC" }) });
     if (checkRes.ok) setBalances(await checkRes.json());
   }
-  useEffect(() => { setBalances(null); setHistory([]); refresh().catch(() => setError("Could not load wallet data.")); }, [wallet, live]);
+  useEffect(() => { setBalances(null); setHistory([]); if(modeReady)refresh().catch(() => setError("Could not load wallet data.")); }, [wallet, live, modeReady]);
   useEffect(() => {
     const receiver = params.get("receiver") || "";
     const nextAsset = params.get("asset");
@@ -76,27 +76,14 @@ function SendInner() {
 
   async function doCheck() {
     setBusy("check"); setError("");
-    if (live) {
-      try {
-        const horizon = new StellarSdk.Horizon.Server("https://horizon.stellar.org");
-        const account: any = await horizon.loadAccount(contact);
-        const trust = account.balances.some((b: any) => b.asset_code === "USDC" && b.asset_issuer === CIRCLE_USDC_ISSUER);
-        const ready = asset === "XLM" || trust;
-        setCheck({ route: ready ? "direct" : "claimable", reason: ready ? "This wallet is ready. Money lands straight away." : "This wallet cannot receive dollars yet. Money will wait behind a claim link." });
-      } catch {
-        setCheck({ route: "claimable", reason: "No wallet found for this address. Money will wait behind a claim link." });
-      }
-      setBusy("");
-      return;
-    }
-    const res = await fetch("/api/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ destination: contact, asset }) });
+    const res = await fetch("/api/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ destination: contact, asset, network: live ? "mainnet" : "testnet", directOnly: true }) });
     const data = await res.json();
     if (!res.ok) setError(data.error || "Check failed"); else setCheck(data);
     setBusy("");
   }
 
   async function reviewSend() {
-    if (!wallet || busy) return;
+    if (!wallet || busy || !modeReady || currentMode() !== mode) return;
     setBusy("send"); setError(""); setResult(null); setStage("checking"); setStageMessage("Checking recipient, balance and fees.");
     try { await assertRecordingReady(); setReview(await prepareTransfer(transferInput)); setStage("idle"); setStageMessage(""); }
     catch (e: any) { setStage("failed"); setStageMessage(e?.message || "Could not prepare transfer."); }
@@ -116,7 +103,7 @@ function SendInner() {
   useEffect(()=>{if(!pendingRecord||busy)return;const timer=setTimeout(()=>{void retryRecord();},15000);return()=>clearTimeout(timer);},[pendingRecord,busy,stage]);
 
   async function walletSend() {
-    if (!review || review.key !== draftKey || busy || pendingRecord) return;
+    if (!review || review.key !== draftKey || busy || pendingRecord || !modeReady || currentMode() !== mode) return;
     if (Date.now() - review.preparedAt > 120000) { setReview(null); setStage("failed"); setStageMessage("Review expired. Review the transfer again."); return; }
     const { passphrase, horizon, issuer, destination, claimKeys, ready, sponsorCover, expiresAt, tx, amount: sendAmount } = review;
     let submitted = false;
@@ -273,12 +260,12 @@ function SendInner() {
                   
                     <label htmlFor="standalone-note">Note</label>
                     <input id="standalone-note" maxLength={300} className="input" disabled={Boolean(busy || review)} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What is this payment for" />
-                    <div className="field-heading"><label htmlFor="standalone-expiry">Claim window</label><HelpTip label="About the claim window">The recipient can claim a waiting transfer until this deadline. The sender can reclaim afterward.</HelpTip></div>
+                    {contact.includes("@") && <><div className="field-heading"><label htmlFor="standalone-expiry">Claim window</label><HelpTip label="About the claim window">The recipient can claim a waiting transfer until this deadline. The sender can reclaim afterward.</HelpTip></div>
                     <select id="standalone-expiry" className="input" disabled={Boolean(busy || review)} value={expiry} onChange={(e) => setExpiry(e.target.value)}>
                       <option value="2880">48 hours</option>
                       <option value="10080">7 days</option>
                       <option value="43200">30 days</option>
-                    </select>
+                    </select></>}
 
                   {check && <div className="note-box"><b>{check.route === "direct" ? "Ready." : "Not ready."}</b> {check.reason}</div>}
                   {result?.send?.id && <ReceiptActions id={result.send.id} />}

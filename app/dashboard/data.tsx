@@ -162,10 +162,11 @@ export function useActivity(sends:any[],enabled=true) {
       accountActivity.push({ ...base, kind: "ready",
         title: removed ? "Removed dollar setup" : "Made ready to receive dollars",
         detail: `${assetCode(op)} trustline ${removed ? "removed" : "added"}`, amountText: "" });
-    } else if (op.type === "create_account" && op.account === wallet) {
-      items.push({ ...base, kind: "receive", title: "Wallet funded",
-        detail: `From ${short(op.funder || "")}`,
-        amountText: `+${money(Number(op.starting_balance))} XLM` });
+    } else if (op.type === "create_account" && (op.account === wallet || op.funder === wallet)) {
+      const incoming=op.account===wallet;
+      items.push({ ...base, kind: incoming?"receive":"send", title: incoming?"Wallet funded":"Sent",
+        detail: short(incoming?op.funder:op.account),sender:op.funder,receiver:op.account,
+        amountText: `${incoming?"+":"-"}${money(Number(op.starting_balance))} XLM` });
     } else {
       continue;
     }
