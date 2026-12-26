@@ -8,6 +8,7 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 import { ClaimShareActions } from "../claim-share";
 import { ReceiptActions } from "../receipt-actions";
 import { useDialogFocus } from "../dialog-focus";
+import { claimableDirection } from "../../lib/claimable-activity.mjs";
 import { sameNetwork } from "../../lib/transfer-rules.mjs";
 
 export { money, short };
@@ -108,9 +109,9 @@ export function useActivity(sends:any[],enabled=true) {
     const mine = send.sender === wallet;
     items.push({
       id: `send-${send.id}`, kind: mine ? "send" : "receive",
-      title: mine ? "Sent" : "Received",
+      title: send.status==="waiting" ? (mine?"Waiting transfer":"Incoming claimable transfer") : mine ? "Sent" : "Received",
       detail: `${send.contact?.startsWith("G") && send.contact.length > 20 ? short(send.contact) : send.contact || ""} · ${label[send.status] || send.status}`,
-      amountText: `${mine ? "-" : "+"}${money(Number(send.amount))} ${String(send.asset).replace(/ \(.*\)$/, "")}`,
+      amountText: `${mine ? "-" : send.status==="waiting"?"":"+"}${money(Number(send.amount))} ${String(send.asset).replace(/ \(.*\)$/, "")}`,
       status: send.status==="waiting"&&new Date(send.expiresAt).getTime()<=Date.now()?"expired":send.status, at: send.createdAt, txHash: send.createTx || "",
       network: send.network || network, send, sender: send.sender || "", receiver: send.contact || send.destination || "",
     });
@@ -144,14 +145,16 @@ export function useActivity(sends:any[],enabled=true) {
         detail: `${money(Number(op.source_amount))} ${assetCode(op, "source_")} to ${money(Number(op.amount))} ${assetCode(op)}`,
         amountText: `+${money(Number(op.amount))} ${assetCode(op)}` });
     } else if (op.type === "payment") {
+      if(op.from!==wallet&&op.to!==wallet)continue;
       const incoming = op.to === wallet;
       items.push({ ...base, kind: incoming ? "receive" : "send", title: incoming ? "Received" : "Sent",
         detail: short(incoming ? op.from : op.to), sender: op.from || "", receiver: op.to || "",
         amountText: `${incoming ? "+" : "-"}${money(Number(op.amount))} ${assetCode(op)}` });
     } else if (op.type === "create_claimable_balance") {
-      items.push({ ...base, kind: "send", title: "Claimable transfer",
-        detail: "Status not available from Activity",
-        amountText: `-${money(Number(op.amount))} ${assetCode(op)}`, status: "unknown" });
+      const direction=claimableDirection(op,wallet);
+      if(!direction)continue;
+      const asset=op.asset==="native"?"XLM":String(op.asset||"").split(":")[0]||"Asset";
+      items.push({...base,kind:direction.kind,title:direction.title,detail:direction.kind==="receive"?"Claim required before funds enter your balance":"Funds reserved until claimed or returned",amountText:`${direction.sign}${money(Number(op.amount))} ${asset}`,status:"unknown",sender:op.source_account,receiver:direction.recipient});
     } else if (op.type === "claim_claimable_balance") {
       items.push({ ...base, kind: "claim", title: "Claimed", detail: "Claimable balance claimed into this wallet", amountText: "" });
     } else if (op.type === "change_trust") {

@@ -1030,3 +1030,12 @@ table.sends td.empty,table.receivers-table td.empty{display:table-cell!important
   .wallet-panel input,.wallet-panel select,.wallet-panel button{scroll-margin-bottom:calc(112px + env(safe-area-inset-bottom))}
   table.sends th:nth-child(5),table.sends td:nth-child(5){display:table-cell}
 }
+.wallet-home{row-gap:16px}
+.wallet-home .wallet-receive-prompt{grid-column:1/-1}
+.transfer-review .row>*{min-width:0;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:420px){.transfer-review .row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:8px}.transfer-review .row .btn,.transfer-review .row .btn-ghost{padding-inline:10px}}
+.incoming-claims{display:grid;gap:10px;width:100%;text-align:left;padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--surface-raised)}
+.incoming-claims h2{font-size:16px;margin:0}
+.incoming-claim{display:flex;align-items:center;justify-content:space-between;gap:12px;min-width:0}
+.incoming-claim>div{min-width:0;display:grid;gap:4px}
+.incoming-claim small{font-size:12px;color:var(--text-muted)}

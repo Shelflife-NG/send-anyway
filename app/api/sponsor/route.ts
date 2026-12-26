@@ -1,3 +1,4 @@
+import { bindSponsoredHash } from "@/lib/transfer-journal";
 import { NextRequest, NextResponse } from "next/server";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { testIssuer, testAssetIssuer, findSend } from "@/lib/stellar";
@@ -88,6 +89,7 @@ export async function POST(req: NextRequest) {
       inner.sign(sponsorKeys);
       const bump = StellarSdk.TransactionBuilder.buildFeeBumpTransaction(sponsorKeys, "100000", inner, passphrase);
       bump.sign(sponsorKeys);
+      await bindSponsoredHash(network,Buffer.from(inner.hash()).toString("hex"),Buffer.from(bump.hash()).toString("hex"));
       const result: any = await server.submitTransaction(bump);
       return NextResponse.json({ hash: result.hash, result_xdr: result.result_xdr });
     }

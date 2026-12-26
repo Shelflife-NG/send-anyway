@@ -56,6 +56,19 @@ try {
  await check("reject an unapproved sponsor transaction",async()=>{const tx=new Stellar.TransactionBuilder(new Stellar.Account(wallet,"0"),{fee:Stellar.BASE_FEE,networkPassphrase:Stellar.Networks.PUBLIC}).addOperation(Stellar.Operation.payment({destination,asset:Stellar.Asset.native(),amount:"1"})).setTimeout(180).build();tx.sign(sender);assert.equal((await req("/api/sponsor",{action:"submit",network:"mainnet",xdr:tx.toXDR()})).status,403);});
  await check("receipt verifies stored send and fake activity rejected",async()=>{assert.equal((await req("/api/receipt/"+rows[0].id)).data.receipt.amount,"4.25");assert.equal((await req("/api/activity",{wallet,kind:"wallet",title:"fake"})).status,400);assert.equal((await req("/api/activity",{wallet,kind:"swap",txHash:rows[0].createTx,amount:"9999"})).status,400);assert.equal((await req("/api/receipt/missing")).status,404);});
  await check("webhook settings validation, no secret echo, scoped revoke",async()=>{assert.equal((await req("/api/dev-config",{owner:wallet,webhookUrl:"https://127.0.0.1/"},auth)).status,400);const r=await req("/api/dev-config",{owner:wallet,webhookUrl:"https://example.com/webhook",webhookSecret:"example-qa-only-secret"},auth);assert.equal(r.status,200,JSON.stringify(r.data));assert(!JSON.stringify(r.data).includes("example-qa-only-secret"));assert.equal((await req("/api/keys",{action:"revoke",id:keyId},auth)).status,200);await assert.rejects(sdk.check(destination));});
+ await check("signed durable intent before broadcast, recover same transfer only",async()=>{
+   const tx=new Stellar.TransactionBuilder(new Stellar.Account(wallet,"100"),{fee:Stellar.BASE_FEE,networkPassphrase:Stellar.Networks.TESTNET}).addOperation(Stellar.Operation.payment({destination,asset:new Stellar.Asset("USDC",issuer.publicKey()),amount:"4.25"})).setTimeout(900).build();tx.sign(sender);
+   const hash=Buffer.from(tx.hash()).toString("hex"),capability=randomBytes(32).toString("base64url");
+   const r={...rows[0],id:"journal-qa",createTx:hash};
+   const intent={action:"prepare",signedXdr:tx.toXDR(),capability,payload:{record:r}};
+   assert.equal((await req("/api/transfer-intents",{...intent,payload:{record:{...r,amount:"75"}}})).status,503);
+   assert.equal((await req("/api/transfer-intents",intent)).status,200);
+   assert.equal((await req("/api/transfer-intents",{action:"recover",id:r.id,capability:"wrong"})).status,404);
+   assert.equal((await req("/api/transfer-intents",{action:"recover",id:r.id,capability})).status,202);
+   known.set(hash,{at:r.createdAt,op:{type:"payment",source_account:wallet,from:wallet,to:destination,asset_type:"credit_alphanum4",asset_code:"USDC",asset_issuer:issuer.publicKey(),amount:"4.2500000"}});
+   const saved=await req("/api/transfer-intents",{action:"recover",id:r.id,capability});assert.equal(saved.status,200,JSON.stringify(saved.data));assert.equal(saved.data.send.createTx,hash);
+   assert.equal((await req("/api/transfer-intents",{action:"recover",id:r.id,capability})).data.send.id,r.id);
+ });
  await check("logout clears cookie",async()=>{const r=await req("/api/owner-session",null,{},"DELETE");assert.match(r.headers.get("set-cookie"),/Max-Age=0/i);});
  console.log(JSON.stringify({passed:checks.length,checks},null,2));
 } catch(e){console.error(e.message);console.error(log.slice(-2500));process.exitCode=1;}finally{if(child){child.kill();await new Promise(r=>child.once("exit",r));}await new Promise(r=>horizon.close(r));await rm(dir,{recursive:true,force:true});}

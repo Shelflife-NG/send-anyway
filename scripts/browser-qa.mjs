@@ -12,6 +12,8 @@ const hash = "a".repeat(64);
 const claim = { id:"sample01", sender:wallet, destination:dest, contact:"recipient@example.test", amount:"30", asset:"USDC", issuer, status:"waiting", route:"claimable", network:"testnet", createdAt:"2026-12-21T10:00:00Z", expiresAt:"2099-12-31T10:00:00Z", createTx:hash };
 const testRows = [claim,{...claim,id:"sample02",contact:"other@example.test",amount:"5",asset:"XLM",status:"landed",route:"direct",createTx:"b".repeat(64)},{...claim,id:"live001",network:"mainnet",contact:"live-only@example.test",amount:"999"}];
 const errors=[], failures=[], requests=[], submissions=[], widths=[320,360,390,414,768,1024,1280,1440,1920];
+const journals=new Map();
+let databaseReady=true, recordingBlocked=false,broadcasts=0;
 let keyCreated=false, revoked=false, deny=false, omitEmail=false, otpSent=false, verified=false;
 const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,args:["--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--no-zygote"]});
 const context = await browser.newContext({viewport:{width:390,height:844}});
@@ -33,6 +35,15 @@ async function routeFixture(route) {
   let body={}; try { body=req.postDataJSON?.() || {}; } catch {}
   requests.push([url.hostname,path,req.method(),body.action||""]);
   if (url.origin===base) {
+    if(path==="/api/health")return fulfill(route,{status:databaseReady?"ok":"migration-required"},databaseReady?200:503);
+    if(path==="/api/address-claims")return fulfill(route,{claims:[]});
+    if(path==="/api/transfer-intents"){
+      if(body.action==="prepare"){journals.set(body.payload.record.id,body.payload);return fulfill(route,{id:body.payload.record.id,hash});}
+      if(recordingBlocked)return fulfill(route,{pending:true},202);
+      const payload=journals.get(body.id);if(!payload)return fulfill(route,{error:"not found"},404);
+      const send={...payload.record,createTx:hash,emailStatus:omitEmail?"failed":"sent"};submissions.push(send);
+      return fulfill(route,{send,claimLink:send.route==="claimable"?"/claim/"+send.id+"#fixture-token":""});
+    }
     if (path==="/api/sends" && req.method()==="GET") return fulfill(route,{sends:(url.searchParams.has("cursor")?[{...claim,id:"sample03",contact:"third@example.test"}]:testRows).filter(r=>!url.searchParams.has("status")||r.status===url.searchParams.get("status")),issuer,emailConfigured:true,webhooks:[],nextCursor:url.searchParams.has("cursor")?null:"fixture-next"});
     if(path==="/api/check")return fulfill(route,{accountExists:true,hasTrustline:true,route:"direct",usdcBalance:"100",xlmBalance:"100"});
     if (path==="/api/sends" && req.method()==="POST") { submissions.push(body.record); return fulfill(route,{send:{...body.record,emailStatus:omitEmail?"failed":"sent"}}); }
@@ -63,7 +74,7 @@ async function routeFixture(route) {
       return fulfill(route,{id:account,account_id:account,sequence:"100",balances:[{asset_type:"native",balance:"100.0000000",selling_liabilities:"0"},{asset_type:"credit_alphanum4",asset_code:"USDC",asset_issuer:issuer,balance:"100.0000000",selling_liabilities:"0"}],subentry_count:1,num_sponsoring:0,num_sponsored:0,data:{},data_attr:{},_links:{}});
     }
     if (path==="/paths/strict-send") return fulfill(route,{_embedded:{records:[{destination_amount:"20.0000000",path:[]}]}});
-    if (path==="/transactions" && req.method()==="POST") return fulfill(route,{hash,successful:true,result_xdr:""});
+    if (path==="/transactions" && req.method()==="POST"){broadcasts++;return fulfill(route,{hash,successful:true,result_xdr:""});}
     if (path.endsWith("/operations")) return fulfill(route,{_embedded:{records:path.startsWith("/transactions/")?[{type:"path_payment_strict_send",amount:"19.9"}]:[]}});
     return fulfill(route,{_embedded:{records:[]}});
   }
@@ -122,6 +133,26 @@ try {
     try { await page.getByText(/Approval (was )?cancelled/).first().waitFor(); assert.equal(submissions.length,0); } finally { deny=false; }
     await review.click(); await page.getByRole("button",{name:"Confirm and send"}).click();
     await page.getByText("Sent. Money landed in their wallet.").waitFor(); assert.equal(submissions.at(-1).route,"direct");
+  });
+  await check("database preflight prevents broadcast; interrupted record survives reload",async()=>{
+    const initial=broadcasts;
+    await open("/wallet/send");databaseReady=false;
+    await page.locator("#send-amount").fill("12");
+    await page.locator("#send-recipient").fill(dest);
+    await page.getByRole("button",{name:"Review transfer"}).click();
+    await page.getByText(/Transfer recording is unavailable/).first().waitFor();
+    assert.equal(broadcasts,initial);databaseReady=true;
+    await page.getByRole("button",{name:"Review transfer"}).click();
+    await page.getByRole("button",{name:"Confirm and send"}).waitFor();
+    recordingBlocked=true;
+    await page.getByRole("button",{name:"Confirm and send"}).click();
+    await page.getByText("Transfer pending confirmation",{exact:true}).waitFor({timeout:45000});
+    assert.equal(broadcasts,initial+1);
+    await page.reload();await page.getByRole("button",{name:"Check transfer status"}).waitFor();
+    recordingBlocked=false;
+    await page.getByRole("button",{name:"Check transfer status"}).click();
+    await page.getByText("Transfer record confirmed.",{exact:true}).waitFor();
+    assert.equal(broadcasts,initial+1);
   });
   await check("standalone send review and direct delivery",async()=>{
     await open("/send");

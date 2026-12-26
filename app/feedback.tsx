@@ -2,7 +2,7 @@
 import { useEffect, useRef } from "react";
 import { CheckCircle, CircleNotch, WarningCircle } from "@phosphor-icons/react";
 
-export type FlowStage = "idle" | "checking" | "opening" | "waiting" | "sending" | "done" | "failed";
+export type FlowStage = "idle" | "checking" | "opening" | "waiting" | "sending" | "done" | "failed" | "pending";
 
 const labels: Record<Exclude<FlowStage, "idle">, string> = {
   checking: "Checking the receiver",
@@ -10,6 +10,7 @@ const labels: Record<Exclude<FlowStage, "idle">, string> = {
   waiting: "Waiting for you to approve in your wallet",
   sending: "Sending on Stellar",
   done: "Done",
+  pending: "Transfer pending confirmation",
   failed: "Something needs attention",
 };
 
