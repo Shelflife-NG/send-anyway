@@ -151,12 +151,33 @@ try {
       await page.waitForTimeout(400);
       const background=await field.evaluate(e=>getComputedStyle(e).backgroundColor);
       const initialBorder=await field.evaluate(e=>getComputedStyle(e).borderColor);
-      await field.focus();
+      await field.click();
       await page.waitForTimeout(180);
-      const focused=await field.evaluate(e=>({background:getComputedStyle(e).backgroundColor,border:getComputedStyle(e).borderColor,shadow:getComputedStyle(e).boxShadow}));
+      const focused=await field.evaluate(e=>({background:getComputedStyle(e).backgroundColor,border:getComputedStyle(e).borderColor,shadow:getComputedStyle(e).boxShadow,outline:getComputedStyle(e).outlineStyle}));
       assert.equal(focused.background,background);
-      assert.notEqual(focused.border,initialBorder,"focus must remain visible");
-      assert(focused.shadow==="none"||focused.shadow.includes("inset"),"no outer focus glow");
+      assert.equal(focused.border,initialBorder,"no extra pointer focus border");
+      assert.equal(focused.outline,"none");assert.equal(focused.shadow,"none");
+      await page.keyboard.press("Shift+Tab");await page.keyboard.press("Tab");
+      assert(await field.evaluate(e=>e===document.activeElement));
+      await page.waitForTimeout(180);
+      const keyboard=await field.evaluate(e=>({border:getComputedStyle(e).borderColor,shadow:getComputedStyle(e).boxShadow}));
+      assert.notEqual(keyboard.border,initialBorder,"keyboard focus must remain visible");
+      assert(keyboard.shadow.includes("inset"),"no outer focus glow");
+      if(theme==="dark"){
+        const contrast=async locator=>locator.evaluate(e=>{
+          const rgb=c=>c.match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number);
+          const lum=c=>rgb(c).map(x=>x/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((n,x,i)=>n+x*[.2126,.7152,.0722][i],0);
+          const cs=getComputedStyle(e),a=lum(cs.color),b=lum(cs.backgroundColor);
+          return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+        });
+        await open("/wallet/settings");
+        const selected=page.getByRole("button",{name:"General",exact:true});await selected.click();
+        assert(await contrast(selected)>=4.5,"selected dark settings tab contrast");
+        assert.equal(await selected.evaluate(e=>getComputedStyle(e).outlineStyle),"none","no click outline");
+        await open("/claim/sample01#fixture-token");
+        const testBadge=page.locator(".claim-top .testnet-tag");await testBadge.waitFor();
+        assert(await contrast(testBadge)>=4.5,"dark claim warning contrast");
+      }
       await open("/wallet");
       await page.mouse.move(1,1);
       await page.waitForTimeout(400);
