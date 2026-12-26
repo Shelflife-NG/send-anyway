@@ -235,5 +235,5 @@ export async function encryptedBackupStatus(publicKey: string) {
   const link = await walletLinkForKey(publicKey);
   if (!link) return { hasBackup: false, email: "", updatedAt: "" };
   const backup = await encryptedBackupForEmail(link.email);
-  return { hasBackup: Boolean(backup && backup.publicKey===publicKey), email: link.email.replace(/^(.).*(@.*)$/,"$1***$2"), updatedAt: backup?.updatedAt || "" };
+  return { hasBackup: Boolean(backup && backup.publicKey===publicKey), version: backup?.ciphertext.startsWith("v2:") ? 2 : backup ? 1 : 0, email: link.email.replace(/^(.).*(@.*)$/,"$1***$2"), updatedAt: backup?.updatedAt || "" };
 }

@@ -11,6 +11,7 @@ import { WalletPicker, useWallet, useMode, currentMode, ModeToggle, signWithWall
 import { LogoMark } from "../site";
 import { House, PaperPlaneTilt, QrCode, ClockCounterClockwise, DotsThree, Copy, CheckCircle, Eye, EyeSlash, ShieldCheck, LinkSimple, ArrowClockwise, Info, CaretRight, ArrowDownLeft, ArrowUpRight, ArrowsLeftRight, Gear, Code, Bank } from "@phosphor-icons/react";
 import { createBrowserWallet, importBrowserWallet, savedBrowserWallet, exportBrowserWalletSecret, setBrowserWalletEmail, setBrowserWalletPin, checkBrowserWalletPin, signBrowserWalletMessage } from "@/lib/browser-wallet";
+import { askRecoveryCode } from "../recovery-code";
 import { encryptBackup, decryptBackup } from "@/lib/encrypted-backup";
 import { askWalletPin } from "../approval-gate";
 import { OnboardingSurvey } from "../onboarding";
@@ -243,10 +244,9 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       connect(made.publicKey, "browser");
       recordActivity({ wallet: made.publicKey, kind: "wallet", title: "Wallet created", detail: "Anyway wallet created on this device", network: live ? "mainnet" : "testnet" });
       try {
-        const pin = await askWalletPin({ title: "Set your PIN", detail: "This PIN approves sends on this device and locks your encrypted backup. With your email code, it brings your wallet back on a new phone. We never see the PIN.", mode: "set" });
+        const pin = await askWalletPin({ title: "Set your PIN", detail: "This PIN approves payments on this device. Your recovery code is separate.", mode: "set" });
         await setBrowserWalletPin(pin);
-        const backup = await encryptBackup(made.secret, pin);
-        localStorage.setItem("anyway-pending-backup", JSON.stringify({ email, publicKey: made.publicKey, backup }));
+
       } catch {}
       if (email.includes("@")) {
         setSigninEmail(email);
@@ -545,19 +545,22 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
     if(data.profileSaved&&profile?.email===email&&profile?.publicKey===data.publicKey)localStorage.removeItem("anyway-pending-profile");
     if (data.backup && saved?.publicKey !== data.backup.publicKey) {
       try {
-        const pin = await askWalletPin({ title: "Enter your PIN", detail: "Your email code checked out. Enter the PIN you set when you created this wallet to open the encrypted backup on this device.", mode: "enter" });
-        const secret = await decryptBackup(data.backup, pin);
+        const strong = String(data.backup.ciphertext).startsWith("v2:");
+        const credential = strong ? await askRecoveryCode("restore") : await askWalletPin({ title: "Enter your old backup PIN", detail: "This is a legacy backup. Restore it, then upgrade your backup in Settings.", mode: "enter" });
+        const secret = await decryptBackup(data.backup, credential);
+        if (StellarSdk.Keypair.fromSecret(secret).publicKey() !== data.backup.publicKey) throw new Error("Backup wallet address does not match.");
+        const devicePin = strong ? await askWalletPin({title:"Set your device PIN", detail:"This PIN is separate from your recovery code.",mode:"set"}) : credential;
         const made = await importBrowserWallet(secret, email, Boolean(saved && window.confirm("This restores a different wallet and replaces the wallet saved here. Continue only if you have backed up the existing wallet.")));
-        await setBrowserWalletPin(pin).catch(() => {});
+        if (!made.passkey) await setBrowserWalletPin(devicePin);
         await setBrowserWalletEmail(email);
         setLinkedEmail(email);
         localStorage.removeItem("anyway-signed-out");
         connect(made.publicKey, "browser");
-        recordActivity({ wallet: made.publicKey, kind: "wallet", title: "Wallet restored", detail: "Restored with email code and PIN", network: live ? "mainnet" : "testnet" });
+        recordActivity({ wallet: made.publicKey, kind: "wallet", title: "Wallet restored", detail: "Restored with email verification and recovery credential", network: live ? "mainnet" : "testnet" });
         setSigninNote(`Wallet restored for ${email}. Your money is here.`);
         return;
       } catch (e: any) {
-        setSigninNote(e?.message || "Backup did not open. Check your PIN and ask for a new code.");
+        setSigninNote(e?.message || "Backup did not open. Check your recovery credential and ask for a new email code.");
         return;
       }
     }
@@ -582,19 +585,10 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
     if (!email.includes("@") || !wallet) { setSigninNote("Link your email first, then save the encrypted backup."); return; }
     setBusy(true);
     try {
-      let pending: any = null;
-      try { pending = JSON.parse(localStorage.getItem("anyway-pending-backup") || "null"); } catch {}
-      let backup = pending?.publicKey === wallet && pending?.email === email ? pending.backup : null;
-      if (!backup) {
-        const pin = await askWalletPin({
-          title: saved?.pinSet ? "Enter your PIN" : "Set your PIN",
-          detail: "This PIN locks your encrypted backup. On a new phone, your email code plus this PIN brings your wallet back. We never see the PIN.",
-          mode: saved?.pinSet ? "enter" : "set",
-        });
-        if (saved?.pinSet) await checkBrowserWalletPin(pin); else await setBrowserWalletPin(pin);
-        const secret = revealedSecret || await exportBrowserWalletSecret();
-        backup = await encryptBackup(secret, pin);
-      }
+      if (backupStatus?.hasBackup && !window.confirm("Saving a new backup replaces the previous recovery credential. Keep your new recovery code safe. Continue?")) return;
+      const secret = await exportBrowserWalletSecret();
+      const code = await askRecoveryCode("create");
+      const backup = await encryptBackup(secret, code);
       const issuedAt = Date.now();
       const proof = await signBrowserWalletMessage(JSON.stringify(["anyway-backup-v2",email,wallet,issuedAt,backup.ciphertext,backup.salt,backup.iv,backup.iterations]), "Approve saving your encrypted backup. The server stores ciphertext only and cannot open it.");
       const res = await fetch("/api/wallet-link", {
@@ -606,10 +600,9 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       localStorage.removeItem("anyway-pending-backup");
       localStorage.setItem(`anyway-backup-done:${wallet}`, "yes");
       setBackupDone(true);
-      setBackupStatus({ hasBackup: true, email, updatedAt: new Date().toISOString() });
-      toast("Encrypted backup saved. Email code plus PIN restores this wallet.", "ok");
-    } catch (e: any) { setSigninNote(e?.message || "Backup could not save."); }
-    setBusy(false);
+      setBackupStatus({ hasBackup: true, version: 2, email, updatedAt: new Date().toISOString() });
+      toast("Encrypted backup saved. Your email and recovery code restore this wallet.", "ok");
+    } catch (e: any) { setSigninNote(e?.message || "Backup could not save."); } finally { setBusy(false); }
   }
 
   const history = sends.filter((send: any) => wallet && (send.sender === wallet || send.destination === wallet));
@@ -638,7 +631,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
                 <div className="auth-card">
                   {!saved?.publicKey && <span className="auth-card-label">Email address</span>}
                   <input className="input" type="email" value={signinEmail} onChange={(e) => setSigninEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
-                  <small>We email you a code. An encrypted backup and its PIN restore your wallet.</small>
+                  <small>We email you a code. Use your saved recovery code (or old backup PIN) to restore your wallet.</small>
                   {signinState === "sent" || signinState === "verifying" ? (
                     <div className="row">
                       <input className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
@@ -760,7 +753,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             {balances && !balances.trustline && <section className="wallet-backup-prompt wallet-receive-prompt"><AssetIcon asset="USDC" size={32}/><div><h2>Set up USDC</h2><p>{balances.exists?"Enable USDC to receive dollars directly.":"Activate your wallet to receive USDC and XLM."}</p></div><button className="btn" disabled={busy} onClick={()=>go("receive")}>Set up</button></section>}
             {pendingRecord&&<section className="wallet-backup-prompt"><ClockCounterClockwise size={25}/><div><h2>Transfer pending confirmation</h2><p>Check its status without sending again.</p></div><button className="btn-ghost" onClick={()=>go("send")}>View transfer</button></section>}
             {incomingClaims.length>0&&<button type="button" className="wallet-waiting" onClick={()=>go("receive")}><span><ArrowDownLeft size={21}/></span><b>{incomingClaims.length===1?"A payment is waiting for you":incomingClaims.length+" payments waiting for you"}</b><CaretRight size={18}/></button>}
-            {kind==="browser"&&saved?.publicKey===wallet&&backupStatus?.hasBackup!==true&&<section className="wallet-backup-prompt"><ShieldCheck size={27} weight="duotone"/><div><h2>Back up your wallet</h2><p>Save an encrypted backup so you can restore this wallet with your email and PIN on a new device.</p></div><button className="btn" disabled={busy} onClick={()=>{setSettingsSection("security");go("settings");}}>Set up backup</button></section>}
+            {kind==="browser"&&saved?.publicKey===wallet&&(backupStatus?.hasBackup!==true||backupStatus?.version===1)&&<section className="wallet-backup-prompt"><ShieldCheck size={27} weight="duotone"/><div><h2>{backupStatus?.version===1?"Upgrade your wallet backup":"Back up your wallet"}</h2><p>Save an encrypted backup so you can restore this wallet with your email and recovery code on a new device.</p></div><button className="btn" disabled={busy} onClick={()=>{setSettingsSection("security");go("settings");}}>Set up backup</button></section>}
             {waiting.length > 0 && <button type="button" className="wallet-waiting" onClick={() => {setActivityFilter("waiting");go("activity");}}><span><ClockCounterClockwise size={21} weight="duotone" /></span><b>Transfers waiting to be claimed</b><CaretRight size={18} aria-hidden="true"/></button>}
 
             <section className="wallet-section">
@@ -922,7 +915,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
               {wallet && kind === "browser" && saved?.publicKey === wallet && (
                 <div className="private-key-box">
                   <b>2. Save your encrypted backup</b>
-                  <span>{backupStatus?.hasBackup ? `Saved for ${backupStatus.email}.` : "Not saved yet."}</span>
+                  <span>{backupStatus?.hasBackup ? backupStatus.version===1 ? "Older PIN backup. Upgrade to a recovery code." : `Saved for ${backupStatus.email}.` : "Not saved yet."}</span>
                   <button type="button" className="btn-ghost reveal-btn" onClick={saveEncryptedBackupNow} disabled={busy}>{busy ? "Saving..." : backupStatus?.hasBackup ? "Save encrypted backup again" : "Save encrypted backup"}</button>
                 </div>
               )}
@@ -958,7 +951,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
               ) : wallet ? (
                 <div><b>Private key</b><span>It stays in {displayName}.</span></div>
               ) : null}
-              <p className="muted small">Email and PIN can restore a saved encrypted backup. Keep your private key offline. An on-device wallet is not a hardware wallet.</p></div></section>}
+              <p className="muted small">Email and your recovery code can restore a saved encrypted backup. Keep your private key offline. An on-device wallet is not a hardware wallet.</p></div></section>}
             </div></div>
           </section>
         )}

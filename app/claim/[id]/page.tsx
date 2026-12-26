@@ -7,7 +7,6 @@ import { Logo } from "../../site";
 import { WalletPicker, useWallet, signWithWallet, short } from "../../wallet";
 import { createBrowserWallet, savedBrowserWallet, unlockBrowserWallet, setBrowserWalletEmail, approveBrowserWallet, setBrowserWalletPin } from "@/lib/browser-wallet";
 import { AssetIcon } from "../../asset-icon";
-import { encryptBackup } from "@/lib/encrypted-backup";
 import { askWalletPin } from "../../approval-gate";
 import { recordActivity } from "../../activity-client";
 import { FlowStatus } from "../../feedback";
@@ -118,24 +117,23 @@ export default function ClaimPage() {
       const made = await createBrowserWallet(send?.contact || "");
       setCreated(made);
       setSavedWallet({ publicKey: made.publicKey, passkey: made.passkey, email: send?.contact || "" });
-      // Email code + PIN encrypted backup: set a PIN now, encrypt the key
-      // on this device, server stores ciphertext only. Cancelling the PIN
-      // does not block the claim; backup can be saved later in settings.
-      let backup: any = null;
+      // Local approval PIN is separate from the recovery code. The user
+      // can save a strong encrypted backup after claiming in Settings.
+
       try {
         const pin = await askWalletPin({
           title: "Set your PIN",
-          detail: "This PIN approves sends on this device and locks your encrypted backup. On a new phone, your email code plus this PIN brings your wallet back. We never see the PIN.",
+          detail: "This PIN approves payments on this device. Set up a separate recovery code in wallet settings.",
           mode: "set",
         });
         await setBrowserWalletPin(pin);
-        backup = await encryptBackup(made.secret, pin);
+
       } catch {}
       if (String(send?.contact || "").includes("@") && otpState === "verified") {
         const token = window.location.hash.slice(1).split(".")[0];
         const linked = await fetch("/api/wallet-link", {
           method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ action: "link-claim", id, token, grant:claimGrant, publicKey: made.publicKey, consentPromo: promo, backup }),
+          body: JSON.stringify({ action: "link-claim", id, token, grant:claimGrant, publicKey: made.publicKey, consentPromo: promo }),
         }).then((r) => r.json()).catch(() => null);
         if (linked?.ok) { setLinkedEmail(linked.email); setBackupSaved(Boolean(linked.backupSaved)); await setBrowserWalletEmail(linked.email); }
       }
@@ -388,7 +386,7 @@ export default function ClaimPage() {
                         <p>Wallet created: <b className="mono">{short(created.publicKey)}</b>{created.passkey ? " · passkey protected on this device" : " · saved encrypted on this device"}.</p>
                         <div className="backup-box">
                           <b>{linkedEmail ? `Linked to ${linkedEmail}` : "Your email is your sign-in"}</b>
-                          <p>{backupSaved ? "Backup saved. Email code plus PIN restores it on a new phone." : "Claim now. Save your backup later in wallet settings."}</p>
+                          <p>{backupSaved ? "Backup saved. Use your recovery code to restore it." : "Claim now. Save your backup later in wallet settings."}</p>
                         </div>
                       </>
                     )}

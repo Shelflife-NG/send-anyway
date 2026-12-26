@@ -9,7 +9,7 @@ assert.match(base, /^http:\/\/(127\.0\.0\.1|localhost):\d+$/);
 const key = Stellar.Keypair.random(), recipient = Stellar.Keypair.random(), issuer = Stellar.Keypair.random().publicKey();
 const wallet = key.publicKey(), dest = recipient.publicKey();
 const hash = "a".repeat(64);
-const claim = { id:"sample01", sender:wallet, destination:dest, contact:"recipient@example.test", amount:"30", asset:"USDC", issuer, status:"waiting", canCancel:true, emailStatus:"failed", route:"claimable", network:"testnet", createdAt:"2026-12-21T10:00:00Z", expiresAt:"2099-12-31T10:00:00Z", createTx:hash };
+const claim = { id:"sample01", sender:wallet, destination:dest, contact:"recipient@example.test", amount:"30", asset:"USDC", issuer, status:"waiting", canCancel:false, emailStatus:"failed", route:"claimable", network:"testnet", createdAt:"2026-12-21T10:00:00Z", expiresAt:"2099-12-31T10:00:00Z", createTx:hash };
 const testRows = [claim,{...claim,id:"sample02",contact:"other@example.test",amount:"5",asset:"XLM",status:"landed",canCancel:false,route:"direct",createTx:"b".repeat(64)},{...claim,id:"live001",network:"mainnet",contact:"live-only@example.test",amount:"999"}];
 const errors=[], failures=[], requests=[], submissions=[], widths=[320,360,390,414,768,1024,1280,1440,1920];
 const journals=new Map();
@@ -49,7 +49,7 @@ async function routeFixture(route) {
     if(path==="/api/check")return fulfill(route,{accountExists:true,hasTrustline:true,route:"direct",usdcBalance:"100",xlmBalance:"100"});
     if (path==="/api/sends" && req.method()==="POST") { submissions.push(body.record); return fulfill(route,{send:{...body.record,emailStatus:omitEmail?"failed":"sent"}}); }
     if (path==="/api/sends/sample01"){
-      if (body.action==="cancel"){const proof=Stellar.TransactionBuilder.fromXDR(body.proofXdr,Stellar.Networks.TESTNET);assert.equal(proof.source,wallet);assert.equal(proof.operations[0].name,"sa-action");return fulfill(route,{send:{...claim,status:"cancelled",canCancel:false}});}
+      if (body.action==="resend"){const proof=Stellar.TransactionBuilder.fromXDR(body.proofXdr,Stellar.Networks.TESTNET);assert.equal(proof.source,wallet);assert.equal(proof.operations[0].name,"sa-action");return fulfill(route,{send:{...claim,status:"waiting",canCancel:false}});}
       return fulfill(route,{send:claim});
     }
     if (path==="/api/sends/expired01") return fulfill(route,{send:{...claim,id:"expired01",expiresAt:"2000-01-01"}});
@@ -209,10 +209,12 @@ try {
     assert.equal(await page.getByRole("button",{name:"Cancel and return funds"}).count(),0);
     await page.getByRole("button",{name:"Close",exact:true}).click();
     await page.locator(".activity-row").filter({hasText:"recipient@example.test"}).first().click();
-    await page.getByRole("button",{name:"Cancel and return funds"}).click();
+    assert.equal(await page.getByRole("button",{name:"Cancel and return funds"}).count(),0);
+    assert.equal(await page.getByText("Change recipient email",{exact:true}).count(),0);
+    await page.getByText("The recipient is fixed.",{exact:false}).waitFor();
     const before=broadcasts;
-    await page.getByRole("button",{name:"Confirm cancellation"}).click();
-    await page.getByRole("dialog").getByText("Cancelled",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"Resend claim link"}).click();
+    await page.getByText(/Fresh claim email sent|Email not delivered/).waitFor();
     assert.equal(broadcasts,before,"sender approval must not broadcast proof");
     await page.setViewportSize({width:900,height:844});await open("/");
     await page.getByRole("button",{name:"Open menu",exact:true}).click();

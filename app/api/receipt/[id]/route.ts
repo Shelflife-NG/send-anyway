@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { findSend, horizonFor } from "@/lib/stellar";
+import { findSend, horizonFor, verifyReceiptStatus } from "@/lib/stellar";
 import { maskContact } from "@/lib/vault";
 import { getActivityByTx } from "@/lib/activity";
 
@@ -41,25 +41,32 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
 
   const send = await findSend(id);
   if (!send) return NextResponse.json({ error: "Receipt not found" }, { status: 404 });
-  const title = send.status === "claimed" ? "Claimed"
-    : send.status === "landed" ? "Sent"
-    : send.status === "returned" ? "Returned to sender"
-    : send.status === "cancelled" ? "Cancelled"
-    : send.status === "waiting" ? (new Date(send.expiresAt).getTime() <= Date.now() ? "Claim window expired" : "Waiting for recipient") : "Transfer status: " + send.status;
+  const status = await verifyReceiptStatus(send);
+  const title = status === "claimed" ? "Recipient claimed payment"
+    : status === "landed" ? "Payment delivered"
+    : status === "returned" ? "Returned to sender"
+    : status === "cancelled" ? "Cancelled (not paid)"
+    : status === "expired" ? "Claim window expired (not paid)"
+    : status === "waiting" ? "Waiting for recipient (not paid)" : "Payment not verified";
+  const detail = status === "waiting" ? "Funds are reserved, not received. Do not release goods or services based on this receipt."
+    : status === "expired" ? "The claim period has ended. This is not a completed payment."
+    : status === "unverified" ? "The current payment status could not be verified on Stellar. Do not accept this as proof of payment."
+    : status === "returned" || status === "cancelled" ? "The recipient has not been paid by this transfer."
+    : "Transaction verified on Stellar. Confirm the network, asset and receiving wallet independently.";
   return NextResponse.json({
     receipt: {
       kind: send.status === "claimed" ? "claim" : "send",
       title,
-      detail: "",
+      detail,
       amount: String(send.amount),
       asset: String(send.asset).replace(/ \(.*\)$/, ""),
-      status: send.status,
+      status,
       network: send.network === "mainnet" ? "mainnet" : "testnet",
       from: maskContact(send.sender || ""),
       to: maskContact(send.contact || send.destination || ""),
       createdAt: send.createdAt,
       expiresAt: send.status === "waiting" ? send.expiresAt : "",
-      txHash: send.claimTx || send.createTx || "",
+      txHash: status==="claimed"||status==="returned"?send.claimTx||"":send.createTx||"",
       createTx: send.createTx || "",
       claimTx: send.claimTx || "",
       sendId: send.id,

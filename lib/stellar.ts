@@ -343,16 +343,18 @@ export async function ensureEscrowReady(send: Send, escrow: StellarSdk.Keypair) 
 // operation fails (an XLM escrow holding exactly the send amount cannot
 // pay amount plus fee), so the fee bump then fails on sequence and every
 // retry hits a claimable balance that no longer exists.
-export async function submitWithSponsor(send: Send, tx: StellarSdk.Transaction) {
+export async function submitWithSponsor(send: Send, tx: StellarSdk.Transaction, beforeSubmit?: (hash: string)=>Promise<void>) {
   const horizon = horizonFor(send.network);
   const sponsor = await sponsorKeysFor(send.network);
   if (!sponsor) {
+    await beforeSubmit?.(Buffer.from(tx.hash()).toString("hex"));
     const result: any = await horizon.submitTransaction(tx);
     return result.hash as string;
   }
   const passphrase = send.network === "mainnet" ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
   const bump = StellarSdk.TransactionBuilder.buildFeeBumpTransaction(sponsor, "100000", tx, passphrase);
   bump.sign(sponsor);
+  await beforeSubmit?.(Buffer.from(bump.hash()).toString("hex"));
   const result: any = await horizon.submitTransaction(bump);
   return result.hash as string;
 }
@@ -368,51 +370,27 @@ export function plainStellarError(e: any, fallback: string) {
   return e?.message && !/result_codes|tx_failed|op_/.test(e.message) ? e.message : fallback;
 }
 
-// Release waiting money from its escrow account to a destination. Safe to
-// retry: a balance already claimed into escrow is paid out, not claimed
-// again, and fee dust burned by an older failed try is topped back up by
-// the sponsor so the receiver still gets the full amount.
-export async function releaseEscrow(send: Send, escrow: StellarSdk.Keypair, destination: string) {
+// Atomic release of waiting money from its escrow account to a destination.
+// Never infer the state of an old claim from a wallet balance.
+export async function releaseEscrow(send: Send, escrow: StellarSdk.Keypair, destination: string, beforeSubmit?: (hash: string)=>Promise<void>) {
   const passphrase = send.network === "mainnet" ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
   const horizon = horizonFor(send.network);
   const asset = String(send.asset).startsWith("XLM") ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", send.issuer);
+  if (!send.balanceId || !Number.isFinite(Date.parse(send.expiresAt)) || Date.now() >= Date.parse(send.expiresAt)) throw new Error("This claim window is closed.");
+  // Atomic operations: a failure cannot leave funds swept into escrow, and
+  // the same claimable balance cannot fund a second payout.
+  // Older two-stage claims whose balance already disappeared require chain
+  // reconciliation rather than blindly spending an escrow account balance.
+  try { await horizon.claimableBalances().claimableBalance(send.balanceId).call(); }
+  catch { throw new Error("The waiting balance could not be verified. Do not retry a new payment. Contact support with the transaction ID."); }
   await ensureEscrowReady(send, escrow);
-  const heldOf = (account: any) => Number(account.balances.find((b: any) =>
-    asset.isNative() ? b.asset_type === "native" : b.asset_code === "USDC" && b.asset_issuer === send.issuer)?.balance || 0);
-  let account: any = await horizon.loadAccount(escrow.publicKey());
-  if (heldOf(account) < Number(send.amount) && send.balanceId) {
-    let waiting = true;
-    try { await horizon.claimableBalances().claimableBalance(send.balanceId).call(); }
-    catch (e: any) { if (e?.response?.status === 404) waiting = false; }
-    if (waiting) {
-      const claimTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
-        .addOperation(StellarSdk.Operation.claimClaimableBalance({ balanceId: send.balanceId }))
-        .setTimeout(120).build();
-      claimTx.sign(escrow);
-      await submitWithSponsor(send, claimTx);
-      account = await horizon.loadAccount(escrow.publicKey());
-    }
-  }
-  const held = heldOf(account);
-  if (held < Number(send.amount)) {
-    const short = Number(send.amount) - held;
-    const sponsor = asset.isNative() && held > 0 && short <= 0.01 ? await sponsorKeysFor(send.network) : null;
-    if (!sponsor) {
-      throw new Error("The waiting money could not be gathered for this claim. The money is still waiting safely. Try again, or ask the sender to check Activity.");
-    }
-    const sponsorAccount = await horizon.loadAccount(sponsor.publicKey());
-    const topUp = new StellarSdk.TransactionBuilder(sponsorAccount, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
-      .addOperation(StellarSdk.Operation.payment({ destination: escrow.publicKey(), asset, amount: (short + 0.001).toFixed(7) }))
-      .setTimeout(120).build();
-    topUp.sign(sponsor);
-    await horizon.submitTransaction(topUp);
-    account = await horizon.loadAccount(escrow.publicKey());
-  }
-  const payTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
+  const account = await horizon.loadAccount(escrow.publicKey());
+  const tx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
+    .addOperation(StellarSdk.Operation.claimClaimableBalance({ balanceId: send.balanceId }))
     .addOperation(StellarSdk.Operation.payment({ destination, asset, amount: String(send.amount) }))
-    .setTimeout(120).build();
-  payTx.sign(escrow);
-  return submitWithSponsor(send, payTx);
+    .setTimeout(Math.max(1, Math.min(120, Math.floor((Date.parse(send.expiresAt)-Date.now())/1000)))).build();
+  tx.sign(escrow);
+  return submitWithSponsor(send, tx, beforeSubmit);
 }
 
 // Verify a recorded send really happened on Stellar as described, so nobody
@@ -431,6 +409,30 @@ export async function verifyTxOnChain(send:any,hash:string,action:"claimed"|"ret
  if(destination===claimant)return !send.escrowSecretEnc;
  return records.some((op:any)=>op.type==="payment"&&op.from===claimant&&op.to===destination&&amountKey(op.amount)===amountKey(send.amount)&&(send.asset==="XLM"?op.asset_type==="native":op.asset_code===send.asset&&op.asset_issuer===send.issuer));
  }catch{return false;}
+}
+
+export async function verifyReceiptStatus(send: Send) {
+  // A claimed email record stores its final recipient in destination. Restore
+  // the original claimant only for verification, never expose the key.
+  let original = {...send};
+  try {
+    if(send.escrowSecretEnc){
+      const {decryptSecret}=await import("./vault");
+      original.destination=StellarSdk.Keypair.fromSecret(decryptSecret(send.escrowSecretEnc)).publicKey();
+    }
+    if(!await verifyCreateTx(original))return "unverified";
+    if(send.status==="landed"&&send.route==="direct")return "landed";
+    if(send.status==="claimed"&&send.claimTx && await verifyTxOnChain(original,send.claimTx,"claimed",send.destination))return "claimed";
+    if(send.status==="returned"&&send.claimTx && await verifyTxOnChain(original,send.claimTx,"returned",send.sender||""))return "returned";
+    if(send.status==="cancelled")return "cancelled"; // never proof of receipt
+    if(send.status==="waiting"&&original.balanceId){
+      // If a sender claims outside Anyway or a write failed, don't display a
+      // stale waiting record as proof that the funds are still reserved.
+      await horizonFor(send.network).claimableBalances().claimableBalance(original.balanceId).call();
+      return Date.now()>=Date.parse(send.expiresAt)?"expired":"waiting";
+    }
+  } catch {}
+  return "unverified";
 }
 
 export async function findSend(id: string, network?:string, tx?:string):Promise<Send|undefined>{
