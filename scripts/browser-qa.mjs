@@ -258,17 +258,43 @@ try {
   await check("mobile popovers, settings, filters and receive geometry",async()=>{
     for(const width of [320,360,390,414,768,1024]){
       await page.setViewportSize({width,height:width<768?700:900});
+      // The home balance intentionally has only its privacy control.
+      await open("/wallet");
+      const heading=page.locator(".balance-heading");
+      await heading.waitFor();
+      assert.equal(await heading.getByRole("button").count(),1,"unexpected balance controls at "+width);
+      assert.equal(await heading.locator(".help-tip").count(),0,"removed balance info returned");
+      assert(await heading.getByRole("button",{name:/^(Hide|Show) balance$/}).isVisible());
+
+      // Address payments have no claim window or network help bubble.
       await open("/wallet/send");
-      const tip=page.locator(".help-tip button").first();await tip.click();
-      const box=await page.locator(".help-popover-portal").boundingBox();
-      assert(box&&box.x>=0&&box.x+box.width<=width+1,"popover clipped at "+width);
-      await page.keyboard.press("Escape");assert.equal(await page.locator(".help-popover-portal").count(),0);
+      await page.locator("#send-recipient").waitFor();
+      assert.equal(await page.locator(".transaction-context .help-tip").count(),0);
+      await page.locator("#send-recipient").fill(dest);
+      assert.equal(await page.getByRole("button",{name:"What is a claim window?"}).count(),0);
+      await page.locator("#send-recipient").fill("recipient@example.test");
+
+      // Keep testing real help popovers, not removed controls.
+      const checkTip=async(name)=>{
+        const tip=page.getByRole("button",{name,exact:true});
+        await tip.click();
+        const panel=page.locator(".help-popover-portal");
+        await panel.waitFor({state:"visible"});
+        const box=await panel.boundingBox();
+        const height=page.viewportSize().height;
+        assert(box&&box.x>=0&&box.x+box.width<=width+1&&box.y>=0&&box.y+box.height<=height+1,"popover clipped at "+width+": "+name);
+        await page.keyboard.press("Escape");
+        await panel.waitFor({state:"detached"});
+        assert.equal(await tip.getAttribute("aria-expanded"),"false");
+      };
+      await checkTip("What is a claim window?");
       await open("/wallet/settings");
       await page.getByRole("button",{name:"Wallet",exact:true}).click();
       const link=page.getByRole("link",{name:"Open developer workspace"});
       const parent=await link.locator("..").boundingBox(),linkBox=await link.boundingBox();
       assert(parent&&linkBox&&linkBox.x>=parent.x-1&&linkBox.x+linkBox.width<=parent.x+parent.width+1,"settings action clipped");
       await open("/wallet/receive");await page.locator(".receive-detail").first().waitFor();
+      await checkTip("About your wallet address");
       const gap=await page.locator(".receive-detail").first().evaluate(e=>{const a=e.children[0].getBoundingClientRect(),b=e.children[1].getBoundingClientRect();return b.left-a.right;});
       assert(gap>=4,"receive label/value gap");
       await open("/developers/transactions");await page.getByRole("button",{name:"Cancelled",exact:true}).click();
