@@ -29,7 +29,7 @@ export default function PrivacyPage() {
           title: "Wallet keys and encrypted backup",
           paragraphs: [
             "An Anyway Wallet created in your browser keeps its private key encrypted on your device. Sends, swaps and claims are approved with your passkey where available, or your wallet PIN, and signed by your wallet. Anyway servers do not receive the plain private key.",
-            "If you save an encrypted backup, the key is encrypted on your device with a key derived from your PIN. Our database stores only the encrypted backup, salt and related settings against your confirmed email and wallet address. We cannot open that backup without your PIN, and an email code alone cannot move money.",
+            "If you save an encrypted backup, the key is encrypted on your device with a key derived from a randomly generated recovery code (older backups use a PIN). Our database stores only the encrypted backup, salt and related settings against your confirmed email and wallet address. The recovery credential is not sent to us, and an email code alone cannot move money.",
             "External wallets keep their keys in that wallet app. Anyway receives the public address and signatures needed for the action you approve, not the external wallet private key.",
             "A waiting claim uses a temporary claim account so the money can wait safely until the receiver is ready. The temporary claim secret is encrypted on our server, and the claim token is stored hashed. This is different from your own wallet key, which stays under your control.",
           ],
@@ -39,7 +39,7 @@ export default function PrivacyPage() {
           items: [
             "To check whether a receiver can receive an asset, route money directly or through a claim link, sponsor receiver setup where available, and return unclaimed money after expiry.",
             "To email claim links, reminders, claim codes and sign-in codes, and to show whether email delivery worked.",
-            "To show balances, activity, receipts and send status, and to let a sender fix a receiver email, resend a fresh link, or cancel before claim.",
+            "To show balances, activity, receipts and send status, and to let a sender resend a link to the original recipient or return unclaimed funds after expiry.",
             "To provide developer API keys, webhooks, records and settings.",
             "To prevent abuse, rate-limit repeated requests, investigate failures, protect accounts and claim links, and keep the service working.",
             "To understand optional onboarding answers and send product updates only where you opted in.",

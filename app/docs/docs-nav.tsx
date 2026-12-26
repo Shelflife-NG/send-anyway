@@ -7,7 +7,7 @@ import { useDialogFocus } from "../dialog-focus";
 const groups = [
   { label: "Get started", links: [["overview", "Overview"], ["quickstart", "Quickstart"], ["routing", "How routing works"]] },
   { label: "API", links: [["check", "Destination check"], ["sends", "Sends"], ["webhooks", "Webhooks"]] },
-  { label: "Wallet and claim", links: [["wallet", "Wallet and claim onboarding"], ["mistakes", "Wrong email, cancel, resend"]] },
+  { label: "Wallet and claim", links: [["wallet", "Wallet and claim onboarding"], ["mistakes", "Resend and return unclaimed funds"]] },
 ];
 function DocsLinks({ close, current, select }: { close?: () => void; current: string; select: (id: string) => void }) {
   return <><p className="docs-side-title">API docs</p>

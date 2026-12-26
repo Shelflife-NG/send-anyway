@@ -9,7 +9,7 @@ assert.match(base, /^http:\/\/(127\.0\.0\.1|localhost):\d+$/);
 const key = Stellar.Keypair.random(), recipient = Stellar.Keypair.random(), issuer = Stellar.Keypair.random().publicKey();
 const wallet = key.publicKey(), dest = recipient.publicKey();
 const hash = "a".repeat(64);
-const claim = { id:"sample01", sender:wallet, destination:dest, contact:"recipient@example.test", amount:"30", asset:"USDC", issuer, status:"waiting", canCancel:true, emailStatus:"failed", route:"claimable", network:"testnet", createdAt:"2026-12-21T10:00:00Z", expiresAt:"2099-12-31T10:00:00Z", createTx:hash };
+const claim = { id:"sample01", sender:wallet, destination:dest, contact:"recipient@example.test", amount:"30", asset:"USDC", issuer, status:"waiting", canCancel:false, emailStatus:"failed", route:"claimable", network:"testnet", createdAt:"2026-12-21T10:00:00Z", expiresAt:"2099-12-31T10:00:00Z", createTx:hash };
 const testRows = [claim,{...claim,id:"sample02",contact:"other@example.test",amount:"5",asset:"XLM",status:"landed",canCancel:false,route:"direct",createTx:"b".repeat(64)},{...claim,id:"live001",network:"mainnet",contact:"live-only@example.test",amount:"999"}];
 const errors=[], failures=[], requests=[], submissions=[], widths=[320,360,390,414,768,1024,1280,1440,1920];
 const journals=new Map();
@@ -49,7 +49,7 @@ async function routeFixture(route) {
     if(path==="/api/check")return fulfill(route,{accountExists:true,hasTrustline:true,route:"direct",usdcBalance:"100",xlmBalance:"100"});
     if (path==="/api/sends" && req.method()==="POST") { submissions.push(body.record); return fulfill(route,{send:{...body.record,emailStatus:omitEmail?"failed":"sent"}}); }
     if (path==="/api/sends/sample01"){
-      if (body.action==="cancel"){const proof=Stellar.TransactionBuilder.fromXDR(body.proofXdr,Stellar.Networks.TESTNET);assert.equal(proof.source,wallet);assert.equal(proof.operations[0].name,"sa-action");return fulfill(route,{send:{...claim,status:"cancelled",canCancel:false}});}
+      if (body.action==="resend"){const proof=Stellar.TransactionBuilder.fromXDR(body.proofXdr,Stellar.Networks.TESTNET);assert.equal(proof.source,wallet);assert.equal(proof.operations[0].name,"sa-action");return fulfill(route,{send:{...claim,status:"waiting",canCancel:false}});}
       return fulfill(route,{send:claim});
     }
     if (path==="/api/sends/expired01") return fulfill(route,{send:{...claim,id:"expired01",expiresAt:"2000-01-01"}});
@@ -207,9 +207,9 @@ try {
       const drawer=page.getByRole("dialog",{name:"Transaction details"});
       await drawer.getByText("Manage transfer",{exact:true}).waitFor();
       await drawer.getByText("Not delivered",{exact:true}).waitFor();
-      await drawer.getByRole("button",{name:"Cancel and return funds"}).waitFor();
-      await drawer.getByRole("button",{name:"Cancel and return funds"}).click();
-      await drawer.getByRole("button",{name:"Keep transfer"}).click();
+      await drawer.getByRole("button",{name:"Resend claim link"}).waitFor();
+      assert.equal(await drawer.getByRole("button",{name:"Cancel and return funds"}).count(),0);
+      assert.equal(await drawer.getByText("Change recipient email",{exact:true}).count(),0);
       const share=drawer.getByRole("button",{name:"Share receipt",exact:true});
       await share.scrollIntoViewIfNeeded();
       const rect=await share.boundingBox();
@@ -230,10 +230,12 @@ try {
     assert.equal(await page.getByRole("button",{name:"Cancel and return funds"}).count(),0);
     await page.getByRole("button",{name:"Close",exact:true}).click();
     await page.locator(".activity-row").filter({hasText:"recipient@example.test"}).first().click();
-    await page.getByRole("button",{name:"Cancel and return funds"}).click();
+    assert.equal(await page.getByRole("button",{name:"Cancel and return funds"}).count(),0);
+    assert.equal(await page.getByText("Change recipient email",{exact:true}).count(),0);
+    await page.getByText("The recipient is fixed.",{exact:false}).waitFor();
     const before=broadcasts;
-    await page.getByRole("button",{name:"Confirm cancellation"}).click();
-    await page.getByRole("dialog").getByText("Cancelled",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"Resend claim link"}).click();
+    await page.getByText(/Fresh claim email sent|Email not delivered/).waitFor();
     assert.equal(broadcasts,before,"sender approval must not broadcast proof");
     await page.setViewportSize({width:900,height:844});await open("/");
     await page.getByRole("button",{name:"Open menu",exact:true}).click();
@@ -439,10 +441,25 @@ try {
   await check("API tester",async()=>{await open("/developers/api-test");await page.getByLabel("Stellar address").fill(dest);await page.getByRole("button",{name:"Run request"}).click();await page.getByText("Response · HTTP 200").waitFor();});
   await check("receipt not found",async()=>{await open("/receipt/missing1");await page.getByRole("heading",{name:"Receipt not found"}).waitFor();});
   }
-  await check("browser wallet create, PIN, sign out and reopen",async()=>{
+  await check("browser wallet create, PIN, encrypted recovery backup, restore and reopen",async()=>{
     const auth=await browser.newContext({viewport:{width:390,height:844}});
     await auth.addInitScript(()=>{Object.defineProperty(window,"PublicKeyCredential",{value:undefined,configurable:true});});
     await auth.route("**/*",routeFixture);
+    let linkedWallet="",backupRecord=null,recoveryCode="";
+    const backupFixture=async route=>{
+      const body=route.request().postDataJSON();
+      if(body.action==="code-send"){if(body.publicKey)linkedWallet=body.publicKey;return fulfill(route,{ok:true});}
+      if(body.action==="code-verify"){assert.equal(body.code,"135790");return fulfill(route,{ok:true,linked:true,publicKey:linkedWallet,backup:backupRecord});}
+      if(body.action==="backup-save"){
+        assert.equal(body.publicKey,linkedWallet);assert(body.backup.ciphertext.startsWith("v2:"));
+        assert(!JSON.stringify(body).includes(recoveryCode));
+        assert(Stellar.Keypair.fromPublicKey(linkedWallet).verify(Buffer.from(JSON.stringify(["anyway-backup-v2",body.email,linkedWallet,body.issuedAt,body.backup.ciphertext,body.backup.salt,body.backup.iv,body.backup.iterations])),Buffer.from(body.signature,"base64")));
+        backupRecord={...body.backup,publicKey:linkedWallet};
+        return fulfill(route,{ok:true});
+      }
+      return fulfill(route,{hasBackup:!!backupRecord,version:backupRecord?2:0,email:"r***@example.test"});
+    };
+    await auth.route("**/api/wallet-link",backupFixture);
     const ap=await auth.newPage(); ap.on("pageerror",e=>errors.push(e.message)); ap.setDefaultTimeout(10000);
     try {
       await ap.goto(base+"/wallet");
@@ -474,6 +491,40 @@ try {
       await ap.getByRole("button",{name:"Set up backup"}).waitFor();
       await ap.getByRole("button",{name:"Set up backup"}).click();
       await ap.getByText("1. Confirm your email").waitFor();
+      await ap.getByPlaceholder("you@example.com").fill("recovery@example.test");
+      await ap.getByRole("button",{name:"Email me a code",exact:true}).click();
+      await ap.getByPlaceholder("6-digit code").fill("135790");
+      await ap.getByRole("button",{name:"Confirm",exact:true}).click();
+      await ap.getByText(/Email linked to this wallet|Signed in as/).waitFor();
+      await ap.getByRole("button",{name:"Save encrypted backup",exact:true}).click();
+      await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
+      await ap.getByRole("button",{name:"Approve",exact:true}).click();
+      const recovery=ap.getByRole("dialog",{name:"Save your recovery code"});
+      await recovery.waitFor();recoveryCode=await recovery.locator(".recovery-code").innerText();
+      assert.match(recoveryCode,/^(?:[a-f0-9]{4}-){7}[a-f0-9]{4}$/);
+      assert(await recovery.getByRole("button",{name:"Save backup",exact:true}).isDisabled());
+      await recovery.getByRole("checkbox").check();
+      await recovery.getByRole("button",{name:"Save backup",exact:true}).click();
+      await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
+      await ap.getByRole("button",{name:"Approve",exact:true}).click();
+      await ap.getByText(/Saved for recovery@example.test/).waitFor();
+      assert(backupRecord);const original=await ap.evaluate(()=>localStorage.getItem("sa-wallet"));assert.equal(original,linkedWallet);
+      const restore=await browser.newContext({viewport:{width:390,height:844}});
+      try{
+        await restore.addInitScript(()=>Object.defineProperty(window,"PublicKeyCredential",{value:undefined,configurable:true}));
+        await restore.route("**/*",routeFixture);await restore.route("**/api/wallet-link",backupFixture);
+        const rp=await restore.newPage();rp.on("pageerror",e=>errors.push(e.message));rp.setDefaultTimeout(15000);
+        await rp.goto(base+"/wallet");await rp.getByPlaceholder("you@example.com").fill("recovery@example.test");
+        await rp.getByRole("button",{name:"Email me a code",exact:true}).click();
+        await rp.getByPlaceholder("6-digit code").fill("135790");await rp.getByRole("button",{name:"Sign in",exact:true}).click();
+        const rd=rp.getByRole("dialog",{name:"Restore wallet"});await rd.locator("input").fill(recoveryCode);
+        await rd.getByRole("button",{name:"Restore wallet",exact:true}).click();
+        await rp.getByLabel("Wallet PIN",{exact:true}).fill("246810");
+        await rp.getByLabel("Wallet PIN again",{exact:true}).fill("246810");
+        await rp.getByRole("button",{name:"Set PIN and approve",exact:true}).click();
+        await rp.getByText("Recent activity").waitFor();
+        assert.equal(await rp.evaluate(()=>localStorage.getItem("sa-wallet")),original);
+      }finally{await restore.close();}
       await ap.locator(".wallet-bottom-nav").getByRole("button",{name:"Settings",exact:true}).click();
       await ap.getByRole("heading",{name:"Settings",exact:true}).waitFor();
       await ap.locator(".settings-nav").getByRole("button",{name:"General",exact:true}).click();
