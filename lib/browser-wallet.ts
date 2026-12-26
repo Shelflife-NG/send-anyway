@@ -9,6 +9,7 @@ function openDb(): Promise<IDBDatabase> {
     req.onupgradeneeded = () => req.result.createObjectStore(STORE);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
+    req.onblocked = () => reject(new Error("Wallet storage is busy."));
   });
 }
 
@@ -16,8 +17,8 @@ async function idbGet(key: string): Promise<any> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
     const req = db.transaction(STORE).objectStore(STORE).get(key);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => { const value=req.result; db.close(); resolve(value); };
+    req.onerror = () => { db.close(); reject(req.error); };
   });
 }
 
@@ -26,8 +27,9 @@ async function idbSet(key: string, value: any) {
   return new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE, "readwrite");
     tx.objectStore(STORE).put(value, key);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.oncomplete = () => { db.close(); resolve(); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+    tx.onabort = () => { db.close(); reject(tx.error || new Error("Wallet storage transaction aborted.")); };
   });
 }
 
@@ -77,11 +79,12 @@ export async function createBrowserWallet(contact: string) {
   return { publicKey: keys.publicKey(), secret: keys.secret(), passkey: Boolean(passkeyId) };
 }
 
-export async function savedBrowserWallet() {
+export async function savedBrowserWallet(strict = false) {
   try {
     const saved = await idbGet("current");
     return saved?.publicKey ? { publicKey: saved.publicKey as string, passkey: Boolean(saved.passkeyId), pinSet: Boolean(saved.pinHash), email: (saved.email as string) || localStorage.getItem("sa-wallet-email") || "" } : null;
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return null;
   }
 }

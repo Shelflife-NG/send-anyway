@@ -24,8 +24,11 @@ export function useWallet() {
   const [wallet, setWallet] = useState("");
   const [kind, setKind] = useState<WalletKind>("varial");
   const [displayName, setDisplayName] = useState("");
+  const [ready, setReady] = useState(false);
+  const [sessionError, setSessionError] = useState(false);
   useEffect(() => {
     const sync = () => {
+    try {
     const savedWallet = localStorage.getItem("sa-wallet") || "";
     const savedRaw = localStorage.getItem("sa-wallet-kind");
     const savedKind = (savedRaw === "freighter" ? "varial" : savedRaw) as WalletKind | null;
@@ -33,12 +36,14 @@ export function useWallet() {
       localStorage.removeItem("sa-wallet");
       localStorage.removeItem("sa-wallet-kind");
       localStorage.removeItem("sa-wc-topic");
-      setWallet(""); setDisplayName("");
+      setWallet(""); setDisplayName(""); setSessionError(false);
       return;
     }
     setWallet(savedWallet);
     setKind(savedKind);
     setDisplayName(savedKind === "walletconnect" ? cleanWalletName(localStorage.getItem("sa-wc-wallet-name")) : walletName[savedKind]);
+    setSessionError(false);
+    } catch { setSessionError(true); } finally { setReady(true); }
     };
     sync();
     window.addEventListener("sa-wallet", sync);
@@ -68,7 +73,7 @@ export function useWallet() {
     setDisplayName("");
     window.dispatchEvent(new Event("sa-wallet"));
   }
-  return { wallet, kind, displayName: displayName || walletName[kind], connect, disconnect };
+  return { wallet, kind, displayName: displayName || walletName[kind], connect, disconnect, ready, sessionError };
 }
 
 const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";

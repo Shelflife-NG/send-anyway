@@ -1220,3 +1220,18 @@ html[data-input="keyboard"] .wc-search:focus-within,html[data-input="keyboard"] 
 html[data-theme="dark"] .docs-drawer-nav a.on{color:var(--text)}
 html[data-theme="dark"] .flow-status:not(.flow-done):not(.flow-failed):not(.flow-warning) .flow-status-icon{color:var(--text)}
 html[data-theme="dark"] .claim-top .testnet-tag{background:#3a3000;color:#ffd95e}
+
+/* Route and wallet-session states, independent of network balance loading. */
+.page-status-screen{min-height:100dvh;display:grid;place-items:center;padding:24px;background:var(--surface-muted);color:var(--text)}
+.page-status,.page-status-error{width:min(100%,460px);margin-inline:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:36px 24px;color:var(--text)}
+.page-status{min-height:240px}
+.page-status-compact{min-height:140px;padding:24px 12px}
+.page-status h1,.page-status h2,.page-status-error h1{margin:0;font-size:clamp(23px,4vw,30px);line-height:1.15}
+.page-status-compact h2{font-size:19px}
+.page-status p,.page-status-error p{margin:0;color:var(--text-muted);max-width:32ch;font-size:15px}
+.page-status-spinner{width:34px;height:34px;border:3px solid var(--line);border-top-color:var(--brand-hover);border-radius:50%;animation:page-status-spin .85s linear infinite}
+.page-status-code{font-size:56px;line-height:1;font-weight:750;color:var(--text);margin-top:16px}
+.page-status-error>.logo{margin-bottom:8px}
+.page-status-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:12px}
+@keyframes page-status-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.page-status-spinner{animation:none;border-top-color:var(--text-muted)}}

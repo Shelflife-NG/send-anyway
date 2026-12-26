@@ -3,6 +3,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { SiteNav, SiteFooter } from "../site";
+import { PageStatus } from "../page-status";
 import { WalletPicker, useWallet, useMode, currentMode, ModeTag, CIRCLE_USDC_ISSUER, short, money, signWithWallet, walletName } from "../wallet";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { FlowStatus, type FlowStage } from "../feedback";
@@ -20,7 +21,7 @@ import { validTransferAmount, validRecipient } from "../../lib/transfer-rules.mj
 
 function SendInner() {
   const params = useSearchParams();
-  const { wallet, kind, displayName, connect, disconnect } = useWallet();
+  const { wallet, kind, displayName, connect, disconnect, ready: walletReady, sessionError } = useWallet();
   const toast = useToast();
   const { mode, ready: modeReady } = useMode();
   const live = mode === "live";
@@ -209,7 +210,7 @@ function SendInner() {
 
         <div className="app-grid">
           <section className="swap-card">
-            {!wallet ? (
+            {!walletReady ? <PageStatus title="Opening your wallet" compact /> : sessionError && !wallet ? <PageStatus title="Wallet unavailable" compact onRetry={() => window.location.reload()} /> : !wallet ? (
               <>
                 <h2>Connect your wallet</h2>
                 <WalletPicker
@@ -284,7 +285,7 @@ function SendInner() {
           <aside className="app-side">
             <section className="side-card">
               <h3>{wallet ? "Your wallet" : "Wallet balance"}</h3>
-              {!wallet ? (
+              {!walletReady ? <PageStatus title="Checking wallet" compact /> : !wallet ? (
                 <p className="muted">No wallet connected.</p>
               ) : balances ? (
                 <>
@@ -297,7 +298,7 @@ function SendInner() {
                     </button>
                   )}
                                   </>
-              ) : <p className="muted">Loading balance...</p>}
+              ) : <div className="skeleton balance-row-skeleton" role="status" aria-label="Loading balance" />}
             </section>
             <section className="side-card">
               <h3>Recent</h3>
