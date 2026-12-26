@@ -146,6 +146,9 @@ try {
       await open("/wallet/send");
       await page.evaluate(t=>{localStorage.setItem("anyway-theme",t);document.documentElement.dataset.theme=t;window.dispatchEvent(new Event("anyway-theme"));},theme);
       const field=page.locator("#send-amount");
+      await field.waitFor({state:"visible"});
+      // CSS theme transitions must finish before comparing computed colors.
+      await page.waitForTimeout(400);
       const background=await field.evaluate(e=>getComputedStyle(e).backgroundColor);
       const initialBorder=await field.evaluate(e=>getComputedStyle(e).borderColor);
       await field.focus();
@@ -156,6 +159,7 @@ try {
       assert(focused.shadow==="none"||focused.shadow.includes("inset"),"no outer focus glow");
       await open("/wallet");
       await page.mouse.move(1,1);
+      await page.waitForTimeout(400);
       const icons=page.locator(".wallet-actions button>span");
       assert.equal(await icons.count(),4);
       const colors=await icons.evaluateAll(nodes=>nodes.map(e=>getComputedStyle(e).backgroundColor));
