@@ -9,7 +9,6 @@ const faqs = [
   ["How does someone claim a transfer?", "They open their private claim link, confirm their email if required, and choose a Stellar wallet. They can create a wallet in Anyway if they do not have one."],
   ["What if they do not claim in time?", "The recipient can claim before the deadline. After expiry, the sender can reclaim the funds from Activity."],
   ["What if I enter the wrong email?", "Before a waiting transfer is claimed, the sender can change the email, issue a new claim link or cancel it from Activity, subject to wallet approval."],
-  ["Can I try it without real money?", "Yes. Test mode uses practice assets on Stellar testnet. They have no real-world value."],
 ];
 
 export default function Landing() {
@@ -21,7 +20,7 @@ export default function Landing() {
           <div className="wrap hero-in">
             <div>
               <h1>Send crypto to anyone, even without a wallet.</h1>
-              <p className="hero-sub">Send USDC or XLM on Stellar using an email or wallet address. Recipients who aren't ready can claim their payment later.</p>
+              <p className="hero-sub">Send USDC or XLM directly to a Stellar wallet, or send a claim link by email.</p>
               <div className="hero-cta">
                 <Link href="/wallet" className="btn btn-dark">Get started for free</Link>
                 <Link href="/developers" className="btn-ghost">For developers</Link>

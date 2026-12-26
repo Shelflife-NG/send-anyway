@@ -159,7 +159,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         error: mainnet
           ? "Setup cover is low right now, so we cannot set this wallet up for free yet. The money is still waiting safely. Try again later."
-          : "Practice setup cover is low right now. Try again in a moment.",
+          : "Testnet setup cover is low right now. Try again in a moment.",
       }, { status: 501 });
     }
     const sponsorAccount = await server.loadAccount(sponsorKeys.publicKey());

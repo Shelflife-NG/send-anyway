@@ -2,6 +2,7 @@
 import { use, useEffect, useState } from "react";
 import Link from "next/link";
 import { Logo } from "../../site";
+import { PageStatus } from "../../page-status";
 import { useToast } from "../../toast";
 import { AssetIcon } from "../../asset-icon";
 import { ReceiptActions } from "../../receipt-actions";
@@ -17,7 +18,7 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
 
   useEffect(() => {
     const network = new URLSearchParams(window.location.search).get("n");
-    fetch(`/api/receipt/${encodeURIComponent(id)}${network ? `?n=${network}` : ""}`, { cache: "no-store" })
+    fetch(`/api/receipt/${encodeURIComponent(id)}${network ? `?n=${network}` : ""}`, { cache: "no-store", signal: AbortSignal.timeout(15000) })
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
         if (res.status === 404) { setState("missing"); return; }
@@ -45,7 +46,7 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
           : <span className="testnet-tag">Testnet · No real value</span>)}
       </header>
       <main className="claim-card receipt-card">
-        {state === "loading" && <p className="muted">Loading receipt...</p>}
+        {state === "loading" && <PageStatus title="Loading receipt" compact />}
         {state === "missing" && (
           <>
             <h1>Receipt not found</h1>
@@ -90,3 +91,4 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
     </div>
   );
 }
+

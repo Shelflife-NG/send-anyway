@@ -3,6 +3,7 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { SiteNav, SiteFooter } from "../site";
+import { PageStatus } from "../page-status";
 import { WalletPicker, useWallet, useMode, currentMode, ModeTag, CIRCLE_USDC_ISSUER, short, money, signWithWallet, walletName } from "../wallet";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { FlowStatus, type FlowStage } from "../feedback";
@@ -20,7 +21,7 @@ import { validTransferAmount, validRecipient } from "../../lib/transfer-rules.mj
 
 function SendInner() {
   const params = useSearchParams();
-  const { wallet, kind, displayName, connect, disconnect } = useWallet();
+  const { wallet, kind, displayName, connect, disconnect, ready: walletReady, sessionError } = useWallet();
   const toast = useToast();
   const { mode, ready: modeReady } = useMode();
   const live = mode === "live";
@@ -168,7 +169,7 @@ function SendInner() {
         account = await horizon.loadAccount(wallet);
       } catch {
         const funded = await fetch(`https://friendbot.stellar.org?addr=${encodeURIComponent(wallet)}`);
-        if (!funded.ok && funded.status !== 400) throw new Error("Could not add practice money to this wallet.");
+        if (!funded.ok && funded.status !== 400) throw new Error("Could not add test assets to this wallet.");
         account = await horizon.loadAccount(wallet);
       }
       const hasTrustline = account.balances.some((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
@@ -191,7 +192,7 @@ function SendInner() {
       setResult({ send: { status: "landed", contact: wallet }, reason: result.message, claimLink: "" });
       await refresh();
     } catch (e: any) {
-      setError(e?.message || "Could not add practice dollars. Check your wallet is set to Test.");
+      setError(e?.message || "Could not add test USDC. Check your wallet is set to Test.");
     }
     setBusy("");
   }
@@ -207,14 +208,9 @@ function SendInner() {
           <ModeTag />
         </div>
 
-        {live && (
-          <div className="live-warning">
-            <b>Live · real money.</b> Check the receiver. Payments cannot be reversed.
-          </div>
-        )}
         <div className="app-grid">
           <section className="swap-card">
-            {!wallet ? (
+            {!walletReady ? <PageStatus title="Opening your wallet" compact /> : sessionError && !wallet ? <PageStatus title="Wallet unavailable" compact onRetry={() => window.location.reload()} /> : !wallet ? (
               <>
                 <h2>Connect your wallet</h2>
                 <WalletPicker
@@ -289,20 +285,20 @@ function SendInner() {
           <aside className="app-side">
             <section className="side-card">
               <h3>{wallet ? "Your wallet" : "Wallet balance"}</h3>
-              {!wallet ? (
+              {!walletReady ? <PageStatus title="Checking wallet" compact /> : !wallet ? (
                 <p className="muted">No wallet connected.</p>
               ) : balances ? (
                 <>
                   <div className="balance-row"><span>USDC</span><b className="num">{money(Number(balances.usdcBalance || 0))}</b></div>
                   <div className="balance-row"><span>XLM</span><b className="num">{money(Number(balances.xlmBalance || 0))}</b></div>
-                  {!balances.accountExists && <p className="muted small">This wallet has no {live ? "real-money" : "practice-money"} balance yet.</p>}
+                  {!balances.accountExists && <p className="muted small">This wallet has no {live ? "" : "Testnet "}balance yet.</p>}
                   {!live && (
                     <button type="button" className="btn-ghost wide" onClick={getTestFunds} disabled={busy !== ""}>
-                      {busy === "funds" ? "Adding practice dollars..." : "Get 100 practice dollars"}
+                      {busy === "funds" ? "Adding test USDC..." : "Get 100 test USDC"}
                     </button>
                   )}
                                   </>
-              ) : <p className="muted">Loading balance...</p>}
+              ) : <div className="skeleton balance-row-skeleton" role="status" aria-label="Loading balance" />}
             </section>
             <section className="side-card">
               <h3>Recent</h3>
@@ -331,3 +327,4 @@ export default function SendPage() {
     </Suspense>
   );
 }
+

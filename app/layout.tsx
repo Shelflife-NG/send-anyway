@@ -35,9 +35,9 @@ export const metadata: Metadata = {
     googleBot: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1, "max-video-preview": -1 },
   },
   icons: {
-    icon: [{ url: "/anyway-logo.png?v=bceef7cc", sizes: "1024x1024", type: "image/png" }],
-    apple: [{ url: "/anyway-logo.png?v=bceef7cc", sizes: "1024x1024", type: "image/png" }],
-    shortcut: "/anyway-logo.png?v=bceef7cc",
+    icon: [{ url: "/anyway-app-icon.png", sizes: "1024x1024", type: "image/png" }],
+    apple: [{ url: "/anyway-app-icon.png", sizes: "1024x1024", type: "image/png" }],
+    shortcut: "/anyway-app-icon.png",
   },
   manifest: "/manifest.webmanifest",
   openGraph: {
@@ -47,13 +47,13 @@ export const metadata: Metadata = {
     url: "/",
     title: "Anyway | Send money on Stellar, even if they are not ready",
     description: siteDescription,
-    images: [{ url: "/opengraph-image?v=bceef7cc", width: 1200, height: 630, alt: "Anyway. Send money on Stellar, even if they are not ready." }],
+    images: [{ url: "/opengraph-image?v=brand2", width: 1200, height: 630, alt: "Anyway. Send money on Stellar, even if they are not ready." }],
   },
   twitter: {
     card: "summary_large_image",
     title: "Anyway | Send money on Stellar, even if they are not ready",
     description: siteDescription,
-    images: ["/twitter-image?v=bceef7cc"],
+    images: ["/twitter-image?v=brand2"],
   },
   formatDetection: { telephone: false, address: false, email: false },
 };
@@ -87,7 +87,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en-NG" className={`${body.variable} ${display.variable}`} suppressHydrationWarning>
       <body>
-        <script dangerouslySetInnerHTML={{ __html: `(function(){try{var c=localStorage.getItem("anyway-theme")||"system";var d=c==="dark"||(c==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";document.documentElement.dataset.themeChoice=c;document.documentElement.style.colorScheme=d?"dark":"light";}catch(e){}})();` }} />
+        <script dangerouslySetInnerHTML={{ __html: `(function(){try{var c=localStorage.getItem("anyway-theme")||"system";var d=c==="dark"||(c==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";document.documentElement.dataset.themeChoice=c;document.documentElement.style.colorScheme=d?"dark":"light";document.addEventListener("pointerdown",function(){document.documentElement.dataset.input="pointer";},true);document.addEventListener("keydown",function(e){if(e.key==="Tab"||e.key.startsWith("Arrow"))document.documentElement.dataset.input="keyboard";},true);}catch(e){}})();` }} />
         <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
         <ToastProvider>{children}</ToastProvider>
       </body>

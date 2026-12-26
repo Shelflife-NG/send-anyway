@@ -4,6 +4,7 @@ import { useToast } from "../../toast";
 import { useParams } from "next/navigation";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { Logo } from "../../site";
+import { PageStatus } from "../../page-status";
 import { WalletPicker, useWallet, signWithWallet, short } from "../../wallet";
 import { createBrowserWallet, savedBrowserWallet, unlockBrowserWallet, setBrowserWalletEmail, approveBrowserWallet, setBrowserWalletPin } from "@/lib/browser-wallet";
 import { AssetIcon } from "../../asset-icon";
@@ -53,7 +54,7 @@ export default function ClaimPage() {
   useEffect(() => {
     savedBrowserWallet().then(setSavedWallet).catch(() => {});
     const claimToken = window.location.hash.slice(1).split(".")[0];
-    fetch(`/api/sends/${id}`, { headers: claimToken ? { "x-claim-token": claimToken } : {} }).then((r) => r.json()).then((d) => {
+    fetch(`/api/sends/${id}`, { headers: claimToken ? { "x-claim-token": claimToken } : {}, signal: AbortSignal.timeout(15000) }).then(async (r) => { if (!r.ok && r.status !== 404) throw new Error("Payment unavailable"); return { data: await r.json(), missing: r.status === 404 }; }).then(({data: d, missing}) => {
       if (d.send) { setSend(d.send); setState("ready"); return; }
       const packed = window.location.hash.split(".")[1];
       if (packed) {
@@ -65,7 +66,7 @@ export default function ClaimPage() {
           setSend(decoded); setState("ready"); return;
         } catch {}
       }
-      setState("error");
+      setState(missing ? "missing" : "error");
     }).catch(() => setState("error"));
   }, [id]);
 
@@ -301,11 +302,12 @@ export default function ClaimPage() {
     <div className="claim-wrap">
       <header className="claim-top">
         <Logo />
-        {send && (mainnet ? <span className="live-tag">Live · Real money</span> : <span className="testnet-tag">Testnet · No real value</span>)}
+        {send && (mainnet ? <span className="live-tag">Stellar mainnet</span> : <span className="testnet-tag">Testnet · No real value</span>)}
       </header>
       <main className="claim-card">
-        {state === "loading" && <p>Loading your payment...</p>}
-        {state !== "loading" && !send && <p><b>This payment link was not found.</b></p>}
+        {state === "loading" && <PageStatus title="Loading payment" compact />}
+        {state === "missing" && !send && <PageStatus title="Payment link not found" detail="Check the link or ask the sender for the correct one." compact home />}
+        {state === "error" && !send && <PageStatus title="Payment unavailable" detail="Check your connection and try again." compact onRetry={() => window.location.reload()} />}
         {send && (
           <>
             <p className="from">{send.status === "claimed" || state === "done" ? "Received" : send.status === "returned" ? "Returned to sender" : send.status === "cancelled" ? "Cancelled" : expired ? "Claim window expired" : "Payment to claim"}</p>
@@ -449,3 +451,4 @@ export default function ClaimPage() {
     </div>
   );
 }
+

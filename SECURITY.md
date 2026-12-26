@@ -36,7 +36,7 @@ Cash out is inactive and marked Coming soon. Plan: Owllet Pay Nigeria and wider 
 - Sender edit, resend and cancel need a signed proof naming that exact action and send. Proof signatures are verified against the sender key; expired proofs fail.
 - Webhooks to a developer URL are HMAC SHA-256 signed with that developer's secret over the exact raw body and retried. Anyway's internal receiver verifies the signature and rejects bad ones.
 - Developer Resend and webhook secrets are encrypted at rest and never returned to the browser. Developer sends use developer config; wallet sends use Anyway product config.
-- Basic rate limits cover check, record, claim, OTP, keys and config calls. They are per server instance, not a hard global quota.
+- Basic rate limits cover check, record, claim, OTP, keys and config calls. The production implementation uses shared database-backed limits when configured; verify the deployed database and failure behavior.
 - Privacy Policy and Terms of Service are live at /privacy and /terms, linked from the footer, with tomiwa.tresh@gmail.com as the current contact. Still open before public launch, prioritised in WHATS-LEFT.md finalisation plan: legal review, fixed retention and self-service data deletion/export, independent security review/pen test, key rotation and production-access controls, phishing/abuse controls, Resend/SendPulse bounce and complaint webhooks, monitoring/error/provider alerts, support/incident process, billing enforcement, sponsor caps/low-balance/drain alerts and replenishment, backups/restore drill, domain/email authentication and accessibility pass.
 
 ## Signing safety
@@ -47,7 +47,7 @@ Cash out is inactive and marked Coming soon. Plan: Owllet Pay Nigeria and wider 
 - Every returned signature is checked before use: right network (Test or Live) and valid signature from the connected address. Wrong account or wrong network is rejected and nothing is submitted.
 - LOBSTR is mainnet-only, so it is blocked in Test at connect and signing with a plain reason.
 - Developer pages never pop a signing request on page open. Approval happens only from a tapped button.
-- Claim page sets Test/Live from the claim itself before connecting a wallet, so a live claim cannot sign on testnet by mistake.
+- Claim page uses the claim's own network without changing the global wallet mode, so a live claim cannot sign on testnet by mistake.
 - Wallet access is the account: a wallet signature proves ownership and sends are recorded against that wallet address.
 - Email sign-in links a confirmed email to a wallet address (Neon `wallet_email_links`) so the person is recognised and backup can wait until More > Private key after claim. No secret key is stored server-side for this. An email code alone can never approve a transaction, move money, or restore a lost device wallet. On a new phone it only shows which wallet the email belongs to; the person still needs the backup key or that wallet app.
 - Anyway browser-wallet approvals (send, swap, claim setup, cancel/edit/resend/return proofs, developer approvals, private-key reveal) pass a gate: passkey with WebAuthn user verification required and the challenge bound to the transaction hash, or a 6-digit PIN set on first approval / in More > Transaction approval. PIN is stored only as a PBKDF2-SHA256 digest (210,000 iterations, per-wallet salt) on the device, with 5-try lockout for 5 minutes. Cancelling the gate signs nothing.
@@ -74,11 +74,24 @@ Decision now: keep self-custody G-account, email link for recognition, passkey/P
   iterations, AES-GCM) and only ciphertext is stored server-side in
   `wallet_backups`, keyed by the confirmed email.
 - Restore on a new phone: email code proves the inbox, the server returns
-  the ciphertext, the PIN decrypts it on the device. Neither the email code
-  alone nor the server alone can open the wallet.
+  the ciphertext, the PIN decrypts it on the device. Email verification controls access to the ciphertext through the API; it does not prevent offline PIN guessing if ciphertext is stolen.
 - Saving from settings requires the wallet itself to sign the request after
   the passkey/PIN approval gate, and the email must already be linked.
 - Promo email is opt-in only: `users.consent_promo` stores the exact
   checkbox state with time and source (claim-create, wallet-create,
   onboarding-survey). Undefined never overwrites an earlier choice.
 - OTP emails (claim and sign-in) use the branded yellow Anyway template.
+
+
+## Production security review — 26 Dec 2026
+
+**Not a security certification. Do not treat this wallet as ready for substantial real-money funds until the following launch blockers are resolved.**
+
+- **High: backup entropy.** `lib/encrypted-backup.ts` encrypts backups with PBKDF2 (600,000 iterations) and AES-GCM, but the six-digit PIN has only 1,000,000 possible values. A stolen backup ciphertext can be guessed offline; OTP and API rate limits do not apply. Introduce versioned backups with a high-entropy recovery secret, migration and tested legacy restore. Never silently invalidate existing backups.
+- **High: browser-origin compromise.** A malicious same-origin script could access the IndexedDB wallet or invoke signing/decryption. A non-exportable device key and local PIN/passkey approval are not hardware-enforced transaction authorization. Current CSP restricts embedding and forms, not script sources. Deploy and test a nonce-based script CSP (report-only first), reduce third-party scripts, review all HTML sinks and dependencies, and independently audit the signer.
+- **High: funds reconciliation.** Verify escrow release/cancellation, direct sends, claims, fee sponsorship and record recovery under concurrent requests, ambiguous Horizon submission and DB failure. Confirm against real testnet balances and transactions; fixtures alone are not sufficient. A direct confirmed payment cannot be reversed.
+- **Operational:** enforce least-privilege Neon/Vercel access, rotate secrets, test restore and reconciliation, establish monitoring/alerting and dependency scanning. Test on real devices before enabling public mainnet usage.
+
+Existing protections: local encrypted wallet, approval gate, signature verification, hashed API keys, masked records, claim-token hashing, owner sessions, and shared rate limits. These reduce specific risks but do not remove the launch blockers above.
+
+References: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html and https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html.

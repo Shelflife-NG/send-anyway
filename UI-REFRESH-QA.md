@@ -61,3 +61,20 @@ The revised branch goes beyond the earlier visual refresh. See the documentation
 - Fresh wallet sessions default to Live, existing saved network preferences are preserved. Practice mode is under Settings > Advanced; both changes require confirmation and claim links do not overwrite the wallet network.
 - Developer destination check accepts directOnly: true; default legacy API behavior remains intact. SDK adds an optional fourth check argument.
 - TypeScript, 21 unit tests, optimized build and 14 local HTTP API/SDK fixture test groups passed, including signed XLM create-account journal/record verification. New browser regressions cover confirmation, missing trustline, inactive account and XLM minimum/activation review; local Chromium executable is missing, so browser execution is delegated to PR CI. No mainnet funds used.
+
+
+## Tablet and transaction detail regression pass (26 Dec)
+
+- Tablet (768–1099 CSS px): navigation rail; desktop full sidebar; phone bottom navigation only. Center content within the available workspace.
+- Settings: General (appearance, balance visibility, wallet, developer link), Security, Advanced (Test mode).
+- Unified Activity with type filter and direction icons. Pending, returned and cancelled amounts do not imply an incoming settled credit.
+- Detail drawer overlays all navigation, scrolls independently, uses readable receipt grid and separates delivery status from transfer status. Conditional sender actions: resend/change email; cancel only where escrow supports it; legacy expiry return for sender only. Direct confirmed transfers are irreversible.
+- Browser regression test covers 320, 390, 768, 900, 1024 and 1280 px, sharing fixture, navigation, cancellation confirmation, activity filter and menu layout. No real transfers in browser fixture suite.
+- No new Neon SQL or Vercel variables are introduced by this UI patch. See SECURITY.md for real-money launch blockers.
+
+
+### Visual refinement — 26 Dec
+- Home Send, Receive, Swap and Claim icon backgrounds share the input surface token in both themes. Brand marks remain unchanged.
+- Muted yellow is reserved for primary actions/marketing, neutral hover states replace border flashes/lift/shadows; form focus uses a single neutral border and keyboard focus remains visible.
+- Browser regression checks compare action/input backgrounds, focused input border, and hover geometry across light/dark.
+- Shared overlay layers reviewed: wallet/developer nav, developer and docs drawers, transfer details, WalletConnect picker, confirmation/approval and help sheets, native network dialog, toasts and popovers. Short viewports scroll within approval sheets; WalletConnect restores focus and traps keyboard navigation. Add compact-height regression tests for help, developer drawer and PIN approval.

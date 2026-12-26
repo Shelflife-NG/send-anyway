@@ -7,13 +7,13 @@ export const size = { width: 1200, height: 630 };
 export const contentType = "image/png";
 
 export default async function TwitterImage() {
-  const logo = await readFile(path.join(process.cwd(), "public", "anyway-logo.png"));
+  const logo = await readFile(path.join(process.cwd(), "public", "anyway-app-icon.png"));
   const logoSrc = `data:image/png;base64,${logo.toString("base64")}`;
   return new ImageResponse(
     (
-      <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", justifyContent: "space-between", background: "#fdda24", color: "#171400", padding: 72, fontFamily: "Arial, sans-serif" }}>
+      <div style={{ width: "100%", height: "100%", display: "flex", flexDirection: "column", justifyContent: "space-between", background: "#ebd272", color: "#171400", padding: 72, fontFamily: "Arial, sans-serif" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 22, fontSize: 48, fontWeight: 900, letterSpacing: -2 }}>
-          {/* Exact generated logo image, embedded as-is. No SVG redraw. */}
+          {/* Supplied artwork on the approved brand color. */}
           <img src={logoSrc} width={96} height={96} style={{ borderRadius: 24 }} />
           Anyway
         </div>
