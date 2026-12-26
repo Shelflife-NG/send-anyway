@@ -91,7 +91,7 @@ export default function SettingsPage() {
       </section>
 
       <section className="card hook-card settings-card">
-        <div className="settings-row"><div><b>Network</b><p>{mode==="live"?"Mainnet · real assets":"Testnet · no real value"}</p></div><ModeToggle/></div>
+        <div className="settings-row"><div><b>Network</b><p>{mode==="live"?"Stellar mainnet":"Testnet · no real value"}</p></div><ModeToggle/></div>
         <div className="settings-row"><div><b>Appearance</b><p>Choose your preferred theme.</p></div><ThemeToggle /></div>
         <div className="settings-row"><div><b>Wallet address</b><p>{wallet ? `${displayName} · ${short(wallet)}` : "None connected"}</p></div>{wallet ? <button type="button" className="btn-ghost" onClick={disconnect}>Disconnect</button> : <Link href="/wallet" className="btn">Open wallet</Link>}</div>
       </section>

@@ -1176,3 +1176,28 @@ body:has([aria-modal="true"]) .toast-stack,body:has(dialog[open]) .toast-stack{t
 .wc-search:focus-within,.search:focus-within,.dash-search:focus-within{border-color:var(--focus-color);box-shadow:inset 0 0 0 1px var(--focus-color)}
 .wc-search input:focus,.search input:focus,.dash-search input:focus{outline:none;box-shadow:none}
 .onboarding-progress span.on{background:var(--brand)}
+
+/* Supplied vector marks; the app icon keeps the approved yellow badge. */
+.logo-mark,.footer .logo-mark,.side .logo-mark{display:inline-grid;place-items:center;background:transparent;border-radius:0;overflow:visible;filter:none}
+.logo-mark img{display:block;width:100%;height:100%;max-width:100%;object-fit:contain}
+.logo-mark .logo-dark{display:none}
+html[data-theme="dark"] .logo-mark .logo-light,.footer .logo-mark .logo-light{display:none}
+html[data-theme="dark"] .logo-mark .logo-dark,.footer .logo-mark .logo-dark{display:block}
+.create-wallet-form{display:grid;gap:10px;width:100%;min-width:0;text-align:left}
+.create-wallet-form>label:not(.consent-row){font-size:15px;font-weight:650}
+.create-wallet-form>label>span{font-weight:400;color:var(--text-muted)}
+.create-wallet-form>small{font-size:13px;line-height:1.45;color:var(--text-muted)}
+.create-wallet-form .consent-row{margin:2px 0 0}
+.create-wallet-form .wallet-big-btn{margin-top:8px}
+/* Secondary settings controls should read as controls in both themes. */
+.wallet-settings .settings-group-body>div>.settings-action{
+ display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;max-width:100%;
+ padding:10px 15px;margin-top:5px;border:1px solid var(--line);border-radius:10px;
+ background:var(--surface-soft);color:var(--text);font-size:14px;font-weight:650;line-height:1.35;
+ text-decoration:none;cursor:pointer;white-space:normal;text-align:left;overflow-wrap:normal;
+}
+.wallet-settings .settings-group-body>div>.settings-action:hover{background:var(--control-hover)}
+.wallet-settings .settings-group-body>div>.settings-action svg{flex:none}
+/* Marketing header stays light yellow even when the wallet is in dark mode. */
+html[data-theme="dark"] .site-nav .logo-mark .logo-light{display:block}
+html[data-theme="dark"] .site-nav .logo-mark .logo-dark{display:none}

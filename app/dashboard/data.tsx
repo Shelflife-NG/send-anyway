@@ -314,7 +314,7 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
           <div className="scrim" onClick={closeDetails} />
           <aside ref={dialog as any} className="drawer" role="dialog" aria-modal="true" aria-label="Transaction details" tabIndex={-1}>
             <button className="close" onClick={closeDetails} aria-label="Close"><X size={20}/></button>
-            <p className="muted">{selActivity.network === "mainnet" ? "Live · Real money" : "Test · Test assets"}</p>
+            <p className="muted">{selActivity.network === "mainnet" ? "Stellar mainnet" : "Stellar testnet"}</p>
             <h2>{selActivity.title}</h2>
             {selActivity.amountText && <div className="drawer-amount num">{selActivity.amountText}</div>}
             <dl className="kv">
