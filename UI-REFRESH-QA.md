@@ -61,3 +61,13 @@ The revised branch goes beyond the earlier visual refresh. See the documentation
 - Fresh wallet sessions default to Live, existing saved network preferences are preserved. Practice mode is under Settings > Advanced; both changes require confirmation and claim links do not overwrite the wallet network.
 - Developer destination check accepts directOnly: true; default legacy API behavior remains intact. SDK adds an optional fourth check argument.
 - TypeScript, 21 unit tests, optimized build and 14 local HTTP API/SDK fixture test groups passed, including signed XLM create-account journal/record verification. New browser regressions cover confirmation, missing trustline, inactive account and XLM minimum/activation review; local Chromium executable is missing, so browser execution is delegated to PR CI. No mainnet funds used.
+
+
+## Tablet and transaction detail regression pass (26 Dec)
+
+- Tablet (768–1099 CSS px): navigation rail; desktop full sidebar; phone bottom navigation only. Center content within the available workspace.
+- Settings: General (appearance, balance visibility, wallet, developer link), Security, Advanced (Test mode).
+- Unified Activity with type filter and direction icons. Pending, returned and cancelled amounts do not imply an incoming settled credit.
+- Detail drawer overlays all navigation, scrolls independently, uses readable receipt grid and separates delivery status from transfer status. Conditional sender actions: resend/change email; cancel only where escrow supports it; legacy expiry return for sender only. Direct confirmed transfers are irreversible.
+- Browser regression test covers 320, 390, 768, 900, 1024 and 1280 px, sharing fixture, navigation, cancellation confirmation, activity filter and menu layout. No real transfers in browser fixture suite.
+- No new Neon SQL or Vercel variables are introduced by this UI patch. See SECURITY.md for real-money launch blockers.

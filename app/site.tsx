@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 
 export function LogoMark() {
@@ -13,6 +13,7 @@ export function Logo() {
 
 export function SiteNav() {
   const [open, setOpen] = useState(false);
+  useEffect(()=>{if(!open)return;const close=(e:KeyboardEvent)=>{if(e.key==="Escape")setOpen(false);};window.addEventListener("keydown",close);return()=>window.removeEventListener("keydown",close);},[open]);
   return (
     <header className="site-nav">
       <div className="site-nav-in">
@@ -26,13 +27,13 @@ export function SiteNav() {
         <div className="site-actions">
           <Link href="/wallet" className="sign-in">Sign in</Link>
           <Link href="/wallet" className="btn">Get started</Link>
-          <button type="button" className="mobile-menu-btn" aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} onClick={() => setOpen(!open)}>
+          <button type="button" className="mobile-menu-btn" aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} aria-controls="mobile-site-nav" onClick={() => setOpen(!open)}>
             <span /><span />
           </button>
         </div>
       </div>
       {open && (
-        <nav className="mobile-nav" aria-label="Mobile">
+        <nav id="mobile-site-nav" className="mobile-nav" aria-label="Mobile">
           <Link href="/wallet" onClick={() => setOpen(false)}><b>Anyway Wallet</b><span>Send, receive, swap and claim</span></Link>
           <Link href="/developers" onClick={() => setOpen(false)}><b>Anyway Send</b><span>For developers: API keys and webhooks</span></Link>
           <Link href="/docs" onClick={() => setOpen(false)}><b>Anyway Send docs</b><span>API, SDK and webhooks</span></Link>

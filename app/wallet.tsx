@@ -140,7 +140,7 @@ export function walletConnectError(error: any, walletName = "That wallet", mode:
   }
   if (/unsupported.*chain|chain.*not supported|namespace|stellar:testnet|stellar:pubnet/i.test(message)) {
     return mode === "test"
-      ? `${walletName} does not work with practice money. Use Varial or Scopuly for Test, or switch Anyway to Live for ${walletName}.`
+      ? `${walletName} does not work with test assets. Use Varial or Scopuly for Test, or switch Anyway to Live for ${walletName}.`
       : `${walletName} is not on Stellar mainnet. Switch the wallet to mainnet, then try again.`;
   }
   if (/unsupported.*method|method.*not supported|stellar_sign/i.test(message)) {
@@ -199,7 +199,7 @@ async function connectWalletConnect(mode: Mode, showUri: (uri: string) => void, 
   const account = accounts.find((value) => value.startsWith(`${chain}:`)) || "";
   if (!account) {
     throw new Error(mode === "test"
-      ? `${walletName} connected without a practice-money account. Use Varial or Scopuly for Test, or switch Anyway to Live.`
+      ? `${walletName} connected without a testnet account. Use Varial or Scopuly for Test, or switch Anyway to Live.`
       : `${walletName} connected without a real-money account. Switch the wallet to Live, then try again.`);
   }
   const address = account.split(":").pop() || "";
@@ -272,7 +272,7 @@ async function signWithWalletInner(
     });
     onStage?.("waiting");
     const keys = await unlockBrowserWallet({
-      title: mode === "live" ? "Approve real-money transaction" : "Approve practice transaction",
+      title: mode === "live" ? "Approve real-money transaction" : "Approve Test transaction",
       detail: lines.join(". ") || "Confirm it is you before this wallet signs.",
       challenge: new Uint8Array(inner.hash()),
     });
@@ -334,7 +334,7 @@ async function signWithWalletInner(
     const chain = mode === "live" ? "stellar:pubnet" : "stellar:testnet";
     const accounts: string[] = session.namespaces?.stellar?.accounts || [];
     if (!accounts.includes(`${chain}:${address}`)) {
-      throw new Error(`Your wallet is connected for ${mode === "live" ? "practice money" : "real money"}, but Anyway is set to ${mode === "live" ? "Live" : "Test"}. Reconnect the wallet in this mode.`);
+      throw new Error(`Your wallet is connected for ${mode === "live" ? "test assets" : "real money"}, but Anyway is set to ${mode === "live" ? "Live" : "Test"}. Reconnect the wallet in this mode.`);
     }
     const methods: string[] = session.namespaces?.stellar?.methods || [];
     if (!methods.includes("stellar_signXDR")) {
@@ -539,7 +539,7 @@ export function WalletPicker({
         const wallets: MobileWallet[] = (data.wallets || []).map((wallet: any) => ({
           id: wallet.id,
           name: wallet.name,
-          detail: mode === "live" ? "Real money · Stellar" : "Practice money · Stellar",
+          detail: mode === "live" ? "Real money · Stellar" : "Test assets · Stellar",
           mark: wallet.name.slice(0, 1),
           native: wallet.native,
           universal: wallet.universal,
@@ -664,7 +664,7 @@ export function WalletPicker({
   return (
     <div className="wallet-picker">
       <div className="wallet-network">
-        <span><i />{mode === "live" ? "Real money · Stellar" : "Practice money · Stellar"}</span>
+        <span><i />{mode === "live" ? "Real money · Stellar" : "Test assets · Stellar"}</span>
         <small>{mode === "live" ? "Real money. Your wallet signs." : "Test money. Your wallet signs."}</small>
       </div>
 
@@ -800,7 +800,7 @@ export function WalletPicker({
                 </label>
                 <p className="wc-count">
                   {registryState === "loading" && "Loading Stellar wallets..."}
-                  {registryState === "ready" && `${registry.length} wallets work with ${mode === "live" ? "real money" : "practice money"}`}
+                  {registryState === "ready" && `${registry.length} wallets work with ${mode === "live" ? "real money" : "test assets"}`}
                   {registryState === "failed" && "Wallet list could not load. Featured wallets below still work."}
                 </p>
                 <div className="wc-wallet-list">
@@ -817,12 +817,12 @@ export function WalletPicker({
                     </button>
                   ))}
                   {registryState === "ready" && registry.filter((wallet) => wallet.name.toLowerCase().includes(walletSearch.trim().toLowerCase())).length === 0 && (
-                    <p className="wc-note">No wallet matches that search for {mode === "live" ? "real money" : "practice money"}.</p>
+                    <p className="wc-note">No wallet matches that search for {mode === "live" ? "real money" : "test assets"}.</p>
                   )}
                 </div>
-                {mode === "test" && <p className="wc-note">LOBSTR and HOT work with real money only. Varial and Scopuly also work with practice money.</p>}
+                {mode === "test" && <p className="wc-note">LOBSTR and HOT work with real money only. Varial and Scopuly also work with test assets.</p>}
                 {error && <p className="wallet-error" role="alert">{error}</p>}
-                <small>{mode === "live" ? "Real money" : "Practice money"} · Anyway never sees your private key.</small>
+                <small>{mode === "live" ? "Real money" : "Test assets"} · Anyway never sees your private key.</small>
               </>
             ) : (
               <>
@@ -839,7 +839,7 @@ export function WalletPicker({
                   <a className="btn" aria-disabled={!uri} href={uri ? (wcWallet.native || wcWallet.universal ? walletDeepLink(wcWallet.native || wcWallet.universal || "", uri) : uri) : undefined}>Open {wcWallet.name} app</a>
                   <button type="button" className="btn-ghost" disabled={!uri} onClick={async () => { await navigator.clipboard?.writeText(uri); setCopied(true); }}>{copied ? "Copied" : "Copy link"}</button>
                 </div>
-                <small>{mode === "live" ? "Real money" : "Practice money"} · Keep this page open while you approve.</small>
+                <small>{mode === "live" ? "Real money" : "Test assets"} · Keep this page open while you approve.</small>
               </>
             )}
           </section>
@@ -882,12 +882,12 @@ export function ModeToggle({ disabled = false }: { disabled?: boolean } = {}) {
   useEffect(() => { if (target && !dialog.current?.open) dialog.current?.showModal(); }, [target]);
   function close() { dialog.current?.close(); setTarget(null); trigger.current?.focus(); }
   return <>
-    <button ref={trigger} type="button" className="btn-ghost network-switch" disabled={disabled || !ready} onClick={() => setTarget(mode === "live" ? "test" : "live")}>{mode === "live" ? "Switch to practice" : "Switch to live"}</button>
+    <button ref={trigger} type="button" className="btn-ghost network-switch" disabled={disabled || !ready} onClick={() => setTarget(mode === "live" ? "test" : "live")}>{mode === "live" ? "Switch to Test mode" : "Switch to Live mode"}</button>
     {target && <dialog ref={dialog} className="network-dialog" aria-labelledby="network-confirm-title" onCancel={e => { e.preventDefault(); close(); }}>
-      <h2 id="network-confirm-title">{target === "test" ? "Switch to practice mode?" : "Switch to live mode?"}</h2>
-      <p>{target === "test" ? "Practice uses Stellar testnet. Its balances have no real monetary value." : "Live uses Stellar mainnet. Payments use real assets and cannot be reversed once confirmed."}</p>
-      <p>Your live and practice balances are separate. Switching does not send, move or convert any of your funds. You can switch back at any time in Advanced settings.</p>
-      <div className="network-dialog-actions"><button type="button" className="btn-ghost" autoFocus onClick={close}>Cancel</button><button type="button" className="btn" onClick={() => { setMode(target); close(); }}>{target === "test" ? "Switch to practice" : "Switch to live"}</button></div>
+      <h2 id="network-confirm-title">{target === "test" ? "Switch to Test mode?" : "Switch to Live mode?"}</h2>
+      <p>{target === "test" ? "Test mode uses Stellar testnet. Its balances have no real monetary value." : "Live uses Stellar mainnet. Payments use real assets and cannot be reversed once confirmed."}</p>
+      <p>Your Live and Test balances are separate. Switching does not send, move or convert any of your funds. You can switch back at any time in Advanced settings.</p>
+      <div className="network-dialog-actions"><button type="button" className="btn-ghost" autoFocus onClick={close}>Cancel</button><button type="button" className="btn" onClick={() => { setMode(target); close(); }}>{target === "test" ? "Switch to Test mode" : "Switch to Live mode"}</button></div>
     </dialog>}
   </>;
 }
@@ -899,5 +899,5 @@ export function ModeTag() {
   const { mode } = useMode();
   return mode === "live"
     ? <span className="live-tag">Live · Real money</span>
-    : <span className="testnet-tag">Test · Practice money</span>;
+    : <span className="testnet-tag">Test · Test assets</span>;
 }
