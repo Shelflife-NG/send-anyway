@@ -495,6 +495,19 @@ try {
       await ap.getByRole("button",{name:"Set PIN and approve"}).click();
       await ap.setViewportSize({width:390,height:844});
       await ap.getByText("Recent activity").waitFor();
+      // Account home renders before the asynchronous first-PIN write finishes.
+      // Reload only after the wallet creation workflow has actually completed.
+      await ap.getByText("Wallet created on this device. Set up your backup from Home.",{exact:true}).waitFor();
+      await ap.waitForFunction(()=>new Promise(resolve=>{
+        const request=indexedDB.open("send-anyway-wallet",1);
+        request.onerror=()=>resolve(false);
+        request.onsuccess=()=>{
+          const db=request.result;
+          const read=db.transaction("wallet").objectStore("wallet").get("current");
+          read.onsuccess=()=>{const pinSaved=Boolean(read.result?.pinHash);db.close();resolve(pinSaved);};
+          read.onerror=()=>{db.close();resolve(false);};
+        };
+      }),{},{timeout:10000});
       const previousAddress=await ap.evaluate(()=>localStorage.getItem("sa-wallet"));
       assert(previousAddress);
       await ap.addInitScript(()=>{
