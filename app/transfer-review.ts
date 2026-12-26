@@ -25,15 +25,25 @@ export async function prepareTransfer(input: TransferInput) {
   const isAddress = !contact.includes("@");
   const claimKeys = isAddress ? null : StellarSdk.Keypair.random();
   const destination = isAddress ? contact : claimKeys!.publicKey();
-  let ready = false;
+  const ready = isAddress;
+  let activatesAccount = false;
   if (isAddress) {
-    try {
-      const account: any = await horizon.loadAccount(destination);
-      ready = asset === "XLM" || account.balances.some((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
-      if (ready && account.data_attr?.["config.memo_required"] === "MQ==") throw new Error("This recipient requires a transaction memo. Ask them for an address that can receive without a memo.");
-    } catch (error: any) {
-      if (error?.message?.includes("transaction memo")) throw error;
+    let account: any;
+    try { account = await horizon.loadAccount(destination); }
+    catch (error: any) {
       if (error?.response?.status !== 404) throw new Error("Could not check the recipient wallet. Try again.");
+      if (asset !== "XLM") throw new Error("This address is not active on this network. Ask the recipient to activate their Stellar account first. No money was sent.");
+      const latest = await horizon.ledgers().order("desc").limit(1).call();
+      const minimum = Number(latest.records[0]?.base_reserve_in_stroops) * 2 / 1e7;
+      if (!Number.isFinite(minimum) || minimum <= 0) throw new Error("Could not check the minimum activation balance. Try again.");
+      if (Number(amount) < minimum) throw new Error(`A new Stellar account needs at least ${minimum} XLM to activate. No money was sent.`);
+      activatesAccount = true;
+    }
+    if (account && (account.data_attr?.["config.memo_required"] === "MQ==" || account.data?.["config.memo_required"] === "MQ==")) throw new Error("This recipient requires a transaction memo. Ask them for an address that can receive without a memo.");
+    if (asset !== "XLM" && destination !== issuer) {
+      const trust = account.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
+      if (!trust || trust.is_authorized === false) throw new Error("This wallet cannot receive USDC yet. Ask the recipient to enable USDC in Receive. No money was sent.");
+      if (trust.limit && Number(trust.limit) - Number(trust.balance) - Number(trust.buying_liabilities || 0) < Number(amount)) throw new Error("This wallet cannot receive that much USDC. Ask the recipient to increase their receiving limit. No money was sent.");
     }
   }
   const source: any = await horizon.loadAccount(wallet);
@@ -47,6 +57,7 @@ export async function prepareTransfer(input: TransferInput) {
   if (!ready) {
     const sponsor = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "status", network }) }).then(r => r.json()).catch(() => null);
     if (sponsor?.available && sponsor.sponsor) sponsorCover = sponsor.sponsor;
+    if (live && !sponsorCover) throw new Error("Sending by email is temporarily unavailable in Live. Send to an active Stellar address instead. No money was sent.");
   }
   // A claimable balance with two claimants locks two base reserves. Keep the
   // existing XLM fee buffer; sponsorship is validated again on submission.
@@ -56,7 +67,8 @@ export async function prepareTransfer(input: TransferInput) {
   const expiresAt = new Date(Date.now() + Number(expiry) * 60000);
   const expirySeconds = String(Math.floor(expiresAt.getTime() / 1000));
   const builder = new StellarSdk.TransactionBuilder(source, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase });
-  if (ready) builder.addOperation(StellarSdk.Operation.payment({ destination, asset: assetObj, amount }));
+  if (activatesAccount) builder.addOperation(StellarSdk.Operation.createAccount({destination,startingBalance:amount}));
+  else if (ready) builder.addOperation(StellarSdk.Operation.payment({ destination, asset: assetObj, amount }));
   else {
     if (sponsorCover) builder.addOperation(StellarSdk.Operation.beginSponsoringFutureReserves({ sponsoredId: wallet, source: sponsorCover }));
     builder.addOperation(StellarSdk.Operation.createClaimableBalance({
@@ -69,6 +81,6 @@ export async function prepareTransfer(input: TransferInput) {
     if (sponsorCover) builder.addOperation(StellarSdk.Operation.endSponsoringFutureReserves({ source: wallet }));
   }
   const tx = builder.setTimeout(900).build();
-  return { key: transferKey(input), amount, contact, asset, wallet, mode, live, network, passphrase, horizon, issuer, destination, claimKeys, ready, sponsorCover, expiresAt, lockedReserve, tx, preparedAt: Date.now() };
+  return { key: transferKey(input), amount, contact, asset, wallet, mode, live, network, passphrase, horizon, issuer, destination, claimKeys, ready, activatesAccount, sponsorCover, expiresAt, lockedReserve, tx, preparedAt: Date.now() };
 }
 export type PreparedTransfer = Awaited<ReturnType<typeof prepareTransfer>>;

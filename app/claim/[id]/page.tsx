@@ -70,12 +70,9 @@ export default function ClaimPage() {
   }, [id]);
 
   const mainnet = send?.network === "mainnet";
+  const addressClaim=Boolean(send?.balanceId&&send?.contact===send?.destination&&/^G[A-Z2-7]{55}$/.test(send?.destination||""));
+  useEffect(()=>{if(addressClaim&&savedWallet?.publicKey!==send.destination)setChoice("connect");},[addressClaim,savedWallet,send?.destination]);
   const expired = send?.status === "waiting" && new Date(send.expiresAt).getTime() <= Date.now();
-  useEffect(() => {
-    if (!send) return;
-    localStorage.setItem("sa-mode", mainnet ? "live" : "test");
-    window.dispatchEvent(new Event("sa-mode"));
-  }, [send, mainnet]);
   const passphrase = mainnet ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
   const server = () => new StellarSdk.Horizon.Server(mainnet ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
   const assetObj = () => String(send.asset || "").startsWith("XLM") ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", send.issuer);
@@ -186,6 +183,7 @@ export default function ClaimPage() {
         if (!/^G[A-Z2-7]{55}$/.test(destination)) throw new Error("Paste a valid wallet address starting with G.");
       }
 
+      if(!fragment0&&(destination!==send.destination||!sign))throw Error("This payment is assigned to a specific wallet. Open or connect that exact wallet.");
       await sponsorSetup(destination, sign);
 
       const fragment = window.location.hash.slice(1).split(".")[0];
@@ -355,15 +353,15 @@ export default function ClaimPage() {
                   </div>
                 )}
                 {!emailStep && (<>
-                <h2 className="claim-where">Where should it land?</h2>
+                <h2 className="claim-where">{addressClaim?"Open the recipient wallet":"Where should it land?"}</h2>{addressClaim&&<p className="muted small">This payment belongs to {short(send.destination)}. Open that wallet to claim it.</p>}
                 <div className="claim-choices" role="group" aria-label="Claim destination">
-                  <button type="button" aria-pressed={choice === "create"} className={choice === "create" ? "on" : ""} onClick={() => setChoice("create")}>
+                  <button disabled={addressClaim&&savedWallet?.publicKey!==send.destination} type="button" aria-pressed={choice === "create"} className={choice === "create" ? "on" : ""} onClick={() => setChoice("create")}>
                     <b>{savedWallet ? "My Anyway wallet" : "Create my wallet"}</b><span>{savedWallet ? "Already saved on this device." : "No app to install."}</span>
                   </button>
                   <button type="button" aria-pressed={choice === "connect"} className={choice === "connect" ? "on" : ""} onClick={() => setChoice("connect")}>
                     <b>I have a wallet</b><span>Connect it here.</span>
                   </button>
-                  <button type="button" aria-pressed={choice === "paste"} className={choice === "paste" ? "on" : ""} onClick={() => setChoice("paste")}>
+                  <button disabled={addressClaim} type="button" aria-pressed={choice === "paste"} className={choice === "paste" ? "on" : ""} onClick={() => setChoice("paste")}>
                     <b>Paste address</b><span>An address you own.</span>
                   </button>
                 </div>
@@ -401,7 +399,7 @@ export default function ClaimPage() {
                   <div className="claim-panel">
                     {wallet
                       ? <><p>Connected: <b className="mono">{short(wallet)}</b>. Money lands there.</p><button type="button" className="btn-ghost" onClick={() => setClaimWallet(null)}>Use a different wallet</button></>
-                      : <WalletPicker onConnect={(address, walletKind) => setClaimWallet({ address, kind: walletKind })} compact />}
+                      : <WalletPicker onConnect={(address, walletKind) => setClaimWallet({ address, kind: walletKind })} networkMode={mainnet ? "live" : "test"} compact />}
                   </div>
                 )}
 

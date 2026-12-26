@@ -3,10 +3,10 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { SiteNav, SiteFooter } from "../site";
-import { WalletPicker, useWallet, useMode, ModeTag, CIRCLE_USDC_ISSUER, short, money, signWithWallet, walletName } from "../wallet";
+import { WalletPicker, useWallet, useMode, currentMode, ModeTag, CIRCLE_USDC_ISSUER, short, money, signWithWallet, walletName } from "../wallet";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { FlowStatus, type FlowStage } from "../feedback";
-import { recordSendWithRetry, plainSendError } from "../send-record";
+import { plainSendError, assertRecordingReady, journalTransfer, recoverTransfer, loadPendingTransfer } from "../send-record";
 import { useToast } from "../toast";
 import { recordActivity } from "../activity-client";
 import { AssetIcon } from "../asset-icon";
@@ -22,7 +22,7 @@ function SendInner() {
   const params = useSearchParams();
   const { wallet, kind, displayName, connect, disconnect } = useWallet();
   const toast = useToast();
-  const { mode } = useMode();
+  const { mode, ready: modeReady } = useMode();
   const live = mode === "live";
   const [amount, setAmount] = useState("");
   const [asset, setAsset] = useState("USDC");
@@ -40,6 +40,7 @@ function SendInner() {
   const [stageMessage, setStageMessage] = useState("");
   const [sentKey, setSentKey] = useState("");
   const [pendingRecord,setPendingRecord]=useState<any>(null);
+  useEffect(()=>{const entry=wallet?loadPendingTransfer(wallet,live?"mainnet":"testnet"):null;setPendingRecord(entry);if(entry){setStage("pending");setStageMessage("A transfer is awaiting confirmation. We will keep checking it.");}},[wallet,live]);
   const [review, setReview] = useState<PreparedTransfer | null>(null);
   const transferInput = {wallet, mode, asset, amount, contact, confirmation: confirmContact, expiry, note};
   const draftKey = transferKey(transferInput);
@@ -65,7 +66,7 @@ function SendInner() {
     const checkRes = await fetch("/api/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ destination: wallet, asset: "USDC" }) });
     if (checkRes.ok) setBalances(await checkRes.json());
   }
-  useEffect(() => { setBalances(null); setHistory([]); refresh().catch(() => setError("Could not load wallet data.")); }, [wallet, live]);
+  useEffect(() => { setBalances(null); setHistory([]); if(modeReady)refresh().catch(() => setError("Could not load wallet data.")); }, [wallet, live, modeReady]);
   useEffect(() => {
     const receiver = params.get("receiver") || "";
     const nextAsset = params.get("asset");
@@ -75,45 +76,34 @@ function SendInner() {
 
   async function doCheck() {
     setBusy("check"); setError("");
-    if (live) {
-      try {
-        const horizon = new StellarSdk.Horizon.Server("https://horizon.stellar.org");
-        const account: any = await horizon.loadAccount(contact);
-        const trust = account.balances.some((b: any) => b.asset_code === "USDC" && b.asset_issuer === CIRCLE_USDC_ISSUER);
-        const ready = asset === "XLM" || trust;
-        setCheck({ route: ready ? "direct" : "claimable", reason: ready ? "This wallet is ready. Money lands straight away." : "This wallet cannot receive dollars yet. Money will wait behind a claim link." });
-      } catch {
-        setCheck({ route: "claimable", reason: "No wallet found for this address. Money will wait behind a claim link." });
-      }
-      setBusy("");
-      return;
-    }
-    const res = await fetch("/api/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ destination: contact, asset }) });
+    const res = await fetch("/api/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ destination: contact, asset, network: live ? "mainnet" : "testnet", directOnly: true }) });
     const data = await res.json();
     if (!res.ok) setError(data.error || "Check failed"); else setCheck(data);
     setBusy("");
   }
 
   async function reviewSend() {
-    if (!wallet || busy) return;
+    if (!wallet || busy || !modeReady || currentMode() !== mode) return;
     setBusy("send"); setError(""); setResult(null); setStage("checking"); setStageMessage("Checking recipient, balance and fees.");
-    try { setReview(await prepareTransfer(transferInput)); setStage("idle"); setStageMessage(""); }
+    try { await assertRecordingReady(); setReview(await prepareTransfer(transferInput)); setStage("idle"); setStageMessage(""); }
     catch (e: any) { setStage("failed"); setStageMessage(e?.message || "Could not prepare transfer."); }
     finally { setBusy(""); }
   }
   async function retryRecord(){
     if(!pendingRecord||pendingRecord.record.sender!==wallet||busy)return;
-    setBusy("record");
+    setBusy("record");setStage("checking");setStageMessage("Checking the same transaction. No new payment will be sent.");
     try{
-      const recorded=await recordSendWithRetry(pendingRecord);
-      if(!recorded){setStageMessage("Record still unavailable. Keep this page open and do not send again.");return;}
-      setPendingRecord(null);setStage("done");setResult({send:recorded.send,claimLink:pendingRecord.claimLink,reason:"Record confirmed"});
-      setStageMessage("Transfer record confirmed.");await refresh();
+      const recorded=await recoverTransfer(pendingRecord);
+      if(!recorded){setStage("pending");setStageMessage("Still checking the transfer. You can leave this page and return later.");return;}
+      setPendingRecord(null);
+      if(recorded.notSubmitted){setStage("failed");setSentKey("");setStageMessage("No submitted transfer was found. Review a new transfer when ready.");return;}
+      setStage("done");setResult({send:recorded.send,claimLink:recorded.claimLink,reason:"Record confirmed"});setStageMessage("Transfer record confirmed.");await refresh();
     }finally{setBusy("");}
   }
+  useEffect(()=>{if(!pendingRecord||busy)return;const timer=setTimeout(()=>{void retryRecord();},15000);return()=>clearTimeout(timer);},[pendingRecord,busy,stage]);
 
   async function walletSend() {
-    if (!review || review.key !== draftKey || busy) return;
+    if (!review || review.key !== draftKey || busy || pendingRecord || !modeReady || currentMode() !== mode) return;
     if (Date.now() - review.preparedAt > 120000) { setReview(null); setStage("failed"); setStageMessage("Review expired. Review the transfer again."); return; }
     const { passphrase, horizon, issuer, destination, claimKeys, ready, sponsorCover, expiresAt, tx, amount: sendAmount } = review;
     let submitted = false;
@@ -121,6 +111,17 @@ function SendInner() {
     try {
       const signedXdr = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve ${amount} ${asset} in ${displayName}.` : next === "approved" ? "Approved. Sending now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
       setStage("sending"); setStageMessage("Your approval is in. Sending on Stellar.");
+      const send = {
+        id: crypto.randomUUID().replace(/-/g,"").slice(0,24), amount: sendAmount, asset: asset === "XLM" ? "XLM" : "USDC",
+        issuer: asset === "XLM" ? "native" : issuer, destination, contact:review.contact, note,
+        route: ready ? "direct" : "claimable", status: ready ? "landed" : "waiting",
+        createdAt: new Date().toISOString(), expiresAt: expiresAt.toISOString(), createTx: "",
+        network: live ? "mainnet" : "testnet", sender: wallet,
+      };
+      const claimToken = claimKeys ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : "";
+      const payload={record:send,escrowSecret:claimKeys?.secret(),claimToken};
+      const journal=await journalTransfer(signedXdr,payload);
+      setPendingRecord(journal);
       let result: any;
       submitted = true;
       if (sponsorCover) {
@@ -131,38 +132,22 @@ function SendInner() {
       } else {
         result = await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signedXdr, passphrase));
       }
-      let balanceId: string | undefined;
-      if (!ready) {
-        try { balanceId = StellarSdk.getClaimableBalanceIdFromResult(StellarSdk.xdr.TransactionResult.fromXdr(result.result_xdr, "base64"), sponsorCover ? 1 : 0); } catch {}
-      }
-      const send = {
-        id: Math.random().toString(36).slice(2, 10), amount: sendAmount, asset: asset === "XLM" ? "XLM" : "USDC",
-        issuer: asset === "XLM" ? "native" : issuer, destination, contact, note,
-        route: ready ? "direct" : "claimable", status: ready ? "landed" : "waiting",
-        createdAt: new Date().toISOString(), expiresAt: expiresAt.toISOString(), createTx: result.hash, balanceId,
-        network: live ? "mainnet" : "testnet", sender: wallet,
-      };
-      const packed = btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(send)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-      const claimToken = claimKeys ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : "";
-      const claimLink = claimKeys ? `/claim/${send.id}#${claimToken}.${packed}` : `/claim/${send.id}#.${packed}`;
-      const payload={record:send,claimLink,escrowSecret:claimKeys?.secret(),claimToken};
-      setPendingRecord(payload);
-      const recorded=await recordSendWithRetry(payload);
-      if(recorded)setPendingRecord(null);
+      const recorded=await recoverTransfer(journal,5);
+      if(recorded?.send||recorded?.notSubmitted)setPendingRecord(null);
       setSentKey(draftKey); setReview(null);
-      setStage("done");
-      setStageMessage(!recorded ? "The Stellar transaction was submitted, but Anyway could not confirm its record. Do not send again. Check Activity or contact support with the transaction hash." : ready
+      setStage(recorded?.send?"done":"pending");
+      setStageMessage(!recorded ? "Transfer submitted. We are checking the record automatically. Do not send again; you can return to this page later." : ready
         ? "Sent. Money landed in their wallet."
         : recorded?.send?.emailStatus === "sent"
           ? `Sent. Claim email sent to ${contact}.`
           : contact.includes("@")
             ? `Sent. We could not email ${contact}. Copy the claim link below and send it to them yourself. Do not send the money again.`
             : "Sent. Copy the claim link below and send it to them yourself. Do not send the money again.");
-      setResult({ send: recorded?.send || {...send,id:""}, reason: !recorded ? "Record not confirmed" : ready ? "Landed." : "Waiting safely.", claimLink:recorded?claimLink:"", emailConfigured: recorded?.emailConfigured });
+      setResult({ send: recorded?.send || {...send,id:""}, reason: !recorded ? "Record not confirmed" : ready ? "Landed." : "Waiting safely.", claimLink:recorded?.send?recorded.claimLink:"", emailConfigured: recorded?.emailConfigured });
       await refresh();
     } catch (e: any) {
-      setReview(null); setStage("failed");
-      if (submitted && !e?.response?.data?.extras?.result_codes) { setSentKey(draftKey); setStageMessage("Submission status is uncertain. Check Activity and your wallet before sending again."); }
+      setReview(null); const savedRecovery=loadPendingTransfer(wallet,live?"mainnet":"testnet");if(savedRecovery)setPendingRecord(savedRecovery);setStage(submitted||savedRecovery?"pending":"failed");
+      if (submitted || savedRecovery) { setSentKey(draftKey); setStageMessage("Submission status is uncertain. Check Activity and your wallet before sending again."); }
       else setStageMessage(plainSendError(e, asset));
     }
     setBusy("");
@@ -275,12 +260,12 @@ function SendInner() {
                   
                     <label htmlFor="standalone-note">Note</label>
                     <input id="standalone-note" maxLength={300} className="input" disabled={Boolean(busy || review)} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What is this payment for" />
-                    <div className="field-heading"><label htmlFor="standalone-expiry">Claim window</label><HelpTip label="About the claim window">The recipient can claim a waiting transfer until this deadline. The sender can reclaim afterward.</HelpTip></div>
+                    {contact.includes("@") && <><div className="field-heading"><label htmlFor="standalone-expiry">Claim window</label><HelpTip label="About the claim window">The recipient can claim a waiting transfer until this deadline. The sender can reclaim afterward.</HelpTip></div>
                     <select id="standalone-expiry" className="input" disabled={Boolean(busy || review)} value={expiry} onChange={(e) => setExpiry(e.target.value)}>
                       <option value="2880">48 hours</option>
                       <option value="10080">7 days</option>
                       <option value="43200">30 days</option>
-                    </select>
+                    </select></>}
 
                   {check && <div className="note-box"><b>{check.route === "direct" ? "Ready." : "Not ready."}</b> {check.reason}</div>}
                   {result?.send?.id && <ReceiptActions id={result.send.id} />}
@@ -295,7 +280,7 @@ function SendInner() {
                   </div>
                   {review && <TransferReviewCard review={review} busy={Boolean(busy)} onEdit={() => setReview(null)} onConfirm={walletSend} />}
                   <FlowStatus stage={stage} message={stageMessage} />
-                  {pendingRecord&&pendingRecord.record.sender===wallet&&<div className="note-box"><p>Keep this page open until the transfer record is saved. This will not send another payment.</p><button type="button" className="btn-ghost" disabled={Boolean(busy)} onClick={retryRecord}>Retry saving record</button></div>}
+                  {pendingRecord&&pendingRecord.record.sender===wallet&&<div className="note-box"><p>We are checking your transfer automatically. You can leave and return here. Checking never sends another payment.</p><button type="button" className="btn-ghost" disabled={Boolean(busy)} onClick={retryRecord}>Check transfer status</button></div>}
                                   </div>
               </>
             )}

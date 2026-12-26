@@ -12,6 +12,8 @@ const hash = "a".repeat(64);
 const claim = { id:"sample01", sender:wallet, destination:dest, contact:"recipient@example.test", amount:"30", asset:"USDC", issuer, status:"waiting", route:"claimable", network:"testnet", createdAt:"2026-12-21T10:00:00Z", expiresAt:"2099-12-31T10:00:00Z", createTx:hash };
 const testRows = [claim,{...claim,id:"sample02",contact:"other@example.test",amount:"5",asset:"XLM",status:"landed",route:"direct",createTx:"b".repeat(64)},{...claim,id:"live001",network:"mainnet",contact:"live-only@example.test",amount:"999"}];
 const errors=[], failures=[], requests=[], submissions=[], widths=[320,360,390,414,768,1024,1280,1440,1920];
+const journals=new Map();
+let databaseReady=true, recordingBlocked=false,broadcasts=0,recipientState="ready";
 let keyCreated=false, revoked=false, deny=false, omitEmail=false, otpSent=false, verified=false;
 const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,args:["--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--no-zygote"]});
 const context = await browser.newContext({viewport:{width:390,height:844}});
@@ -21,7 +23,7 @@ await context.exposeFunction("__qaSign", (xdr,passphrase) => {
 });
 await context.addInitScript(({wallet}) => {
   localStorage.setItem("sa-wallet",wallet); localStorage.setItem("sa-wallet-kind","xbull");
-  localStorage.setItem("sa-mode","test");
+  if (!sessionStorage.getItem("qa-mode-initialized")) { localStorage.setItem("sa-mode","test"); sessionStorage.setItem("qa-mode-initialized","1"); }
   sessionStorage.setItem("anyway-owner-token:"+wallet,JSON.stringify({session:true,expiresAt:"2099-01-01"}));
   window.xBullSDK={connect:async()=>{},getPublicKey:async()=>wallet,signXDR:(xdr,options)=>window.__qaSign(xdr,options.network)};
 },{wallet});
@@ -33,6 +35,15 @@ async function routeFixture(route) {
   let body={}; try { body=req.postDataJSON?.() || {}; } catch {}
   requests.push([url.hostname,path,req.method(),body.action||""]);
   if (url.origin===base) {
+    if(path==="/api/health")return fulfill(route,{status:databaseReady?"ok":"migration-required"},databaseReady?200:503);
+    if(path==="/api/address-claims")return fulfill(route,{claims:[]});
+    if(path==="/api/transfer-intents"){
+      if(body.action==="prepare"){journals.set(body.payload.record.id,body.payload);return fulfill(route,{id:body.payload.record.id,hash});}
+      if(recordingBlocked)return fulfill(route,{pending:true},202);
+      const payload=journals.get(body.id);if(!payload)return fulfill(route,{error:"not found"},404);
+      const send={...payload.record,createTx:hash,emailStatus:omitEmail?"failed":"sent"};submissions.push(send);
+      return fulfill(route,{send,claimLink:send.route==="claimable"?"/claim/"+send.id+"#fixture-token":""});
+    }
     if (path==="/api/sends" && req.method()==="GET") return fulfill(route,{sends:(url.searchParams.has("cursor")?[{...claim,id:"sample03",contact:"third@example.test"}]:testRows).filter(r=>!url.searchParams.has("status")||r.status===url.searchParams.get("status")),issuer,emailConfigured:true,webhooks:[],nextCursor:url.searchParams.has("cursor")?null:"fixture-next"});
     if(path==="/api/check")return fulfill(route,{accountExists:true,hasTrustline:true,route:"direct",usdcBalance:"100",xlmBalance:"100"});
     if (path==="/api/sends" && req.method()==="POST") { submissions.push(body.record); return fulfill(route,{send:{...body.record,emailStatus:omitEmail?"failed":"sent"}}); }
@@ -60,10 +71,13 @@ async function routeFixture(route) {
   if (/^horizon(-testnet)?\.stellar\.org$/.test(url.hostname)) {
     if (path.startsWith("/accounts/") && !path.endsWith("/operations")) {
       const account=path.split("/")[2];
+      if(account===dest&&recipientState==="inactive")return fulfill(route,{type:"not_found",status:404},404);
+      if(account===dest&&recipientState==="no-trust")return fulfill(route,{id:account,account_id:account,sequence:"100",balances:[{asset_type:"native",balance:"100.0000000"}],data:{},_links:{}});
       return fulfill(route,{id:account,account_id:account,sequence:"100",balances:[{asset_type:"native",balance:"100.0000000",selling_liabilities:"0"},{asset_type:"credit_alphanum4",asset_code:"USDC",asset_issuer:issuer,balance:"100.0000000",selling_liabilities:"0"}],subentry_count:1,num_sponsoring:0,num_sponsored:0,data:{},data_attr:{},_links:{}});
     }
+    if (path==="/ledgers") return fulfill(route,{_embedded:{records:[{base_reserve_in_stroops:5000000}]}});
     if (path==="/paths/strict-send") return fulfill(route,{_embedded:{records:[{destination_amount:"20.0000000",path:[]}]}});
-    if (path==="/transactions" && req.method()==="POST") return fulfill(route,{hash,successful:true,result_xdr:""});
+    if (path==="/transactions" && req.method()==="POST"){broadcasts++;return fulfill(route,{hash,successful:true,result_xdr:""});}
     if (path.endsWith("/operations")) return fulfill(route,{_embedded:{records:path.startsWith("/transactions/")?[{type:"path_payment_strict_send",amount:"19.9"}]:[]}});
     return fulfill(route,{_embedded:{records:[]}});
   }
@@ -103,6 +117,48 @@ try {
     });
   }
   await page.setViewportSize({width:390,height:844});
+  await check("new wallet defaults live; network confirmation, cancel and persistent practice mode",async()=>{
+    await page.evaluate(()=>localStorage.removeItem("sa-mode"));
+    await open("/wallet/settings");
+    await page.getByRole("button",{name:"Advanced",exact:true}).click();
+    await page.getByText("Off · real money",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"Switch to practice",exact:true}).click();
+    const dialog=page.getByRole("dialog");await dialog.waitFor();
+    await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
+    assert.equal(await page.evaluate(()=>localStorage.getItem("sa-mode")),null);
+    await page.getByRole("button",{name:"Switch to practice",exact:true}).click();
+    await dialog.getByRole("button",{name:"Switch to practice",exact:true}).click();
+    assert.equal(await page.evaluate(()=>localStorage.getItem("sa-mode")),"test");
+    await page.getByRole("button",{name:"Switch to live",exact:true}).click();
+    await dialog.getByText(/separate/).waitFor();
+    await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
+    await open("/wallet/settings");
+    await page.getByRole("button",{name:"Advanced",exact:true}).click();
+    await page.getByText("On · practice money only",{exact:true}).waitFor();
+  });
+  await check("unready address blocked before approval; no claim or broadcast",async()=>{
+    const count=broadcasts;
+    await open("/wallet/send");
+    await page.locator("#send-amount").fill("10");
+    await page.locator("#send-recipient").fill(dest);
+    assert.equal(await page.getByLabel("Claim window",{exact:true}).count(),0);
+    try{
+      recipientState="inactive";await page.getByRole("button",{name:"Review transfer"}).click();
+      await page.getByText(/This address is not active/).waitFor();
+      recipientState="no-trust";await page.getByRole("button",{name:"Review transfer"}).click();
+      await page.getByText(/This wallet cannot receive USDC yet/).waitFor();
+      assert.equal(broadcasts,count);
+      recipientState="inactive";
+      await page.getByRole("button",{name:"XLM",exact:true}).click();
+      await page.locator("#send-amount").fill("0.5");
+      await page.getByRole("button",{name:"Review transfer"}).click();
+      await page.getByText(/needs at least 1 XLM/).waitFor();
+      await page.locator("#send-amount").fill("2");
+      await page.getByRole("button",{name:"Review transfer"}).click();
+      await page.getByText("Activate wallet with XLM",{exact:true}).waitFor();
+      assert.equal(broadcasts,count);
+    }finally{recipientState="ready";}
+  });
   await check("wallet send validation, review, edit, sign, receipt",async()=>{
     await open("/wallet?tab=send");
     const review=page.getByRole("button",{name:"Review transfer"});
@@ -122,6 +178,26 @@ try {
     try { await page.getByText(/Approval (was )?cancelled/).first().waitFor(); assert.equal(submissions.length,0); } finally { deny=false; }
     await review.click(); await page.getByRole("button",{name:"Confirm and send"}).click();
     await page.getByText("Sent. Money landed in their wallet.").waitFor(); assert.equal(submissions.at(-1).route,"direct");
+  });
+  await check("database preflight prevents broadcast; interrupted record survives reload",async()=>{
+    const initial=broadcasts;
+    await open("/wallet/send");databaseReady=false;
+    await page.locator("#send-amount").fill("12");
+    await page.locator("#send-recipient").fill(dest);
+    await page.getByRole("button",{name:"Review transfer"}).click();
+    await page.getByText(/Transfer recording is unavailable/).first().waitFor();
+    assert.equal(broadcasts,initial);databaseReady=true;
+    await page.getByRole("button",{name:"Review transfer"}).click();
+    await page.getByRole("button",{name:"Confirm and send"}).waitFor();
+    recordingBlocked=true;
+    await page.getByRole("button",{name:"Confirm and send"}).click();
+    await page.getByText("Transfer pending confirmation",{exact:true}).waitFor({timeout:45000});
+    assert.equal(broadcasts,initial+1);
+    await page.reload();await page.getByRole("button",{name:"Check transfer status"}).waitFor();
+    recordingBlocked=false;
+    await page.getByRole("button",{name:"Check transfer status"}).click();
+    await page.getByText("Transfer record confirmed.",{exact:true}).waitFor();
+    assert.equal(broadcasts,initial+1);
   });
   await check("standalone send review and direct delivery",async()=>{
     await open("/send");
@@ -182,17 +258,43 @@ try {
   await check("mobile popovers, settings, filters and receive geometry",async()=>{
     for(const width of [320,360,390,414,768,1024]){
       await page.setViewportSize({width,height:width<768?700:900});
+      // The home balance intentionally has only its privacy control.
+      await open("/wallet");
+      const heading=page.locator(".balance-heading");
+      await heading.waitFor();
+      assert.equal(await heading.getByRole("button").count(),1,"unexpected balance controls at "+width);
+      assert.equal(await heading.locator(".help-tip").count(),0,"removed balance info returned");
+      assert(await heading.getByRole("button",{name:/^(Hide|Show) balance$/}).isVisible());
+
+      // Address payments have no claim window or network help bubble.
       await open("/wallet/send");
-      const tip=page.locator(".help-tip button").first();await tip.click();
-      const box=await page.locator(".help-popover-portal").boundingBox();
-      assert(box&&box.x>=0&&box.x+box.width<=width+1,"popover clipped at "+width);
-      await page.keyboard.press("Escape");assert.equal(await page.locator(".help-popover-portal").count(),0);
+      await page.locator("#send-recipient").waitFor();
+      assert.equal(await page.locator(".transaction-context .help-tip").count(),0);
+      await page.locator("#send-recipient").fill(dest);
+      assert.equal(await page.getByRole("button",{name:"What is a claim window?"}).count(),0);
+      await page.locator("#send-recipient").fill("recipient@example.test");
+
+      // Keep testing real help popovers, not removed controls.
+      const checkTip=async(name)=>{
+        const tip=page.getByRole("button",{name,exact:true});
+        await tip.click();
+        const panel=page.locator(".help-popover-portal");
+        await panel.waitFor({state:"visible"});
+        const box=await panel.boundingBox();
+        const height=page.viewportSize().height;
+        assert(box&&box.x>=0&&box.x+box.width<=width+1&&box.y>=0&&box.y+box.height<=height+1,"popover clipped at "+width+": "+name);
+        await page.keyboard.press("Escape");
+        await panel.waitFor({state:"detached"});
+        assert.equal(await tip.getAttribute("aria-expanded"),"false");
+      };
+      await checkTip("What is a claim window?");
       await open("/wallet/settings");
       await page.getByRole("button",{name:"Wallet",exact:true}).click();
       const link=page.getByRole("link",{name:"Open developer workspace"});
       const parent=await link.locator("..").boundingBox(),linkBox=await link.boundingBox();
       assert(parent&&linkBox&&linkBox.x>=parent.x-1&&linkBox.x+linkBox.width<=parent.x+parent.width+1,"settings action clipped");
       await open("/wallet/receive");await page.locator(".receive-detail").first().waitFor();
+      await checkTip("About your wallet address");
       const gap=await page.locator(".receive-detail").first().evaluate(e=>{const a=e.children[0].getBoundingClientRect(),b=e.children[1].getBoundingClientRect();return b.left-a.right;});
       assert(gap>=4,"receive label/value gap");
       await open("/developers/transactions");await page.getByRole("button",{name:"Cancelled",exact:true}).click();

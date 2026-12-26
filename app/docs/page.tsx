@@ -60,10 +60,7 @@ export default function Docs() {
 
             <h2 id="routing">How routing works</h2>
             <p>
-              Ready receiver, account plus trustline to the exact issuer:
-              normal payment. Not ready: a claimable balance, receiver
-              claims before expiry, sender reclaims after. The claim page
-              makes the account ready, then the money lands.
+              Wallet-address payments are direct: the account must be active and USDC must have a trustline to the correct issuer. XLM can activate a new account with sufficient starting balance. Email payments use claim links. Integrations can explicitly retain the original claimable routing behavior.
             </p>
             <p>
               When the sponsor is funded, it can cover account and trustline reserves. Reserves are locked XLM, separate from network fees. Receiver email is not a
@@ -76,7 +73,7 @@ export default function Docs() {
               <code>/api/check</code>
               <span>account, trustline, reserve, route</span>
             </div>
-            <p>Body: destination Stellar address, asset USDC or XLM, network testnet or mainnet. XLM needs no trustline, only an account. Send your API key in the x-api-key header; a wrong or revoked key is rejected.</p>
+            <p>Body: destination Stellar address, asset USDC or XLM, network testnet or mainnet. Set directOnly: true for direct address routing: direct, activate (new XLM account), or blocked (recipient not ready). The existing default retains claimable routing for integrations. Send your API key in the x-api-key header; a wrong or revoked key is rejected.</p>
 
             <h2 id="sends">Sends</h2>
             <div className="endpoint">

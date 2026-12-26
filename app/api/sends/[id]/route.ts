@@ -32,7 +32,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
   const send = await findSend(id);
   if (!send) return NextResponse.json({ error: "Send not found" }, { status: 404 });
   const full = await canSeeFull(req, send);
-  return NextResponse.json({ send: full ? publicSend(send) : maskedSend(send) });
+  const visible=full?publicSend(send):maskedSend(send);
+  // An address-only claim has no secret token; its destination is public on Stellar.
+  if(send.route==="claimable"&&!send.claimTokenHash&&send.contact===send.destination){visible.destination=send.destination;visible.contact=send.contact;}
+  return NextResponse.json({send:visible});
 }
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {

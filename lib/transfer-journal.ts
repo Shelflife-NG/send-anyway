@@ -1,0 +1,90 @@
+// Pre-broadcast journal. Only encrypted metadata is retained; never store a
+// signed transaction envelope or wallet seed in local storage.
+import { database } from "./database";
+import { encryptSecret, decryptSecret, hashValue, safeEqual } from "./vault";
+import { walletSigned } from "./sponsor-policy";
+import * as Stellar from "@stellar/stellar-sdk";
+import { testAssetIssuer,horizonFor } from "./stellar";
+import { validTransferAmount } from "./transfer-rules.mjs";
+
+type Entry={id:string; network:string; sender:string; inner_hash:string; tx_hash:string; capability_hash:string; payload_enc:string; expires_at:string; completed:boolean};
+const local = new Map<string,Entry>();
+const hash=(tx:Stellar.Transaction)=>Buffer.from(tx.hash()).toString("hex");
+export async function prepareJournal(body:any){
+  const {record:input,claimToken,escrowSecret}=body.payload||{};
+  const r=input&&Object.fromEntries(["id","amount","asset","issuer","destination","contact","note","route","status","createdAt","expiresAt","network","sender"].map(k=>[k,input[k]]));
+  const capability=String(body.capability||"");
+  if(!r||!/^[a-zA-Z0-9_-]{6,40}$/.test(r.id)||!/^[A-Za-z0-9_-]{43}$/.test(capability)||!["testnet","mainnet"].includes(r.network)||!["USDC","XLM"].includes(r.asset)||!validTransferAmount(r.amount)||!Number.isFinite(Date.parse(r.createdAt))||!Number.isFinite(Date.parse(r.expiresAt))||!Stellar.StrKey.isValidEd25519PublicKey(r.destination)||!Stellar.StrKey.isValidEd25519PublicKey(r.sender)||String(r.note||"").length>300||String(r.contact||"").length>160)throw Error("Invalid transfer intent.");
+  const tx=Stellar.TransactionBuilder.fromXDR(String(body.signedXdr||""),r.network==="mainnet"?Stellar.Networks.PUBLIC:Stellar.Networks.TESTNET) as Stellar.Transaction;
+  if(tx.source!==r.sender||!walletSigned(tx,r.sender)||!tx.timeBounds?.maxTime||Number(tx.timeBounds.maxTime)*1000<Date.now()||Number(tx.timeBounds.maxTime)*1000>Date.now()+960000)throw Error("Invalid signed transfer.");
+  const issuer=r.asset==="XLM"?"native":r.network==="mainnet"?"GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN":testAssetIssuer();
+  if(r.issuer!==issuer)throw Error("Invalid asset issuer.");
+  const operations:any[]=tx.operations;
+  const covered=operations.length===3&&operations[0].type==="beginSponsoringFutureReserves"&&operations[2].type==="endSponsoringFutureReserves"&&operations[0].sponsoredId===r.sender&&operations[2].source===r.sender;
+  const op=covered?operations[1]:operations.length===1?operations[0]:null;
+  const activation=op?.type==="createAccount" && r.route==="direct" && r.asset==="XLM";
+  if(!op||op.source&&op.source!==r.sender||Number(activation?op.startingBalance:op.amount)!==Number(r.amount)||(!activation&&(op.asset?.getCode()!==r.asset||(!op.asset.isNative()&&op.asset.getIssuer()!==issuer))))throw Error("Signed transfer does not match details.");
+  if(r.route==="direct"){
+    if(covered||(!activation&&op.type!=="payment")||op.destination!==r.destination||r.status!=="landed"||r.contact!==r.destination)throw Error("Invalid direct transfer.");
+  }else if(r.route==="claimable"){
+    const expiry=Date.parse(r.expiresAt);if(!Number.isFinite(expiry)||expiry<=Date.now()||expiry>Date.now()+31*86400000||r.status!=="waiting"||op.type!=="createClaimableBalance"||op.claimants?.length!==2)throw Error("Invalid claimable transfer.");
+    const before=Stellar.Claimant.predicateBeforeAbsoluteTime(String(Math.floor(expiry/1000)));
+    const not=Stellar.Claimant.predicateNot(before);
+    if(!op.claimants.some((c:any)=>c.destination===r.destination&&c.predicate.toXDR("base64")===before.toXDR("base64"))||!op.claimants.some((c:any)=>c.destination===r.sender&&c.predicate.toXDR("base64")===not.toXDR("base64")))throw Error("Claimants do not match signed transfer.");
+    if(String(r.contact).includes("@")){
+      if(!/^\S+@[^\s@]+\.[^\s@]+$/.test(r.contact)||!/^[A-Za-z0-9_-]{43,128}$/.test(claimToken||"")||Stellar.Keypair.fromSecret(escrowSecret).publicKey()!==r.destination)throw Error("Invalid claim wallet.");
+    }else if(r.contact!==r.destination||claimToken||escrowSecret)throw Error("Invalid address transfer.");
+  }else throw Error("Invalid route.");
+  const innerHash=hash(tx);
+  r.createTx=innerHash;r.balanceId=undefined;
+  const encrypted=encryptSecret(JSON.stringify({record:r,claimToken,escrowSecret}));
+  const entry:Entry={id:r.id,network:r.network,sender:r.sender,inner_hash:innerHash,tx_hash:innerHash,capability_hash:hashValue(capability),payload_enc:encrypted,expires_at:new Date(Number(tx.timeBounds.maxTime)*1000).toISOString(),completed:false};
+  const sql=database();
+  if(sql){
+    const rows=await sql`insert into transfer_intents(id,network,sender,inner_hash,tx_hash,capability_hash,payload_enc,expires_at) values(${entry.id},${entry.network},${entry.sender},${entry.inner_hash},${entry.tx_hash},${entry.capability_hash},${entry.payload_enc},${entry.expires_at}) on conflict do nothing returning id`;
+    if(!rows.length)throw Error("A transfer with this approval is already pending. Check Activity.");
+  }else{
+    if(local.has(entry.id)||Array.from(local.values()).some(e=>e.network===entry.network&&(e.inner_hash===innerHash||e.sender===entry.sender&&!e.completed)))throw Error("A transfer with this approval is already pending.");
+    local.set(entry.id,entry);
+  }
+  return {id:entry.id,hash:innerHash};
+}
+// Fee-bump envelope hash differs from the signed inner hash. Register the
+// exact outer hash before broadcasting, using the already validated inner hash.
+export async function bindSponsoredHash(network:string,innerHash:string,outerHash:string){
+  const sql=database();
+  if(sql)await sql`update transfer_intents set tx_hash=${outerHash} where network=${network} and inner_hash=${innerHash} and not completed`;
+  else for(const e of local.values())if(e.network===network&&e.inner_hash===innerHash&&!e.completed)e.tx_hash=outerHash;
+}
+export async function journalEntry(id:string,capability:string){
+  const sql=database(),entry:Entry|undefined=sql?(await sql`select * from transfer_intents where id=${id} limit 1`)[0] as any:local.get(id);
+  if(!entry||!safeEqual(entry.capability_hash,hashValue(capability)))return null;
+  return entry;
+}
+export async function pendingJournals(){
+  const sql=database();
+  return (sql?await sql`select * from transfer_intents where not completed and next_attempt_at<=now() order by next_attempt_at limit 5`:Array.from(local.values()).filter(e=>!e.completed).slice(0,5)) as Entry[];
+}
+export async function markJournal(entry:Entry,completed:boolean){
+  const sql=database();
+  if(sql)await sql`update transfer_intents set completed=completed or ${completed},next_attempt_at=now()+interval '1 minute' where id=${entry.id}`;
+  else if(local.has(entry.id))local.get(entry.id)!.completed=local.get(entry.id)!.completed||completed;
+}
+export function journalPayload(entry:Entry){
+  const payload=JSON.parse(decryptSecret(entry.payload_enc));payload.record.createTx=entry.tx_hash;
+  return payload;
+}
+
+// Only release an unresolved approval if Horizon has indexed ledgers well
+// beyond its time bounds and confirms the transaction absent or failed.
+export async function confirmedNotSubmitted(entry:Entry){
+  if(Date.now()<Date.parse(entry.expires_at)+120000)return false;
+  try{
+    const horizon=horizonFor(entry.network);
+    const latest=await horizon.ledgers().order("desc").limit(1).call();
+    const closed=Date.parse(latest.records[0]?.closed_at||"");
+    if(!Number.isFinite(closed)||closed<Date.parse(entry.expires_at)+120000)return false;
+    try{const tx=await horizon.transactions().transaction(entry.tx_hash).call();return tx.successful===false;}
+    catch(e:any){return e?.response?.status===404;}
+  }catch{return false;}
+}

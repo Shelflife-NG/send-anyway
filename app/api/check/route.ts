@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
   if (key && !(await authenticateKey(key))) {
     return NextResponse.json({ error: "That API key is not valid. Create a new one in Anyway Send, API keys." }, { status: 401 });
   }
-  const { destination, asset, network } = await req.json().catch(() => ({}));
+  const { destination, asset, network, directOnly } = await req.json().catch(() => ({}));
   if (!destination || typeof destination !== "string" || !/^G[A-Z2-7]{55}$/.test(destination.trim())) {
     return NextResponse.json({ error: "destination must be a Stellar address starting with G" }, { status: 400 });
   }
@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
       asset === "XLM" ? "XLM" : "USDC",
       network === "mainnet" ? "mainnet" : "testnet",
     );
-    return NextResponse.json({ ...check, ...routeDecision(check) });
+    return NextResponse.json({ ...check, ...routeDecision(check, directOnly === true) });
   } catch {
     return NextResponse.json({ error: "Could not check that address. Is it a valid Stellar public key?" }, { status: 400 });
   }

@@ -11,15 +11,17 @@ export function TransferReviewCard({ review, busy, onEdit, onConfirm }: {
         <dt>Recipient</dt><dd className="review-recipient">{review.contact}</dd>
         <dt>Network</dt><dd>{review.live ? "Stellar mainnet · Real money" : "Stellar testnet · Practice money"}</dd>
         <dt>Recipient receives</dt><dd className="num">{review.amount} {review.asset}</dd>
-        <dt>Delivery</dt><dd>{review.ready ? "Direct to wallet" : "Private claim link"}</dd>
+        <dt>Delivery</dt><dd>{review.activatesAccount ? "Activate wallet with XLM" : review.ready ? "Direct to wallet" : review.contact.includes("@") ? "Private claim link" : "Waiting for recipient to claim"}</dd>
         {!review.ready && <><dt>Claim before</dt><dd>{review.expiresAt.toLocaleString()}</dd></>}
         <dt>Network fee</dt><dd>{review.sponsorCover ? "Sponsor covers fee" : `${Number(review.tx.fee) / 1e7} XLM`}</dd>
         {!review.ready && <><dt>Locked reserve</dt><dd>{review.sponsorCover ? "Sponsor covers reserve" : `${review.lockedReserve} XLM (not a fee)`}</dd></>}
       </dl>
-      {!review.ready && <p className="muted small">After expiry, you can reclaim unclaimed funds from Activity.</p>}
+      {review.activatesAccount && <p className="muted small">This payment creates the recipient’s Stellar account. Stellar requires part of their XLM balance to stay reserved.</p>}
+      {review.ready && review.live && <p className="muted small">This is a real-money payment. Check the address carefully; confirmed payments cannot be reversed.</p>}
+      {!review.ready && <p className="muted small">The recipient must claim this transfer before it appears in their balance. After expiry, you can reclaim unclaimed funds from Activity.</p>}
       <div className="row">
         <button type="button" className="btn-ghost" disabled={busy} onClick={onEdit}>Edit</button>
-        <button type="button" className="btn grow" disabled={busy} onClick={onConfirm}>{busy ? "Waiting for approval…" : "Confirm and send"}</button>
+        <button type="button" className="btn grow" disabled={busy} onClick={onConfirm}>{busy ? "Approving…" : "Confirm and send"}</button>
       </div>
     </section>
   );
