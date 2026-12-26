@@ -97,6 +97,13 @@ const routes=["/","/pricing","/docs","/privacy","/terms","/wallet","/wallet/send
 let examined=0;
 try {
   if (!process.env.QA_AUTH_ONLY) {
+  await check("branded missing route",async()=>{
+    const response=await page.goto(base+"/qa-page-not-found");
+    assert.equal(response.status(),404);
+    await page.getByRole("heading",{name:"Page not found"}).waitFor();
+    await page.getByRole("link",{name:"Back to home"}).waitFor();
+  });
+
   for (const path of (process.env.QA_FLOWS_ONLY ? [] : routes)) {
     await check("layout "+path,async()=>{
       await open(path);
@@ -471,6 +478,38 @@ try {
       await ap.getByRole("button",{name:"Set PIN and approve"}).click();
       await ap.setViewportSize({width:390,height:844});
       await ap.getByText("Recent activity").waitFor();
+      const previousAddress=await ap.evaluate(()=>localStorage.getItem("sa-wallet"));
+      assert(previousAddress);
+      await ap.addInitScript(()=>{
+        let delayed=false;
+        const open=IDBFactory.prototype.open;
+        IDBFactory.prototype.open=function(...args){
+          const request=open.apply(this,args);
+          if(args[0]!=="send-anyway-wallet"||delayed)return request;
+          delayed=true;
+          return new Proxy(request,{
+            get(target,prop){return Reflect.get(target,prop,target);},
+            set(target,prop,value){
+              if(prop==="onsuccess"){target.onsuccess=e=>setTimeout(()=>value.call(target,e),1500);return true;}
+              return Reflect.set(target,prop,value,target);
+            }
+          });
+        };
+        const observer=new MutationObserver(()=>{
+          if([...document.querySelectorAll("h1")].some(e=>e.textContent==="Sign in"))window.__qaSawSignIn=true;
+        });
+        observer.observe(document,{subtree:true,childList:true});
+      });
+      await ap.evaluate(()=>{localStorage.removeItem("sa-wallet");localStorage.removeItem("sa-wallet-kind");});
+      await ap.reload({waitUntil:"domcontentloaded"});
+      await ap.getByRole("heading",{name:"Opening your wallet"}).waitFor();
+      await ap.getByText("Recent activity").waitFor();
+      assert.equal(await ap.evaluate(()=>localStorage.getItem("sa-wallet")),previousAddress);
+      assert.equal(await ap.evaluate(()=>!!window.__qaSawSignIn),false,"returning wallet must not flash sign in");
+      await ap.reload({waitUntil:"domcontentloaded"});
+      await ap.getByText("Recent activity").waitFor();
+      assert.equal(await ap.evaluate(()=>!!window.__qaSawSignIn),false,"stored session must not flash sign in");
+
       await ap.getByRole("button",{name:"Set up backup"}).waitFor();
       await ap.getByRole("button",{name:"Set up backup"}).click();
       await ap.getByText("1. Confirm your email").waitFor();
@@ -485,3 +524,4 @@ try {
 }finally{await browser.close();}
 console.log(JSON.stringify({layoutChecks:examined,routeCount:routes.length,failures,pageErrors:errors,recordedMockSends:submissions.length},null,2));
 if(failures.length||errors.length)process.exitCode=1;
+

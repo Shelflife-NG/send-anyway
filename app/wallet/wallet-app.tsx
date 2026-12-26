@@ -9,6 +9,7 @@ import QRCode from "qrcode";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { WalletPicker, useWallet, useMode, currentMode, ModeToggle, signWithWallet, short, money, walletName, CIRCLE_USDC_ISSUER } from "../wallet";
 import { LogoMark } from "../site";
+import { PageStatus } from "../page-status";
 import { House, PaperPlaneTilt, QrCode, ClockCounterClockwise, DotsThree, Copy, CheckCircle, Eye, EyeSlash, ShieldCheck, LinkSimple, ArrowClockwise, Info, CaretRight, ArrowDownLeft, ArrowUpRight, ArrowsLeftRight, Gear, Code, Bank } from "@phosphor-icons/react";
 import { createBrowserWallet, importBrowserWallet, savedBrowserWallet, exportBrowserWalletSecret, setBrowserWalletEmail, setBrowserWalletPin, checkBrowserWalletPin, signBrowserWalletMessage } from "@/lib/browser-wallet";
 import { encryptBackup, decryptBackup } from "@/lib/encrypted-backup";
@@ -29,7 +30,7 @@ import { HelpTip } from "../help-tip";
 import { validTransferAmount, validRecipient } from "../../lib/transfer-rules.mjs";
 
 export default function WalletApp({ initialTab = "home" }: { initialTab?: string }) {
-  const { wallet, kind, displayName, connect, disconnect } = useWallet();
+  const { wallet, kind, displayName, connect, disconnect, ready: walletReady, sessionError } = useWallet();
   const { mode, ready: modeReady } = useMode();
   const live = mode === "live";
   const [tab, setTab] = useState(initialTab);
@@ -107,6 +108,8 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const [showSurvey, setShowSurvey] = useState(false);
   const [authView, setAuthView] = useState<"signin" | "create" | "connect" | "import">("signin");
   const [savedChecked, setSavedChecked] = useState(false);
+  const [savedError, setSavedError] = useState(false);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [createEmail, setCreateEmail] = useState("");
   const [createPromo, setCreatePromo] = useState(false);
   const [backupStatus, setBackupStatus] = useState<any>(null);
@@ -183,20 +186,37 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
     recordActivity({ wallet: saved.publicKey, kind: "wallet", title: "Signed in", detail: "Opened the Anyway wallet saved on this device", network: live ? "mainnet" : "testnet" });
   };
 
+  // Resolve the saved session independently of Horizon and balance refresh.
+  // A slow or inaccessible local wallet store must not look like a new account.
+  useEffect(() => {
+    if (!walletReady || sessionError) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    setSavedError(false);
+    if (!wallet) setSavedChecked(false);
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error("Wallet storage timed out.")), 8000);
+    });
+    Promise.race([savedBrowserWallet(true), timeout]).then(found => {
+      if (!active) return;
+      setSaved(found);
+      if (!wallet && found?.publicKey && !localStorage.getItem("anyway-signed-out") && !localStorage.getItem("sa-wallet")) {
+        connect(found.publicKey, "browser");
+      }
+      setSavedChecked(true);
+    }).catch(() => { if (active) { setSavedError(true); setSavedChecked(true); } })
+      .finally(() => clearTimeout(timer));
+    return () => { active = false; clearTimeout(timer); };
+  }, [walletReady, sessionError, wallet, restoreAttempt]);
+
+  async function updateSavedWallet() {
+    try { setSaved(await savedBrowserWallet(true)); } catch {}
+  }
+
   const balanceVersion = useRef(0);
   async function refresh() {
     const version = ++balanceVersion.current;
     const current = () => version === balanceVersion.current;
-    const found = await savedBrowserWallet().catch(() => null);
-    if (!current()) return;
-    setSaved(found);
-    setSavedChecked(true);
-    // A wallet created in the claim flow lives in this browser. Coming to
-    // /wallet should open it, not ask the person to create one again.
-    // Only an explicit sign-out stops the auto-open.
-    if (!wallet && found?.publicKey && !localStorage.getItem("anyway-signed-out")) {
-      connect(found.publicKey, "browser");
-    }
     if (!wallet) { setBalances(null); setBalanceError(false); setQr(""); return; }
     if (!needsBalance) return;
     setBalanceError(false);
@@ -245,6 +265,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       try {
         const pin = await askWalletPin({ title: "Set your PIN", detail: "This PIN approves sends on this device and locks your encrypted backup. With your email code, it brings your wallet back on a new phone. We never see the PIN.", mode: "set" });
         await setBrowserWalletPin(pin);
+        await updateSavedWallet();
         const backup = await encryptBackup(made.secret, pin);
         localStorage.setItem("anyway-pending-backup", JSON.stringify({ email, publicKey: made.publicKey, backup }));
       } catch {}
@@ -496,6 +517,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
     setBusy(true); setMessage("");
     try {
       await setBrowserWalletPin(pinNext, pinCurrent);
+      await updateSavedWallet();
       setPinCurrent(""); setPinNext(""); setPinAgain("");
       await refresh();
       toast(saved?.pinSet ? "PIN changed." : "PIN set. It will approve sends, swaps and private-key reveal.", "ok");
@@ -562,7 +584,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       }
     }
     if (data.linked && data.publicKey) {
-      if (saved?.publicKey === data.publicKey || wallet === data.publicKey) {setLinkedEmail(email);await setBrowserWalletEmail(email);}
+      if (saved?.publicKey === data.publicKey || wallet === data.publicKey) {setLinkedEmail(email);await setBrowserWalletEmail(email);await updateSavedWallet();}
       if (saved?.publicKey === data.publicKey) {
         localStorage.removeItem("anyway-signed-out");
         connect(data.publicKey, "browser");
@@ -669,7 +691,11 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
 
         </div>
 
-        {!wallet ? (
+        {!walletReady || (!wallet && !savedChecked && !sessionError) ? (
+          <PageStatus title="Opening your wallet" detail="Checking your saved session." />
+        ) : !wallet && (sessionError || savedError) ? (
+          <PageStatus title="Could not open your wallet" detail="Your saved wallet could not be read. Try again before creating another wallet." onRetry={() => sessionError ? window.location.reload() : setRestoreAttempt(n => n + 1)} />
+        ) : !wallet ? (
           <section className="wallet-onboard auth-page">
             <h1>{authView === "create" ? "Create your wallet" : authView === "connect" ? "Connect your wallet" : authView === "import" ? "Import your wallet" : "Sign in"}</h1>
             {authView !== "signin" && <p>{authView === "create"
@@ -687,7 +713,6 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
 
             {authView === "signin" && (
               <>
-                {!savedChecked && <p className="muted">Checking this browser for your wallet...</p>}
                 {savedChecked && saved?.publicKey && (
                   <div className="auth-card">
                     <b>{saved.email || "Anyway wallet"}</b>
@@ -972,3 +997,4 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
     </div>
   );
 }
+
