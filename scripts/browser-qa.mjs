@@ -335,6 +335,27 @@ try {
     await page.getByRole("dialog",{name:"API docs menu"}).getByRole("link",{name:"Quickstart"}).click();
     assert.equal(new URL(page.url()).hash,"#quickstart");
   });
+  await check("short-screen overlays stay above wallet and developer navigation",async()=>{
+    await page.setViewportSize({width:390,height:450});
+    await open("/wallet/send");
+    await page.getByRole("button",{name:"How to send",exact:true}).click();
+    const help=page.getByRole("dialog",{name:"How to send"});
+    await help.waitFor();
+    const next=help.getByRole("button",{name:"Next",exact:true});
+    await next.scrollIntoViewIfNeeded();
+    assert(await next.evaluate(e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),"help action obscured");
+    await page.keyboard.press("Escape");
+    await help.waitFor({state:"detached"});
+    await open("/developers");
+    await page.getByRole("button",{name:"Open developer menu"}).click();
+    const menu=page.getByRole("dialog",{name:"Developer menu"});
+    const link=menu.getByRole("link",{name:"API tester",exact:true});
+    await link.scrollIntoViewIfNeeded();
+    assert(await link.evaluate(e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),"developer menu obscured");
+    await page.keyboard.press("Escape");
+    await menu.waitFor({state:"detached"});
+    await page.setViewportSize({width:390,height:844});
+  });
   await check("homepage draft, direct route and no auto-send",async()=>{await open("/");await page.locator("#hero-amount").fill("12");await page.locator("#hero-recipient").fill("friend@example.test");await page.getByRole("button",{name:"Continue",exact:true}).click();await page.waitForURL("**/wallet/send");assert.equal(await page.locator("#send-amount").inputValue(),"12");assert.equal(await page.locator("#send-recipient").inputValue(),"friend@example.test");assert(await page.getByRole("button",{name:"Review transfer"}).isDisabled());});
   await check("mobile popovers, settings, filters and receive geometry",async()=>{
     for(const width of [320,360,390,414,768,1024]){
@@ -404,9 +425,11 @@ try {
       await ap.getByRole("button",{name:"Back to sign in"}).click();
       await ap.getByRole("tab",{name:"Create wallet"}).click();
       await ap.getByRole("button",{name:"Create my wallet"}).click();
+      await ap.setViewportSize({width:390,height:450});
       await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
       await ap.getByLabel("Wallet PIN again",{exact:true}).fill("135790");
       await ap.getByRole("button",{name:"Set PIN and approve"}).click();
+      await ap.setViewportSize({width:390,height:844});
       await ap.getByText("Recent activity").waitFor();
       await ap.getByRole("button",{name:"Set up backup"}).waitFor();
       await ap.getByRole("button",{name:"Set up backup"}).click();

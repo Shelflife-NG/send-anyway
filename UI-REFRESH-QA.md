@@ -77,3 +77,4 @@ The revised branch goes beyond the earlier visual refresh. See the documentation
 - Home Send, Receive, Swap and Claim icon backgrounds share the input surface token in both themes. Brand marks remain unchanged.
 - Muted yellow is reserved for primary actions/marketing, neutral hover states replace border flashes/lift/shadows; form focus uses a single neutral border and keyboard focus remains visible.
 - Browser regression checks compare action/input backgrounds, focused input border, and hover geometry across light/dark.
+- Shared overlay layers reviewed: wallet/developer nav, developer and docs drawers, transfer details, WalletConnect picker, confirmation/approval and help sheets, native network dialog, toasts and popovers. Short viewports scroll within approval sheets; WalletConnect restores focus and traps keyboard navigation. Add compact-height regression tests for help, developer drawer and PIN approval.

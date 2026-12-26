@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState, useRef } from "react";
 import QRCode from "qrcode";
+import { useDialogFocus } from "./dialog-focus";
 
 export const short = (s: string) => (s && s.length > 18 ? `${s.slice(0, 6)}…${s.slice(-5)}` : s);
 export const money = (n: number) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -490,6 +491,7 @@ export function WalletPicker({
   const [qr, setQr] = useState("");
   const [uri, setUri] = useState("");
   const [wcOpen, setWcOpen] = useState(false);
+  const wcDialog=useDialogFocus(wcOpen,()=>setWcOpen(false));
   const [copied, setCopied] = useState(false);
   const [wcWallet, setWcWallet] = useState<MobileWallet | null>(null);
   const [registry, setRegistry] = useState<MobileWallet[]>([]);
@@ -522,9 +524,9 @@ export function WalletPicker({
 
   useEffect(() => {
     if (!wcOpen) return;
-    const close = (event: KeyboardEvent) => { if (event.key === "Escape") setWcOpen(false); };
-    window.addEventListener("keydown", close);
-    return () => window.removeEventListener("keydown", close);
+    const previous=document.body.style.overflow;
+    document.body.style.overflow="hidden";
+    return ()=>{document.body.style.overflow=previous;};
   }, [wcOpen]);
 
   useEffect(() => {
@@ -787,7 +789,7 @@ export function WalletPicker({
 
       {wcOpen && (
         <div className="wc-backdrop" role="presentation" onMouseDown={() => setWcOpen(false)}>
-          <section className="wc-modal" role="dialog" aria-modal="true" aria-labelledby="wc-title" onMouseDown={(event) => event.stopPropagation()}>
+          <section ref={wcDialog} tabIndex={-1} className="wc-modal" role="dialog" aria-modal="true" aria-labelledby="wc-title" onMouseDown={(event) => event.stopPropagation()}>
             <button type="button" className="wc-close" onClick={() => setWcOpen(false)} aria-label="Close wallet picker">×</button>
             {!wcWallet ? (
               <>
