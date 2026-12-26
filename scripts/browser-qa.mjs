@@ -9,8 +9,8 @@ assert.match(base, /^http:\/\/(127\.0\.0\.1|localhost):\d+$/);
 const key = Stellar.Keypair.random(), recipient = Stellar.Keypair.random(), issuer = Stellar.Keypair.random().publicKey();
 const wallet = key.publicKey(), dest = recipient.publicKey();
 const hash = "a".repeat(64);
-const claim = { id:"sample01", sender:wallet, destination:dest, contact:"recipient@example.test", amount:"30", asset:"USDC", issuer, status:"waiting", route:"claimable", network:"testnet", createdAt:"2026-12-21T10:00:00Z", expiresAt:"2099-12-31T10:00:00Z", createTx:hash };
-const testRows = [claim,{...claim,id:"sample02",contact:"other@example.test",amount:"5",asset:"XLM",status:"landed",route:"direct",createTx:"b".repeat(64)},{...claim,id:"live001",network:"mainnet",contact:"live-only@example.test",amount:"999"}];
+const claim = { id:"sample01", sender:wallet, destination:dest, contact:"recipient@example.test", amount:"30", asset:"USDC", issuer, status:"waiting", canCancel:true, emailStatus:"failed", route:"claimable", network:"testnet", createdAt:"2026-12-21T10:00:00Z", expiresAt:"2099-12-31T10:00:00Z", createTx:hash };
+const testRows = [claim,{...claim,id:"sample02",contact:"other@example.test",amount:"5",asset:"XLM",status:"landed",canCancel:false,route:"direct",createTx:"b".repeat(64)},{...claim,id:"live001",network:"mainnet",contact:"live-only@example.test",amount:"999"}];
 const errors=[], failures=[], requests=[], submissions=[], widths=[320,360,390,414,768,1024,1280,1440,1920];
 const journals=new Map();
 let databaseReady=true, recordingBlocked=false,broadcasts=0,recipientState="ready";
@@ -25,6 +25,7 @@ await context.addInitScript(({wallet}) => {
   localStorage.setItem("sa-wallet",wallet); localStorage.setItem("sa-wallet-kind","xbull");
   if (!sessionStorage.getItem("qa-mode-initialized")) { localStorage.setItem("sa-mode","test"); sessionStorage.setItem("qa-mode-initialized","1"); }
   sessionStorage.setItem("anyway-owner-token:"+wallet,JSON.stringify({session:true,expiresAt:"2099-01-01"}));
+  Object.defineProperty(navigator,"share",{configurable:true,value:async()=>{}});
   window.xBullSDK={connect:async()=>{},getPublicKey:async()=>wallet,signXDR:(xdr,options)=>window.__qaSign(xdr,options.network)};
 },{wallet});
 const fulfill=async(route,obj,status=200)=>route.fulfill({status,contentType:"application/json",headers:{"access-control-allow-origin":"*"},body:JSON.stringify(obj)});
@@ -47,7 +48,10 @@ async function routeFixture(route) {
     if (path==="/api/sends" && req.method()==="GET") return fulfill(route,{sends:(url.searchParams.has("cursor")?[{...claim,id:"sample03",contact:"third@example.test"}]:testRows).filter(r=>!url.searchParams.has("status")||r.status===url.searchParams.get("status")),issuer,emailConfigured:true,webhooks:[],nextCursor:url.searchParams.has("cursor")?null:"fixture-next"});
     if(path==="/api/check")return fulfill(route,{accountExists:true,hasTrustline:true,route:"direct",usdcBalance:"100",xlmBalance:"100"});
     if (path==="/api/sends" && req.method()==="POST") { submissions.push(body.record); return fulfill(route,{send:{...body.record,emailStatus:omitEmail?"failed":"sent"}}); }
-    if (path==="/api/sends/sample01") return fulfill(route,{send:claim});
+    if (path==="/api/sends/sample01"){
+      if (body.action==="cancel"){const proof=Stellar.TransactionBuilder.fromXDR(body.proofXdr,Stellar.Networks.TESTNET);assert.equal(proof.source,wallet);assert.equal(proof.operations[0].name,"sa-action");return fulfill(route,{send:{...claim,status:"cancelled",canCancel:false}});}
+      return fulfill(route,{send:claim});
+    }
     if (path==="/api/sends/expired01") return fulfill(route,{send:{...claim,id:"expired01",expiresAt:"2000-01-01"}});
     if (path==="/api/receipt/sample01") return fulfill(route,{receipt:{title:"Waiting for recipient",...claim,from:wallet,to:"recipient@example.test",txHash:hash}});
     if (path.startsWith("/api/receipt/")) return fulfill(route,{error:"not found"},404);
@@ -117,24 +121,126 @@ try {
     });
   }
   await page.setViewportSize({width:390,height:844});
-  await check("new wallet defaults live; network confirmation, cancel and persistent practice mode",async()=>{
+  await check("new wallet defaults live; network confirmation, cancel and persistent Test mode",async()=>{
     await page.evaluate(()=>localStorage.removeItem("sa-mode"));
     await open("/wallet/settings");
     await page.getByRole("button",{name:"Advanced",exact:true}).click();
-    await page.getByText("Off · real money",{exact:true}).waitFor();
-    await page.getByRole("button",{name:"Switch to practice",exact:true}).click();
+    await page.getByText("Off",{exact:true}).waitFor();
+    await page.getByRole("button",{name:"Switch to Test mode",exact:true}).click();
     const dialog=page.getByRole("dialog");await dialog.waitFor();
     await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
     assert.equal(await page.evaluate(()=>localStorage.getItem("sa-mode")),null);
-    await page.getByRole("button",{name:"Switch to practice",exact:true}).click();
-    await dialog.getByRole("button",{name:"Switch to practice",exact:true}).click();
+    await page.getByRole("button",{name:"Switch to Test mode",exact:true}).click();
+    await dialog.getByRole("button",{name:"Switch to Test mode",exact:true}).click();
     assert.equal(await page.evaluate(()=>localStorage.getItem("sa-mode")),"test");
-    await page.getByRole("button",{name:"Switch to live",exact:true}).click();
+    await page.getByRole("button",{name:"Switch to Live mode",exact:true}).click();
     await dialog.getByText(/separate/).waitFor();
     await dialog.getByRole("button",{name:"Cancel",exact:true}).click();
     await open("/wallet/settings");
     await page.getByRole("button",{name:"Advanced",exact:true}).click();
-    await page.getByText("On · practice money only",{exact:true}).waitFor();
+    await page.getByText("On · test assets only",{exact:true}).waitFor();
+  });
+  await check("quiet wallet action palette and accessible form focus",async()=>{
+    for(const theme of ["light","dark"]){
+      await page.setViewportSize({width:390,height:844});
+      await open("/wallet/send");
+      await page.evaluate(t=>{localStorage.setItem("anyway-theme",t);document.documentElement.dataset.theme=t;window.dispatchEvent(new Event("anyway-theme"));},theme);
+      const field=page.locator("#send-amount");
+      await field.waitFor({state:"visible"});
+      // CSS theme transitions must finish before comparing computed colors.
+      await page.waitForTimeout(400);
+      const background=await field.evaluate(e=>getComputedStyle(e).backgroundColor);
+      const initialBorder=await field.evaluate(e=>getComputedStyle(e).borderColor);
+      await field.click();
+      await page.waitForTimeout(180);
+      const focused=await field.evaluate(e=>({background:getComputedStyle(e).backgroundColor,border:getComputedStyle(e).borderColor,shadow:getComputedStyle(e).boxShadow,outline:getComputedStyle(e).outlineStyle}));
+      assert.equal(focused.background,background);
+      assert.equal(focused.border,initialBorder,"no extra pointer focus border");
+      assert.equal(focused.outline,"none");assert.equal(focused.shadow,"none");
+      await page.keyboard.press("Shift+Tab");await page.keyboard.press("Tab");
+      assert(await field.evaluate(e=>e===document.activeElement));
+      await page.waitForTimeout(180);
+      const keyboard=await field.evaluate(e=>({border:getComputedStyle(e).borderColor,shadow:getComputedStyle(e).boxShadow}));
+      assert.notEqual(keyboard.border,initialBorder,"keyboard focus must remain visible");
+      assert(keyboard.shadow.includes("inset"),"no outer focus glow");
+      if(theme==="dark"){
+        const contrast=async locator=>locator.evaluate(e=>{
+          const rgb=c=>c.match(/\d+(?:\.\d+)?/g).slice(0,3).map(Number);
+          const lum=c=>rgb(c).map(x=>x/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((n,x,i)=>n+x*[.2126,.7152,.0722][i],0);
+          const cs=getComputedStyle(e),a=lum(cs.color),b=lum(cs.backgroundColor);
+          return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+        });
+        await open("/wallet/settings");
+        const selected=page.getByRole("button",{name:"General",exact:true});await selected.click();
+        assert(await contrast(selected)>=4.5,"selected dark settings tab contrast");
+        assert.equal(await selected.evaluate(e=>getComputedStyle(e).outlineStyle),"none","no click outline");
+        await open("/claim/sample01#fixture-token");
+        const testBadge=page.locator(".claim-top .testnet-tag");await testBadge.waitFor();
+        assert(await contrast(testBadge)>=4.5,"dark claim warning contrast");
+      }
+      await open("/wallet");
+      await page.mouse.move(1,1);
+      await page.waitForTimeout(400);
+      const icons=page.locator(".wallet-actions button>span");
+      assert.equal(await icons.count(),4);
+      const colors=await icons.evaluateAll(nodes=>nodes.map(e=>getComputedStyle(e).backgroundColor));
+      assert(colors.every(color=>color===background),"action icons must share the input surface");
+      await page.locator(".wallet-actions button").first().hover();
+      await page.waitForTimeout(180);
+      assert.notEqual(await icons.first().evaluate(e=>getComputedStyle(e).backgroundColor),background,"subtle hover feedback");
+    }
+    await page.evaluate(()=>{localStorage.setItem("anyway-theme","light");document.documentElement.dataset.theme="light";window.dispatchEvent(new Event("anyway-theme"));});
+  });
+  await check("tablet navigation, unified activity and readable modal actions",async()=>{
+    for(const width of [320,390,768,900,1024,1280]){
+      await page.setViewportSize({width,height:844});
+      await open("/wallet/activity");
+      assert.equal(await page.locator(".wallet-bottom-nav").isVisible(),width<768);
+      assert.equal(await page.locator(".wallet-side").isVisible(),width>=768);
+      const filter=page.getByLabel("Filter",{exact:true});
+      await filter.selectOption("swap");
+      await page.getByText("No activity to show.",{exact:true}).waitFor();
+      await filter.selectOption("all");
+      const row=page.locator(".activity-row").filter({hasText:"recipient@example.test"}).first();
+      await row.waitFor();assert.equal(await row.locator("svg").count(),1);
+      await row.click();
+      const drawer=page.getByRole("dialog",{name:"Transaction details"});
+      await drawer.getByText("Manage transfer",{exact:true}).waitFor();
+      await drawer.getByText("Not delivered",{exact:true}).waitFor();
+      await drawer.getByRole("button",{name:"Cancel and return funds"}).waitFor();
+      await drawer.getByRole("button",{name:"Cancel and return funds"}).click();
+      await drawer.getByRole("button",{name:"Keep transfer"}).click();
+      const share=drawer.getByRole("button",{name:"Share receipt",exact:true});
+      await share.scrollIntoViewIfNeeded();
+      const rect=await share.boundingBox();
+      assert(rect&&rect.width>=100&&rect.height<=100,"receipt action crushed: "+width);
+      const visible=await share.evaluate(e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));});
+      assert(visible,"drawer under navigation: "+width);
+      await drawer.getByRole("button",{name:"Close",exact:true}).click();
+      await drawer.waitFor({state:"detached"});
+      await open("/wallet/settings");
+      await page.getByRole("button",{name:"General",exact:true}).waitFor();
+      await page.getByText("Balance visibility",{exact:true}).waitFor();
+      await open("/wallet/send");
+      const gap=await page.locator(".wallet-panel").evaluate(e=>{const r=e.getBoundingClientRect(),p=e.parentElement.getBoundingClientRect();return Math.abs((r.left-p.left)-(p.right-r.right));});
+      assert(gap<3,"send panel not centered: "+width);
+    }
+    await page.setViewportSize({width:390,height:844});await open("/wallet/activity");
+    await page.locator(".activity-row").filter({hasText:"other@example.test"}).click();
+    assert.equal(await page.getByRole("button",{name:"Cancel and return funds"}).count(),0);
+    await page.getByRole("button",{name:"Close",exact:true}).click();
+    await page.locator(".activity-row").filter({hasText:"recipient@example.test"}).first().click();
+    await page.getByRole("button",{name:"Cancel and return funds"}).click();
+    const before=broadcasts;
+    await page.getByRole("button",{name:"Confirm cancellation"}).click();
+    await page.getByRole("dialog").getByText("Cancelled",{exact:true}).waitFor();
+    assert.equal(broadcasts,before,"sender approval must not broadcast proof");
+    await page.setViewportSize({width:900,height:844});await open("/");
+    await page.getByRole("button",{name:"Open menu",exact:true}).click();
+    const menu=page.locator(".mobile-nav");const m=await menu.boundingBox();
+    assert(m&&m.width<=380&&m.x>400,"tablet menu not anchored");
+    await page.keyboard.press("Escape");await menu.waitFor({state:"detached"});
+    await page.setViewportSize({width:390,height:844});
   });
   await check("unready address blocked before approval; no claim or broadcast",async()=>{
     const count=broadcasts;
@@ -254,6 +360,27 @@ try {
     await page.getByRole("dialog",{name:"API docs menu"}).getByRole("link",{name:"Quickstart"}).click();
     assert.equal(new URL(page.url()).hash,"#quickstart");
   });
+  await check("short-screen overlays stay above wallet and developer navigation",async()=>{
+    await page.setViewportSize({width:390,height:450});
+    await open("/wallet/send");
+    await page.getByRole("button",{name:"How to send",exact:true}).click();
+    const help=page.getByRole("dialog",{name:"How to send"});
+    await help.waitFor();
+    const next=help.getByRole("button",{name:"Next",exact:true});
+    await next.scrollIntoViewIfNeeded();
+    assert(await next.evaluate(e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),"help action obscured");
+    await page.keyboard.press("Escape");
+    await help.waitFor({state:"detached"});
+    await open("/developers");
+    await page.getByRole("button",{name:"Open developer menu"}).click();
+    const menu=page.getByRole("dialog",{name:"Developer menu"});
+    const link=menu.getByRole("link",{name:"API tester",exact:true});
+    await link.scrollIntoViewIfNeeded();
+    assert(await link.evaluate(e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),"developer menu obscured");
+    await page.keyboard.press("Escape");
+    await menu.waitFor({state:"detached"});
+    await page.setViewportSize({width:390,height:844});
+  });
   await check("homepage draft, direct route and no auto-send",async()=>{await open("/");await page.locator("#hero-amount").fill("12");await page.locator("#hero-recipient").fill("friend@example.test");await page.getByRole("button",{name:"Continue",exact:true}).click();await page.waitForURL("**/wallet/send");assert.equal(await page.locator("#send-amount").inputValue(),"12");assert.equal(await page.locator("#send-recipient").inputValue(),"friend@example.test");assert(await page.getByRole("button",{name:"Review transfer"}).isDisabled());});
   await check("mobile popovers, settings, filters and receive geometry",async()=>{
     for(const width of [320,360,390,414,768,1024]){
@@ -289,8 +416,12 @@ try {
       };
       await checkTip("What is a claim window?");
       await open("/wallet/settings");
-      await page.getByRole("button",{name:"Wallet",exact:true}).click();
+      await page.getByRole("button",{name:"General",exact:true}).click();
       const link=page.getByRole("link",{name:"Open developer workspace"});
+      for(const action of [page.getByRole("button",{name:"Hide balance",exact:true}),page.getByRole("button",{name:"Copy",exact:true}),link]){
+        const style=await action.evaluate(e=>({background:getComputedStyle(e).backgroundColor,border:getComputedStyle(e).borderTopWidth,height:e.getBoundingClientRect().height}));
+        assert(style.background!=="rgba(0, 0, 0, 0)"&&parseFloat(style.border)>=1&&style.height>=44,"settings action needs visible affordance");
+      }
       const parent=await link.locator("..").boundingBox(),linkBox=await link.boundingBox();
       assert(parent&&linkBox&&linkBox.x>=parent.x-1&&linkBox.x+linkBox.width<=parent.x+parent.width+1,"settings action clipped");
       await open("/wallet/receive");await page.locator(".receive-detail").first().waitFor();
@@ -322,17 +453,30 @@ try {
       await ap.getByRole("heading",{name:"Import your wallet"}).waitFor();
       await ap.getByRole("button",{name:"Back to sign in"}).click();
       await ap.getByRole("tab",{name:"Create wallet"}).click();
+      const emailField=ap.getByLabel("Email address (optional)");
+      await emailField.waitFor();assert(await emailField.isVisible());
+      assert.equal(await ap.locator("details").count(),0,"backup email must not be collapsed");
+      for(const theme of ["dark","light"]){
+        await ap.evaluate(t=>{localStorage.setItem("anyway-theme",t);document.documentElement.dataset.theme=t;window.dispatchEvent(new Event("anyway-theme"));},theme);
+        const black=ap.locator(".wallet-header-brand .logo-light"),white=ap.locator(".wallet-header-brand .logo-dark");
+        assert.equal(await black.isVisible(),theme==="light");assert.equal(await white.isVisible(),theme==="dark");
+      }
+      await emailField.fill("invalid");await ap.getByRole("button",{name:"Create my wallet"}).click();
+      assert.equal(await ap.evaluate(()=>localStorage.getItem("sa-wallet")),null,"invalid email must not create wallet");
+      await emailField.clear();
       await ap.getByRole("button",{name:"Create my wallet"}).click();
+      await ap.setViewportSize({width:390,height:450});
       await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
       await ap.getByLabel("Wallet PIN again",{exact:true}).fill("135790");
       await ap.getByRole("button",{name:"Set PIN and approve"}).click();
+      await ap.setViewportSize({width:390,height:844});
       await ap.getByText("Recent activity").waitFor();
       await ap.getByRole("button",{name:"Set up backup"}).waitFor();
       await ap.getByRole("button",{name:"Set up backup"}).click();
       await ap.getByText("1. Confirm your email").waitFor();
       await ap.locator(".wallet-bottom-nav").getByRole("button",{name:"Settings",exact:true}).click();
       await ap.getByRole("heading",{name:"Settings",exact:true}).waitFor();
-      await ap.locator(".settings-nav").getByRole("button",{name:"Wallet",exact:true}).click();
+      await ap.locator(".settings-nav").getByRole("button",{name:"General",exact:true}).click();
       await ap.getByRole("button",{name:"Sign out"}).click();
       await ap.getByRole("button",{name:"Open my wallet"}).click();
       await ap.getByText("Recent activity").waitFor();

@@ -25,7 +25,7 @@ export default function TermsPage() {
         {
           title: "Test mode and Live mode",
           paragraphs: [
-            "Test mode uses Stellar testnet and practice assets. Test money has no real-world value and may be reset or become unusable.",
+            "Test mode uses Stellar testnet and test assets. Test money has no real-world value and may be reset or become unusable.",
             "Live mode uses Stellar mainnet and real assets. Check the mode, asset, amount, receiver email or wallet address, and expiry before approving. A confirmed Live transaction usually cannot be reversed by Anyway.",
           ],
         },

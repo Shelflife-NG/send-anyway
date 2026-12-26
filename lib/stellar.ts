@@ -320,7 +320,7 @@ export async function ensureEscrowReady(send: Send, escrow: StellarSdk.Keypair) 
   } catch {
     throw new Error(mainnet
       ? "The live sponsor wallet does not exist on Stellar yet. Fund it with XLM first, then claim again. The money is still waiting safely."
-      : "Practice setup cover is not ready. Try again in a moment.");
+      : "Testnet setup cover is not ready. Try again in a moment.");
   }
   const source = account ? await horizon.loadAccount(escrow.publicKey()) : sponsorAccount;
   const builder = new StellarSdk.TransactionBuilder(source, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })

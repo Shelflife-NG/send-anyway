@@ -8,12 +8,12 @@ export default function manifest(): MetadataRoute.Manifest {
     start_url: "/wallet",
     scope: "/",
     display: "standalone",
-    background_color: "#fdda24",
-    theme_color: "#fdda24",
+    background_color: "#ebd272",
+    theme_color: "#ebd272",
     lang: "en-NG",
     categories: ["finance", "productivity"],
     icons: [
-      { src: "/anyway-logo.png?v=bceef7cc", sizes: "1024x1024", type: "image/png", purpose: "any" },
+      { src: "/anyway-app-icon.png", sizes: "1024x1024", type: "image/png", purpose: "any" },
     ],
   };
 }

@@ -1,6 +1,7 @@
 // Email code + PIN encrypted backup. The server only ever stores this
-// ciphertext. The PIN never leaves the device, so the backup can only be
-// opened by someone who has both the email code and the PIN.
+// ciphertext. Email verification controls retrieval, not offline decryption.
+// A stolen ciphertext can be attacked offline because a six-digit PIN has
+// low entropy. A stronger versioned backup scheme is a launch blocker.
 export type EncryptedBackup = {
   ciphertext: string;
   salt: string;
