@@ -140,6 +140,32 @@ try {
     await page.getByRole("button",{name:"Advanced",exact:true}).click();
     await page.getByText("On · test assets only",{exact:true}).waitFor();
   });
+  await check("quiet wallet action palette and accessible form focus",async()=>{
+    for(const theme of ["light","dark"]){
+      await page.setViewportSize({width:390,height:844});
+      await open("/wallet/send");
+      await page.evaluate(t=>{localStorage.setItem("anyway-theme",t);document.documentElement.dataset.theme=t;window.dispatchEvent(new Event("anyway-theme"));},theme);
+      const field=page.locator("#send-amount");
+      const background=await field.evaluate(e=>getComputedStyle(e).backgroundColor);
+      const initialBorder=await field.evaluate(e=>getComputedStyle(e).borderColor);
+      await field.focus();
+      await page.waitForTimeout(180);
+      const focused=await field.evaluate(e=>({background:getComputedStyle(e).backgroundColor,border:getComputedStyle(e).borderColor,shadow:getComputedStyle(e).boxShadow}));
+      assert.equal(focused.background,background);
+      assert.notEqual(focused.border,initialBorder,"focus must remain visible");
+      assert(focused.shadow==="none"||focused.shadow.includes("inset"),"no outer focus glow");
+      await open("/wallet");
+      await page.mouse.move(1,1);
+      const icons=page.locator(".wallet-actions button>span");
+      assert.equal(await icons.count(),4);
+      const colors=await icons.evaluateAll(nodes=>nodes.map(e=>getComputedStyle(e).backgroundColor));
+      assert(colors.every(color=>color===background),"action icons must share the input surface");
+      await page.locator(".wallet-actions button").first().hover();
+      await page.waitForTimeout(180);
+      assert.notEqual(await icons.first().evaluate(e=>getComputedStyle(e).backgroundColor),background,"subtle hover feedback");
+    }
+    await page.evaluate(()=>{localStorage.setItem("anyway-theme","light");document.documentElement.dataset.theme="light";window.dispatchEvent(new Event("anyway-theme"));});
+  });
   await check("tablet navigation, unified activity and readable modal actions",async()=>{
     for(const width of [320,390,768,900,1024,1280]){
       await page.setViewportSize({width,height:844});

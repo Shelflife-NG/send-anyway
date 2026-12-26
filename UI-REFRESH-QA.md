@@ -71,3 +71,9 @@ The revised branch goes beyond the earlier visual refresh. See the documentation
 - Detail drawer overlays all navigation, scrolls independently, uses readable receipt grid and separates delivery status from transfer status. Conditional sender actions: resend/change email; cancel only where escrow supports it; legacy expiry return for sender only. Direct confirmed transfers are irreversible.
 - Browser regression test covers 320, 390, 768, 900, 1024 and 1280 px, sharing fixture, navigation, cancellation confirmation, activity filter and menu layout. No real transfers in browser fixture suite.
 - No new Neon SQL or Vercel variables are introduced by this UI patch. See SECURITY.md for real-money launch blockers.
+
+
+### Visual refinement — 26 Dec
+- Home Send, Receive, Swap and Claim icon backgrounds share the input surface token in both themes. Brand marks remain unchanged.
+- Muted yellow is reserved for primary actions/marketing, neutral hover states replace border flashes/lift/shadows; form focus uses a single neutral border and keyboard focus remains visible.
+- Browser regression checks compare action/input backgrounds, focused input border, and hover geometry across light/dark.
