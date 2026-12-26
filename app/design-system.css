@@ -1203,3 +1203,20 @@ html[data-theme="dark"] .site-nav .logo-mark .logo-light{display:block}
 html[data-theme="dark"] .site-nav .logo-mark .logo-dark{display:none}
 html[data-theme="dark"] .settings-nav button.on,html[data-theme="dark"] .activity-tabs button.on{color:var(--text)}
 .wallet-settings .settings-group-body>div{border-top:0}
+
+/* No persistent click/tap outline. Keyboard navigation still has a distinct
+   inset indicator; the native high-contrast outline remains in forced colors. */
+html :focus-visible,html .wallet-card:focus-visible,html .drawer .close:focus-visible{outline:none}
+html[data-input="keyboard"] :focus-visible,html[data-input="keyboard"] .wallet-card:focus-visible,html[data-input="keyboard"] .drawer .close:focus-visible{outline:2px solid currentColor;outline-offset:-3px}
+html .input:focus,html select.input:focus,html textarea.input:focus,html[data-theme="dark"] .input:focus,html .plan-select:focus{
+ outline:none;border-color:var(--line);box-shadow:none;background:var(--surface-soft);
+}
+html[data-input="keyboard"] .input:focus-visible,html[data-input="keyboard"] select.input:focus-visible,html[data-input="keyboard"] textarea.input:focus-visible,html[data-input="keyboard"] .plan-select:focus-visible{
+ outline:none;border-color:var(--focus-color);box-shadow:inset 0 0 0 1px var(--focus-color);
+}
+.wc-search:focus-within,.search:focus-within,.dash-search:focus-within{border-color:var(--line);box-shadow:none}
+html[data-input="keyboard"] .wc-search:focus-within,html[data-input="keyboard"] .search:focus-within,html[data-input="keyboard"] .dash-search:focus-within{border-color:var(--focus-color);box-shadow:inset 0 0 0 1px var(--focus-color)}
+@media(forced-colors:active){html :focus-visible,html .input:focus-visible,html[data-theme="dark"] .input:focus-visible{outline:2px solid Highlight;outline-offset:2px}}
+html[data-theme="dark"] .docs-drawer-nav a.on{color:var(--text)}
+html[data-theme="dark"] .flow-status:not(.flow-done):not(.flow-failed):not(.flow-warning) .flow-status-icon{color:var(--text)}
+html[data-theme="dark"] .claim-top .testnet-tag{background:#3a3000;color:#ffd95e}
