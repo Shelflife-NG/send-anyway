@@ -1201,3 +1201,5 @@ html[data-theme="dark"] .logo-mark .logo-dark,.footer .logo-mark .logo-dark{disp
 /* Marketing header stays light yellow even when the wallet is in dark mode. */
 html[data-theme="dark"] .site-nav .logo-mark .logo-light{display:block}
 html[data-theme="dark"] .site-nav .logo-mark .logo-dark{display:none}
+html[data-theme="dark"] .settings-nav button.on,html[data-theme="dark"] .activity-tabs button.on{color:var(--text)}
+.wallet-settings .settings-group-body>div{border-top:0}
