@@ -17,15 +17,26 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
 
   useEffect(() => {
     const network = new URLSearchParams(window.location.search).get("n");
-    fetch(`/api/receipt/${encodeURIComponent(id)}${network ? `?n=${network}` : ""}`, { cache: "no-store" })
-      .then(async (res) => {
-        const data = await res.json().catch(() => ({}));
-        if (res.status === 404) { setState("missing"); return; }
-        if (!res.ok || !data.receipt) throw new Error(data.error || "Receipt unavailable");
-        setReceipt(data.receipt);
-        setState("done");
-      })
-      .catch(() => setState("error"));
+    let active=true, pending=true, inFlight=false;
+    const read=async()=>{
+      if(!active||inFlight||!pending||document.visibilityState==="hidden")return;
+      inFlight=true;
+      try {
+        const res=await fetch(`/api/receipt/${encodeURIComponent(id)}${network ? `?n=${network}` : ""}`,{cache:"no-store"});
+        const data=await res.json().catch(()=>({}));
+        if(!active)return;
+        if(res.status===404){setState("missing");pending=false;return;}
+        if(!res.ok||!data.receipt)throw new Error("Receipt unavailable");
+        setReceipt(data.receipt);setState("done");
+        pending=["waiting","unverified"].includes(data.receipt.status);
+      }catch{if(active){setReceipt(null);setState("error");}}
+      finally{inFlight=false;}
+    };
+    void read();
+    const timer=setInterval(read,15000);
+    document.addEventListener("visibilitychange",read);
+    window.addEventListener("focus",read);
+    return()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",read);window.removeEventListener("focus",read);};
   }, [id]);
 
   const live = receipt?.network === "mainnet";
@@ -64,6 +75,8 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
             <dl className="kv receipt-kv">
               {receipt.from && <><dt>From</dt><dd className="mono">{receipt.from}</dd></>}
               {receipt.to && <><dt>To</dt><dd>{receipt.to}</dd></>}
+              {receipt.receivingWallet && <><dt>Receiving wallet</dt><dd className="mono" style={{overflowWrap:"anywhere",minWidth:0}}>{receipt.receivingWallet}</dd></>}
+              {receipt.checkedAt && <><dt>Status checked</dt><dd className="num">{new Date(receipt.checkedAt).toLocaleString(undefined,{day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}</dd></>}
               {when && <><dt>Date</dt><dd className="num">{when}</dd></>}
               {receipt.expiresAt && <><dt>Claim before</dt><dd className="num">{new Date(receipt.expiresAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</dd></>}
               <dt>Network</dt><dd>{live ? "Stellar · Live" : "Stellar · Test"}</dd>

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { findSend, horizonFor, verifyReceiptStatus } from "@/lib/stellar";
+import { rateLimited,clientKey } from "@/lib/rate-limit";
 import { maskContact } from "@/lib/vault";
 import { getActivityByTx } from "@/lib/activity";
 
@@ -8,6 +9,7 @@ import { getActivityByTx } from "@/lib/activity";
 // Send and claim receipts use the send id. Swap receipts use tx-<hash>,
 // with ?n=mainnet when it was live money.
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  if(await rateLimited(clientKey(req,"receipt"),60))return NextResponse.json({error:"Too many receipt checks. Try again shortly."},{status:429});
   const { id } = await ctx.params;
 
   if (id.startsWith("tx-")) {
@@ -64,6 +66,8 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       network: send.network === "mainnet" ? "mainnet" : "testnet",
       from: maskContact(send.sender || ""),
       to: maskContact(send.contact || send.destination || ""),
+      receivingWallet: status==="claimed" || status==="landed" ? send.destination : "",
+      checkedAt: new Date().toISOString(),
       createdAt: send.createdAt,
       expiresAt: send.status === "waiting" ? send.expiresAt : "",
       txHash: status==="claimed"||status==="returned"?send.claimTx||"":send.createTx||"",
