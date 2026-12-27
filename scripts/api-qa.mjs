@@ -90,6 +90,18 @@ try {
    assert.equal((await req("/api/transfer-intents",{action:"prepare",payload:{record:{...waiting,network:"mainnet"}}})).status,403);
    assert.equal((await req("/api/sponsor",{action:"submit-sponsored",network:"mainnet"})).status,403);
  });
+ await check("server-owned testnet email escrow binds recipient and signed payment",async()=>{
+   const r={...rows[0],id:"escrow-qa",route:"claimable",status:"waiting",contact:"recipient@example.test",expiresAt:new Date(Date.now()+86400000).toISOString()};
+   assert.equal((await req("/api/transfer-intents",{action:"escrow-prepare",...r,network:"mainnet"})).status,403);
+   const res=await req("/api/transfer-intents",{action:"escrow-prepare",...r});assert.equal(res.status,200,JSON.stringify(res.data));
+   assert.deepEqual(Object.keys(res.data).sort(),["destination","ticket"]);r.destination=res.data.destination;
+   const before=Stellar.Claimant.predicateBeforeAbsoluteTime(String(Math.floor(Date.parse(r.expiresAt)/1000)));
+   const tx=new Stellar.TransactionBuilder(new Stellar.Account(wallet,"102"),{fee:Stellar.BASE_FEE,networkPassphrase:Stellar.Networks.TESTNET}).addOperation(Stellar.Operation.createClaimableBalance({asset:new Stellar.Asset("USDC",issuer.publicKey()),amount:r.amount,claimants:[new Stellar.Claimant(r.destination,before),new Stellar.Claimant(wallet,Stellar.Claimant.predicateNot(before))]})).setTimeout(180).build();tx.sign(sender);
+   const payload={record:r,claimToken:randomBytes(32).toString("base64url"),escrowTicket:res.data.ticket};
+   const intent={action:"prepare",signedXdr:tx.toXDR(),capability:randomBytes(32).toString("base64url"),payload};
+   for(const bad of [{...payload,record:{...r,contact:"attacker@example.test"}},{...payload,escrowTicket:"invalid"},{...payload,escrowSecret:sender.secret()}])assert.equal((await req("/api/transfer-intents",{...intent,payload:bad})).status,503);
+   assert.equal((await req("/api/transfer-intents",intent)).status,200);
+ });
  await check("logout clears cookie",async()=>{const r=await req("/api/owner-session",null,{},"DELETE");assert.match(r.headers.get("set-cookie"),/Max-Age=0/i);});
  console.log(JSON.stringify({passed:checks.length,checks},null,2));
 } catch(e){console.error(e.message);console.error(log.slice(-2500));process.exitCode=1;}finally{if(child){child.kill();await new Promise(r=>child.once("exit",r));}await new Promise(r=>horizon.close(r));await rm(dir,{recursive:true,force:true});}

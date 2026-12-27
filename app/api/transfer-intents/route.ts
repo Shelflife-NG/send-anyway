@@ -1,3 +1,4 @@
+import { reserveEmailEscrow } from "@/lib/email-escrow";
 import { liveEmailBlocked } from "@/lib/fraud-policy.mjs";
 import { NextRequest, NextResponse } from "next/server";
 import { prepareJournal, journalEntry, journalPayload, markJournal, confirmedNotSubmitted } from "@/lib/transfer-journal";
@@ -12,6 +13,11 @@ export async function POST(req:NextRequest){
   const body=await req.json().catch(()=>({}));
   try{
     if(await rateLimited(clientKey(req,"transfer-intents"),60))return NextResponse.json({error:"Too many requests. Try again shortly."},{status:429});
+    if(body.action==="escrow-prepare"){
+      if(body.network!=="testnet")return NextResponse.json({error:"Live email transfers are disabled."},{status:403});
+      try{return NextResponse.json(reserveEmailEscrow(body));}
+      catch{return NextResponse.json({error:"Could not reserve a claim wallet. No payment was sent."},{status:400});}
+    }
     if(body.action==="prepare"){
       const record=body.payload?.record;
       if(liveEmailBlocked(record?.network,record?.contact)||record?.network==="mainnet"&&record?.route==="claimable")return NextResponse.json({error:"Live claimable transfers are disabled for new sends. Send directly to a wallet address."},{status:403});

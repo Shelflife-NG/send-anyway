@@ -106,21 +106,21 @@ function SendInner() {
   async function walletSend() {
     if (!review || review.key !== draftKey || busy || pendingRecord || !modeReady || currentMode() !== mode) return;
     if (Date.now() - review.preparedAt > 120000) { setReview(null); setStage("failed"); setStageMessage("Review expired. Review the transfer again."); return; }
-    const { passphrase, horizon, issuer, destination, claimKeys, ready, sponsorCover, expiresAt, tx, amount: sendAmount } = review;
+    const { passphrase, horizon, issuer, destination, id, escrowTicket, ready, sponsorCover, expiresAt, tx, amount: sendAmount } = review;
     let submitted = false;
     setBusy("send"); setError(""); setStage("opening"); setStageMessage("Approve the reviewed transfer.");
     try {
       const signedXdr = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve ${amount} ${asset} in ${displayName}.` : next === "approved" ? "Approved. Sending now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
       setStage("sending"); setStageMessage("Your approval is in. Sending on Stellar.");
       const send = {
-        id: crypto.randomUUID().replace(/-/g,"").slice(0,24), amount: sendAmount, asset: asset === "XLM" ? "XLM" : "USDC",
+        id, amount: sendAmount, asset: asset === "XLM" ? "XLM" : "USDC",
         issuer: asset === "XLM" ? "native" : issuer, destination, contact:review.contact, note,
         route: ready ? "direct" : "claimable", status: ready ? "landed" : "waiting",
         createdAt: new Date().toISOString(), expiresAt: expiresAt.toISOString(), createTx: "",
         network: live ? "mainnet" : "testnet", sender: wallet,
       };
-      const claimToken = claimKeys ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : "";
-      const payload={record:send,escrowSecret:claimKeys?.secret(),claimToken};
+      const claimToken = escrowTicket ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : "";
+      const payload={record:send,escrowTicket,claimToken};
       const journal=await journalTransfer(signedXdr,payload);
       setPendingRecord(journal);
       let result: any;

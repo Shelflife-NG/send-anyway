@@ -25,8 +25,17 @@ export async function prepareTransfer(input: TransferInput) {
   const issuer = asset === "XLM" ? "native" : live ? CIRCLE_USDC_ISSUER : (await fetch("/api/sends?issuerOnly=1").then(r => r.json())).issuer;
   const assetObj = asset === "XLM" ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", issuer);
   const isAddress = !contact.includes("@");
-  const claimKeys = isAddress ? null : StellarSdk.Keypair.random();
-  const destination = isAddress ? contact : claimKeys!.publicKey();
+  const id = crypto.randomUUID().replace(/-/g,"").slice(0,24);
+  const expiresAt = new Date(Date.now() + Number(expiry) * 60000);
+  let escrowTicket: string | undefined;
+  let destination = contact;
+  if (!isAddress) {
+    const response = await fetch("/api/transfer-intents", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"escrow-prepare",id,network,sender:wallet,contact,asset,amount,expiresAt:expiresAt.toISOString()})});
+    const reservation = await response.json().catch(()=>({}));
+    if (!response.ok || !StellarSdk.StrKey.isValidEd25519PublicKey(reservation.destination) || typeof reservation.ticket!=="string") throw new Error(reservation.error || "Could not prepare the payment. No money was sent.");
+    destination = reservation.destination;
+    escrowTicket = reservation.ticket;
+  }
   const ready = isAddress;
   let activatesAccount = false;
   if (isAddress) {
@@ -66,7 +75,6 @@ export async function prepareTransfer(input: TransferInput) {
   const lockedReserve = !ready && !sponsorCover ? 1 : 0;
   const xlmNeeded = (asset === "XLM" ? Number(amount) : 0) + lockedReserve + (sponsorCover ? 0 : 0.01);
   if (nativeBalance - reserve + 1e-9 < xlmNeeded) throw new Error("Not enough spendable XLM for the amount, network fee or waiting-transfer reserve.");
-  const expiresAt = new Date(Date.now() + Number(expiry) * 60000);
   const expirySeconds = String(Math.floor(expiresAt.getTime() / 1000));
   const builder = new StellarSdk.TransactionBuilder(source, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase });
   if (activatesAccount) builder.addOperation(StellarSdk.Operation.createAccount({destination,startingBalance:amount}));
@@ -83,6 +91,6 @@ export async function prepareTransfer(input: TransferInput) {
     if (sponsorCover) builder.addOperation(StellarSdk.Operation.endSponsoringFutureReserves({ source: wallet }));
   }
   const tx = builder.setTimeout(900).build();
-  return { key: transferKey(input), amount, contact, asset, wallet, mode, live, network, passphrase, horizon, issuer, destination, claimKeys, ready, activatesAccount, sponsorCover, expiresAt, lockedReserve, tx, preparedAt: Date.now() };
+  return { key: transferKey(input), amount, contact, asset, wallet, mode, live, network, passphrase, horizon, issuer, destination, id, escrowTicket, ready, activatesAccount, sponsorCover, expiresAt, lockedReserve, tx, preparedAt: Date.now() };
 }
 export type PreparedTransfer = Awaited<ReturnType<typeof prepareTransfer>>;

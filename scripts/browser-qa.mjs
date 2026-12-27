@@ -1,7 +1,7 @@
 // Runs against a local production build ONLY. All API/Horizon requests are
 // intercepted; generated keys and OTP are test fixtures, never real money.
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import * as Stellar from "@stellar/stellar-sdk";
 const base = process.env.QA_BASE_URL || "http://127.0.0.1:3211";
@@ -39,7 +39,8 @@ async function routeFixture(route) {
     if(path==="/api/health")return fulfill(route,{status:databaseReady?"ok":"migration-required"},databaseReady?200:503);
     if(path==="/api/address-claims")return fulfill(route,{claims:[]});
     if(path==="/api/transfer-intents"){
-      if(body.action==="prepare"){journals.set(body.payload.record.id,body.payload);return fulfill(route,{id:body.payload.record.id,hash});}
+      if(body.action==="escrow-prepare"){assert.equal(body.network,"testnet");return fulfill(route,{destination:dest,ticket:"opaque-test-ticket"});}
+      if(body.action==="prepare"){if(body.payload.record.route==="claimable"){assert.equal(body.payload.escrowTicket,"opaque-test-ticket");assert(!body.payload.escrowSecret);}journals.set(body.payload.record.id,body.payload);return fulfill(route,{id:body.payload.record.id,hash});}
       if(recordingBlocked)return fulfill(route,{pending:true},202);
       const payload=journals.get(body.id);if(!payload)return fulfill(route,{error:"not found"},404);
       const send={...payload.record,createTx:hash,emailStatus:omitEmail?"failed":"sent"};submissions.push(send);
@@ -477,17 +478,12 @@ try {
       await ap.getByRole("heading",{name:"Import your wallet"}).waitFor();
       await ap.getByRole("button",{name:"Back to sign in"}).click();
       await ap.getByRole("tab",{name:"Create wallet"}).click();
-      const emailField=ap.getByLabel("Email address (optional)");
-      await emailField.waitFor();assert(await emailField.isVisible());
-      assert.equal(await ap.locator("details").count(),0,"backup email must not be collapsed");
+      assert.equal(await ap.getByLabel("Email address (optional)").count(),0);
       for(const theme of ["dark","light"]){
         await ap.evaluate(t=>{localStorage.setItem("anyway-theme",t);document.documentElement.dataset.theme=t;window.dispatchEvent(new Event("anyway-theme"));},theme);
         const black=ap.locator(".wallet-header-brand .logo-light"),white=ap.locator(".wallet-header-brand .logo-dark");
         assert.equal(await black.isVisible(),theme==="light");assert.equal(await white.isVisible(),theme==="dark");
       }
-      await emailField.fill("invalid");await ap.getByRole("button",{name:"Create my wallet"}).click();
-      assert.equal(await ap.evaluate(()=>localStorage.getItem("sa-wallet")),null,"invalid email must not create wallet");
-      await emailField.clear();
       await ap.getByRole("button",{name:"Create my wallet"}).click();
       await ap.setViewportSize({width:390,height:450});
       await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
@@ -542,6 +538,33 @@ try {
 
       await ap.getByRole("button",{name:"Set up backup"}).waitFor();
       await ap.getByRole("button",{name:"Set up backup"}).click();
+      await ap.getByRole("button",{name:"Download encrypted backup",exact:true}).click();
+      await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
+      await ap.getByRole("button",{name:"Approve",exact:true}).click();
+      const fileDialog=ap.getByRole("dialog",{name:"Save your recovery code"});
+      const fileCode=await fileDialog.locator(".recovery-code").innerText();
+      await fileDialog.getByRole("checkbox").check();
+      const download=ap.waitForEvent("download");
+      await fileDialog.getByRole("button",{name:"Save backup",exact:true}).click();
+      const backupDownload=await download;
+      const backupPath=await backupDownload.path();
+      const file=JSON.parse(await readFile(backupPath,"utf8"));
+      assert.equal(file.format,"anyway-encrypted-wallet-v2");assert.equal(file.publicKey,previousAddress);
+      assert(file.backup.ciphertext.startsWith("v2:"));assert(!JSON.stringify(file).includes(fileCode));
+      const offline=await browser.newContext({viewport:{width:390,height:844}});
+      try {
+        await offline.addInitScript(()=>Object.defineProperty(window,"PublicKeyCredential",{value:undefined,configurable:true}));
+        await offline.route("**/*",routeFixture);
+        const op=await offline.newPage();op.setDefaultTimeout(15000);
+        await op.goto(base+"/wallet");await op.getByRole("button",{name:"Use backup key"}).click();
+        await op.getByLabel("Encrypted backup file").setInputFiles(backupPath);
+        await op.getByRole("button",{name:"Import wallet"}).click();
+        const restoreDialog=op.getByRole("dialog",{name:"Restore wallet"});
+        await restoreDialog.locator("input").fill(fileCode);
+        await restoreDialog.getByRole("button",{name:"Restore wallet"}).click();
+        await op.getByText("Recent activity").waitFor();
+        assert.equal(await op.evaluate(()=>localStorage.getItem("sa-wallet")),previousAddress);
+      }finally{await offline.close();}
       await ap.getByText("1. Confirm your email").waitFor();
       await ap.getByPlaceholder("you@example.com").fill("recovery@example.test");
       await ap.getByRole("button",{name:"Email me a code",exact:true}).click();
