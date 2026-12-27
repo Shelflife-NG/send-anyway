@@ -564,7 +564,7 @@ try {
       await ap.locator(".wallet-bottom-nav").getByRole("button",{name:"Home",exact:true}).click();
       await ap.getByRole("button",{name:"Set up backup"}).waitFor();
       await ap.getByRole("button",{name:"Set up backup"}).click();
-      await ap.getByText("1. Confirm your email").waitFor();
+      await ap.getByText("Confirm your email",{exact:true}).waitFor();
       await ap.getByPlaceholder("you@example.com").fill("recovery@example.test");
       await ap.getByRole("button",{name:"Email me a code",exact:true}).click();
       await ap.getByPlaceholder("6-digit code").fill("135790");
