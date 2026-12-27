@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import { Archivo, Bricolage_Grotesque } from "next/font/google";
 import { siteUrl, siteName, siteDescription } from "./seo";
 import "./globals.css";
@@ -83,12 +84,13 @@ const structuredData = {
   ],
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const nonce=(await headers()).get("x-nonce")??undefined;
   return (
     <html lang="en-NG" className={`${body.variable} ${display.variable}`} suppressHydrationWarning>
       <body>
-        <script dangerouslySetInnerHTML={{ __html: `(function(){try{var c=localStorage.getItem("anyway-theme")||"system";var d=c==="dark"||(c==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";document.documentElement.dataset.themeChoice=c;document.documentElement.style.colorScheme=d?"dark":"light";document.addEventListener("pointerdown",function(){document.documentElement.dataset.input="pointer";},true);document.addEventListener("keydown",function(e){if(e.key==="Tab"||e.key.startsWith("Arrow"))document.documentElement.dataset.input="keyboard";},true);}catch(e){}})();` }} />
-        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: `(function(){try{var c=localStorage.getItem("anyway-theme")||"system";var d=c==="dark"||(c==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";document.documentElement.dataset.themeChoice=c;document.documentElement.style.colorScheme=d?"dark":"light";document.addEventListener("pointerdown",function(){document.documentElement.dataset.input="pointer";},true);document.addEventListener("keydown",function(e){if(e.key==="Tab"||e.key.startsWith("Arrow"))document.documentElement.dataset.input="keyboard";},true);}catch(e){}})();` }} />
+        <script nonce={nonce} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
         <ToastProvider>{children}</ToastProvider>
       </body>
     </html>

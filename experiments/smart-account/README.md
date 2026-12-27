@@ -7,3 +7,7 @@ Run `npm ci && npm run dev` in this directory. On localhost, click Create, regis
 Before any production integration: deterministic deployer plus independently controlled, allowlisted relayer; client-side passkey recovery with independently reviewed multisigner policy, actual lost-device recovery, authenticated email backup; audited SAC USDC interoperability and spend limits; budget/abuse review; independent security review and physical WebAuthn tests. This pilot currently exercises native Testnet XLM only. Never use a shared public SDK deployer as a fee source.
 
 References: https://www.npmjs.com/package/smart-account-kit and https://github.com/stellar/smart-account-kit/blob/main/docs/deployments-protocol-27-2026-07-09.md
+
+
+## Second passkey and recovery
+Open the localhost URL (not 127.0.0.1, which is not a valid WebAuthn RP ID). Add a second passkey using another authenticator, approve the on-chain signer registration with the original passkey, then independently authenticate with the recovery passkey. Download the public metadata file and keep it separate from the primary device. A fresh browser can import it and must prove possession of the recovery passkey; the file contains no private key and is not an alternative to that passkey. The SDK validates immutable account birth, current WASM and exact live signer. This supports fresh-browser recovery without the original passkey or fee payer. It does not yet provide email-only recovery or a recovery path when both passkeys are lost. No production account is changed.

@@ -98,6 +98,17 @@ const routes=["/","/pricing","/docs","/blog","/blog/cash-out","/blog/network-fee
 let examined=0;
 try {
   if (!process.env.QA_AUTH_ONLY) {
+  await check("production CSP enforces nonce-based script execution",async()=>{
+    const first=await page.goto(base+"/wallet",{waitUntil:"domcontentloaded"});
+    const csp=first?.headers()["content-security-policy"]||"";
+    const scripts=csp.split("; ").find(x=>x.startsWith("script-src "))||"";
+    assert.match(scripts,/'nonce-[A-Za-z0-9+/]{32}'/);assert(!scripts.includes("unsafe-inline"));assert(!scripts.includes("unsafe-eval"));
+    await page.evaluate(()=>{const script=document.createElement("script");script.textContent="window.__qaInjectedScript=true";document.body.appendChild(script);script.remove();});
+    assert.equal(await page.evaluate(()=>Boolean(window.__qaInjectedScript)),false,"unnonced script must not execute");
+    const second=await page.goto(base+"/wallet",{waitUntil:"domcontentloaded"});
+    assert.notEqual(second?.headers()["content-security-policy"],csp,"nonce must change with each full render");
+    await page.getByRole("heading",{name:"Assets",exact:true}).waitFor();
+  });
   await check("blog navigation and contextual cash-out links",async()=>{
     await open("/blog");await page.getByRole("heading",{name:"Blog",exact:true}).waitFor();
     await page.getByRole("link",{name:/How to turn USDC or XLM into cash/}).click();

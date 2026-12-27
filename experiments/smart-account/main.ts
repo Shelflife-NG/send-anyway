@@ -1,4 +1,4 @@
-import { SmartAccountKit, IndexedDBStorage } from "smart-account-kit";
+import { SmartAccountKit, IndexedDBStorage, type StoredCredential } from "smart-account-kit";
 import { Asset, Keypair, Networks, Horizon, StrKey } from "@stellar/stellar-sdk";
 
 // Development-only separate origin. Never accept a production RPC, network,
@@ -8,6 +8,11 @@ const rpcUrl = "https://soroban-testnet.stellar.org";
 const accountWasmHash = "c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1";
 const webauthnVerifierAddress = "CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F";
 const nativeToken = Asset.native().contractId(testnet);
+import {parseRecovery,serializeRecovery} from "./recovery.mjs";
+const storage=new IndexedDBStorage();
+let verifiedRecovery:StoredCredential|null=null;
+const validContract=(address:string)=>StrKey.isValidContract(address);
+
 const button=(id:string)=>document.getElementById(id) as HTMLButtonElement;
 const status=(message:string)=>{document.getElementById("status")!.textContent=message;};
 let kit:SmartAccountKit|null=null, connected="", running=false;
@@ -54,20 +59,20 @@ async function feePayer(){
   }finally{db.close();}
 }
 async function instance(){
-  if(!["127.0.0.1","localhost"].includes(location.hostname))throw Error("This pilot only runs on localhost.");
+  if(location.hostname!=="localhost")throw Error("Open http://localhost, not the numeric IP, for WebAuthn.");
   if(!window.PublicKeyCredential)throw Error("This browser does not support passkeys.");
   if(kit)return kit;
   payer=await feePayer();
   kit=new SmartAccountKit({rpcUrl,networkPassphrase:testnet,accountWasmHash,webauthnVerifierAddress,
     acceptedWasmHashes:[accountWasmHash],acceptedBirthWasmHashes:[accountWasmHash],
-    storage:new IndexedDBStorage(),deployerSecret:payer.secret(),indexerUrl:false,rpName:"Anyway Testnet pilot",
+    storage,deployerSecret:payer.secret(),indexerUrl:false,rpName:"Anyway Testnet pilot",
     signatureExpirationLedgers:120,timeoutInSeconds:60});
   return kit;
 }
 function render(){
   document.getElementById("account")!.textContent=connected;
-  button("create").disabled=running||!!connected;button("connect").disabled=running||!!connected;
-  for(const id of ["fund","transfer","disconnect"])button(id).disabled=running||!connected;
+  button("export-recovery").disabled=running||!verifiedRecovery;button("restore-recovery").disabled=running||!!connected;button("create").disabled=running||!!connected;button("connect").disabled=running||!!connected;
+  for(const id of ["fund","transfer","disconnect","enroll-recovery"])button(id).disabled=running||!connected;
 }
 async function run(operation:()=>Promise<void>){
   if(running)return;running=true;render();
@@ -82,7 +87,7 @@ button("create").onclick=()=>void run(async()=>{
   connected=result.contractId;status("Testnet deployment confirmed. "+result.submitResult.hash);
 });
 button("connect").onclick=()=>void run(async()=>{
-  const client=await instance();const result=await client.connectWallet({prompt:true});
+  const client=await instance();const result=await client.connectWallet({prompt:true,fresh:true});
   if(!result)throw Error("No matching pilot passkey/account found.");
   connected=result.contractId;status("Passkey verified. Reconnected to the Testnet account.");
 });
@@ -95,8 +100,52 @@ button("transfer").onclick=()=>void run(async()=>{
   const recipient=(document.getElementById("recipient") as HTMLInputElement).value.trim();
   if(!StrKey.isValidEd25519PublicKey(recipient)&&!StrKey.isValidContract(recipient))throw Error("Enter a valid Testnet recipient.");
   const result=await (await instance()).transfer(nativeToken,recipient,0.1);
-  if(!result.success)throw Error("Testnet transaction did not confirm.");
+  if(!result.success)throw Error("Testnet transaction did not confirm: "+(result.error?.message||"Unknown error").slice(0,250));
   status("Passkey-authorized Testnet transfer confirmed. "+result.hash);
 });
-button("disconnect").onclick=()=>void run(async()=>{await kit?.disconnect();connected="";status("Disconnected. Reconnect with the same pilot passkey.");});
+button("enroll-recovery").onclick=()=>void run(async()=>{
+  const client=await instance();
+  const original=client.credentialId;
+  if(!original)throw Error("Reconnect with your original passkey first.");
+  status("Create a separate recovery passkey on another device or authenticator. Then approve adding it with the original passkey.");
+  const account=connected;
+  const added=await client.signers.addPasskey(0,"Anyway Testnet pilot","Recovery passkey",{nickname:"Recovery passkey"});
+  if(added.credentialId===original)throw Error("Choose a different authenticator.");
+  const result=await client.signAndSubmitAdmin(added.transaction,{credentialId:original});
+  if(!result.success)throw Error("Recovery signer addition did not confirm. Check the ledger before retrying.");
+  // Explicitly verify fresh user verification, immutable deployment and the
+  // exact live recovery signer before permitting a metadata download.
+  await client.disconnect();
+  const restored=await client.connectWallet({contractId:account,credentialId:added.credentialId,fresh:true});
+  if(!restored||restored.contractId!==account||restored.credentialId!==added.credentialId)throw Error("Recovery passkey verification failed.");
+  connected=account;
+  const record=await storage.get(added.credentialId);
+  if(!record)throw Error("Recovery metadata not saved.");
+  serializeRecovery(record,accountWasmHash,validContract);
+  verifiedRecovery=record;
+  status("Recovery signer confirmed on-chain and independently verified. Download its recovery file. The file alone cannot authorize payments. "+result.hash);
+});
+button("export-recovery").onclick=()=>void run(async()=>{
+  if(!verifiedRecovery)throw Error("Verify your recovery passkey first.");
+  const blob=new Blob([serializeRecovery(verifiedRecovery,accountWasmHash,validContract)],{type:"application/json"});
+  const url=URL.createObjectURL(blob), a=document.createElement("a");
+  a.href=url;a.download="anyway-smart-account-recovery-testnet.json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  status("Recovery metadata downloaded. Keep this file with your recovery passkey; it contains no secret.");
+});
+button("restore-recovery").onclick=()=>void run(async()=>{
+  const file=(document.getElementById("recovery-file") as HTMLInputElement).files?.[0];
+  if(!file||file.size>8192)throw Error("Choose a valid Testnet recovery file.");
+  const record=parseRecovery(await file.text(),accountWasmHash,validContract) as StoredCredential;
+  const client=await instance();
+  if(await storage.get(record.credentialId))throw Error("This recovery credential already exists in this browser. Reconnect instead.");
+  await storage.save(record);
+  try{
+    const restored=await client.connectWallet({contractId:record.contractId,credentialId:record.credentialId,fresh:true});
+    if(!restored||restored.contractId!==record.contractId||restored.credentialId!==record.credentialId)throw Error("Recovery verification failed.");
+    connected=record.contractId;verifiedRecovery=await storage.get(record.credentialId)??null;
+    status("Recovered the original Testnet account. Confirm the address, then sign a transfer with the recovery passkey.");
+  }catch(error){await storage.delete(record.credentialId);await client.disconnect();throw error;}
+});
+button("disconnect").onclick=()=>void run(async()=>{await kit?.disconnect();connected="";verifiedRecovery=null;status("Disconnected. Reconnect with the same pilot passkey.");});
 render();
+
