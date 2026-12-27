@@ -34,7 +34,7 @@ export default function TermsPage() {
           items: [
             "You control your wallet. Anyway does not receive your plain wallet private key and cannot recover a lost private key, PIN, passkey, device, or external wallet for you.",
             "Keep your backup key offline and private. Anyone with the private key can take the money. Anyway will never ask for your private key, PIN, claim link, or one-time code.",
-            "Email sign-in and encrypted backup help you restore a browser wallet only where the encrypted backup exists and you still know the PIN. Email access alone does not move money and does not replace a backup.",
+            "Email sign-in and encrypted backup help you restore a browser wallet only where the encrypted backup exists and you still have the recovery code (or legacy backup PIN). Email access alone does not move money and does not replace a backup.",
             "You are responsible for activity approved from your wallet or device, including activity by someone who gets your unlocked device, PIN, passkey, backup key, or external wallet approval.",
           ],
         },
@@ -42,7 +42,7 @@ export default function TermsPage() {
           title: "Sending and claiming",
           paragraphs: [
             "If the receiver is ready, money may land directly in their wallet. If they are not ready, Anyway may place the money behind a private claim link for the expiry the sender chose: 48 hours, 7 days, or 30 days. The receiver may need to confirm the email with a one-time code, then create a wallet, connect an existing wallet, or provide a wallet address.",
-            "Before claim, the sender may be able to fix the receiver email, create a fresh claim link, or cancel and take the money back. Creating a fresh link kills the old link. If nobody claims before expiry, the money becomes returnable to the sender under the Stellar claim rules. Return may require a later transaction and network fee.",
+            "A waiting email transfer is not a completed payment. The recipient cannot be changed and the sender cannot cancel early through Anyway. Resending a link to the original email invalidates the previous link. If nobody claims before expiry, the money becomes returnable to the sender under the Stellar claim rules. Return may require a later transaction and network fee.",
             "Check receiver details carefully. Sending to the wrong email, wrong wallet address, wrong asset, or wrong network can cause permanent loss. A claim link is private. If you share it, the person who receives it may claim the money.",
             "Email delivery is not guaranteed. Messages can be delayed, filtered, rejected, or sent to an inbox you do not control. Where Anyway shows a copy or share option, you are responsible for sending the claim link safely yourself.",
           ],

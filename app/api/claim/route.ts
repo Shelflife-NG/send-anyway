@@ -1,3 +1,4 @@
+import { requiresEmailGrant } from "@/lib/fraud-policy.mjs";
 import { acquireSendLock } from "@/lib/send-lock";
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
@@ -5,7 +6,7 @@ import { vaultSecret } from "@/lib/server-secret";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import {
   findSend as readSend, saveStore, fireWebhook, horizonFor,
-  releaseEscrow, plainStellarError,
+  releaseEscrow, plainStellarError, verifyTxOnChain,
 } from "@/lib/stellar";
 import { decryptSecret, hashValue, safeEqual } from "@/lib/vault";
 import { emailCredsFor, sendOtpEmail, cancelReminder } from "@/lib/email";
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest) {
   const { store, send, error } = await findSend(String(body.id || ""), String(body.token || ""));
   if (!send) return NextResponse.json({ error }, { status: 400 });
   if (send.status !== "waiting") return NextResponse.json({ error: `Already ${send.status}.` }, { status: 400 });
-  if(Date.now()>=Date.parse(send.expiresAt))return NextResponse.json({error:"The claim window expired."},{status:400});
+  if(!Number.isFinite(Date.parse(send.expiresAt))||Date.now()>=Date.parse(send.expiresAt)&&!(body.action==="execute"&&send.claimTx))return NextResponse.json({error:"The claim window expired."},{status:400});
   const creds = await emailCredsFor(send);
 
   if (body.action === "otp-send") {
@@ -47,8 +48,8 @@ export async function POST(req: NextRequest) {
     if (!creds) {
       return NextResponse.json({
         error: send.viaApi
-          ? "Email is not switched on for this app yet. The sender app needs to finish email setup in Anyway Send settings. Until then the private link is the proof."
-          : "Email is not switched on yet, so codes cannot send. Until then the private link is the proof.",
+          ? "Email is not switched on for this app yet. The sender app needs to finish email setup in Anyway Send settings. A claim requires email verification."
+          : "Email is not switched on yet, so codes cannot send. A claim requires email verification.",
         emailConfigured: false,
       }, { status: 501 });
     }
@@ -94,12 +95,13 @@ export async function POST(req: NextRequest) {
 
   if (body.action === "execute") {
     const destination = String(body.destination || "");
-    if (!/^G[A-Z2-7]{55}$/.test(destination)) {
+    if (!StellarSdk.StrKey.isValidEd25519PublicKey(destination)) {
       return NextResponse.json({ error: "Choose a valid wallet first." }, { status: 400 });
     }
-    if (creds && String(send.contact).includes("@") && (!send.otpVerifiedAt||!send.otpHash||Date.now()>=Date.parse(send.otpExpiresAt)||!safeEqual(hashValue("claim-grant:"+String(body.grant||"")),send.otpHash))) {
+    if (requiresEmailGrant(send) && (!send.otpVerifiedAt||!send.otpHash||!Number.isFinite(Date.parse(send.otpExpiresAt))||Date.now()>=Date.parse(send.otpExpiresAt)||!safeEqual(hashValue("claim-grant:"+String(body.grant||"")),send.otpHash))) {
       return NextResponse.json({ error: "Confirm your email with the code first, then claim." }, { status: 403 });
     }
+    if (destination === send.destination) return NextResponse.json({error:"Choose your own receiving wallet."},{status:400});
     if (!send.escrowSecretEnc) {
       return NextResponse.json({ error: "This money was sent straight to a wallet address. Claim it from that wallet instead." }, { status: 400 });
     }
@@ -123,7 +125,13 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      const hash = await releaseEscrow(send, escrow, destination);
+      // Recover a previously submitted claim if the response or final database
+      // write was lost. The hash is persisted before each atomic payout.
+      const recovered = send.claimTx && await verifyTxOnChain(send,send.claimTx,"claimed",destination);
+      const hash = recovered ? send.claimTx : await releaseEscrow(send, escrow, destination, async pendingHash=>{
+        send.claimTx=pendingHash;
+        await saveStore(store);
+      });
 
       send.status = "claimed";
       send.claimTx = hash;

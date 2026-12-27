@@ -102,7 +102,7 @@ Cash out button is in Anyway Wallet, inactive and marked Coming soon. Plan: part
 
 ## Signing
 
-Every send, swap, claim, make-ready, cancel, edit-email, resend, return and developer approval signs in the user's own wallet. WalletConnect deep-links open the chosen wallet app with the approval request (requestId and session topic), not just the app home screen. WalletConnect requests expire after 300 seconds (the protocol minimum) and the local signing wait times out after about 175 seconds and say plainly that nothing was sent. Returned signatures are checked for the right account and right Test/Live network before anything is submitted. LOBSTR is mainnet-only and is blocked in Test with a plain reason. Coming back from a wallet app shows a checking status instead of silent waiting.
+Every send, swap, claim, make-ready, resend, return and developer approval signs in the user's own wallet. WalletConnect deep-links open the chosen wallet app with the approval request (requestId and session topic), not just the app home screen. WalletConnect requests expire after 300 seconds (the protocol minimum) and the local signing wait times out after about 175 seconds and say plainly that nothing was sent. Returned signatures are checked for the right account and right Test/Live network before anything is submitted. LOBSTR is mainnet-only and is blocked in Test with a plain reason. Coming back from a wallet app shows a checking status instead of silent waiting.
 
 ## Repo and deploy
 

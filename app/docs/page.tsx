@@ -97,11 +97,11 @@ export default function Docs() {
             <h2 id="wallet">Anyway Wallet and claim onboarding</h2>
             <p>Anyway Wallet is separate from Anyway Send: create one on the device (passkey gate where supported, key encrypted on device, backup key shown once), import a backup key, or connect Varial, xBull, LOBSTR or a mobile wallet. Balances, send, receive QR, history and sponsored USDC setup live there. API keys and webhooks live in Anyway Send.</p>
             <p>Claim links land in the receiver&apos;s own wallet. The receiver confirms the email with a 6-digit code when email delivery is configured, then creates a wallet here, connects an existing wallet, or pastes an address. When sponsorship is available, it can cover account and trustline reserves. Live sponsoring requires a funded mainnet sponsor account.</p>
-            <h2 id="mistakes">Wrong email, cancel, resend</h2>
-            <p>For an email-based waiting transfer, the sender can fix the receiver email, resend a fresh claim link, or cancel from Activity. A transfer to a wallet address cannot be cancelled early. The sender signs the change with their wallet. Every change rotates the claim token so the old link dies, and writes to the audit log on the send. After expiry, the sender can reclaim the balance.</p>
+            <h2 id="mistakes">Resend and return unclaimed funds</h2>
+            <p>Email claim links can be resent to the original recipient only. The sender cannot change the recipient or cancel early. After expiry, unclaimed funds can be returned to the sender using their wallet. New live email transfers are disabled pending a custody review; direct address payments remain available.</p>
             <div className="endpoint"><span className="method">POST</span><code>/api/claim</code><span>email code, verify, execute claim to receiver wallet</span></div>
             <div className="endpoint"><span className="method">POST</span><code>/api/sponsor</code><span>sponsored account and trustline setup, fee bump</span></div>
-            <div className="endpoint"><span className="method">POST</span><code>/api/sends/:id</code><span>edit-email, resend, cancel with sender signature</span></div>
+            <div className="endpoint"><span className="method">POST</span><code>/api/sends/:id</code><span>resend with sender signature; chain-verified return after expiry</span></div>
 
             <h2 id="webhooks">Webhooks</h2>
             <p>

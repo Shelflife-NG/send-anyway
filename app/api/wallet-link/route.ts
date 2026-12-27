@@ -1,4 +1,5 @@
 import { consumeProof } from "@/lib/proof-use";
+import { isStrongBackup } from "@/lib/encrypted-backup";
 import { NextRequest, NextResponse } from "next/server";
 import { findSend } from "@/lib/stellar";
 import { hashValue, maskContact, safeEqual } from "@/lib/vault";
@@ -16,8 +17,8 @@ import { recordActivity } from "@/lib/activity";
 
 // Email sign-in for Anyway Wallet. Confirming an email links it to a wallet
 // address so the person is recognised and backup can wait until settings.
-// The only key material stored is the PIN-encrypted backup ciphertext,
-// which the server cannot open. Restore needs the email code plus the PIN.
+// Only encrypted backup ciphertext is stored. Restore uses email
+// verification plus the locally saved recovery credential.
 export async function POST(req: NextRequest) {
   if (await rateLimited(clientKey(req, "wallet-link"), 30)) {
     return NextResponse.json({ error: "Too many tries. Wait a minute." }, { status: 429 });
@@ -47,7 +48,7 @@ export async function POST(req: NextRequest) {
     if (!isEmailAddress(email)) {
       return NextResponse.json({ error: "This payment was not sent to an email." }, { status: 400 });
     }
-    if (!send.otpVerifiedAt || !send.otpHash || Date.now()>=Date.parse(send.otpExpiresAt) || !safeEqual(hashValue("claim-grant:"+String(body.grant||"")),send.otpHash)) {
+    if (!send.otpVerifiedAt || !send.otpHash || !Number.isFinite(Date.parse(send.otpExpiresAt)) || Date.now()>=Date.parse(send.otpExpiresAt) || !safeEqual(hashValue("claim-grant:"+String(body.grant||"")),send.otpHash)) {
       return NextResponse.json({ error: "Confirm your email with the code first, then we link your wallet." }, { status: 403 });
     }
     const previous=await walletLinkForEmail(email);
@@ -56,14 +57,7 @@ export async function POST(req: NextRequest) {
     if (!link) return NextResponse.json({ error: "Could not link this email yet." }, { status: 400 });
     const consentPromo = typeof body.consentPromo === "boolean" ? body.consentPromo : undefined;
     await upsertUser({ email, publicKey, emailVerified: true, consentPromo, consentSource: "claim-create" }).catch(() => null);
-    let backupSaved = false;
-    if (body.backup?.ciphertext) {
-      try {
-        if(!await consumeProof("backup:"+publicKey,String(body.signature||"")))return NextResponse.json({error:"Approval already used. Approve again."},{status:409});
-    await saveEncryptedBackup({ email, publicKey, ciphertext: String(body.backup.ciphertext), salt: String(body.backup.salt || ""), iv: String(body.backup.iv || ""), iterations: Number(body.backup.iterations) || 600000 });
-        backupSaved = true;
-      } catch {}
-    }
+    const backupSaved = false; // Back up from Settings using wallet-signed recovery-code encryption.
     await recordActivity({
       wallet: publicKey, kind: "wallet", title: "Email linked",
       detail: "Email sign-in linked to this wallet", network: send.network,
@@ -150,6 +144,7 @@ export async function POST(req: NextRequest) {
     if (!link || link.publicKey !== publicKey) {
       return NextResponse.json({ error: "Link this email to this wallet first." }, { status: 403 });
     }
+    if(!isStrongBackup(body.backup))return NextResponse.json({error:"Upgrade to a recovery-code backup. Refresh the app and try again."},{status:400});
     const message = JSON.stringify(["anyway-backup-v2",email,publicKey,issuedAt,String(body.backup.ciphertext),String(body.backup.salt||""),String(body.backup.iv||""),Number(body.backup.iterations)||600000]);
     let signed = false;
     try {
@@ -160,7 +155,7 @@ export async function POST(req: NextRequest) {
     if (!signed) return NextResponse.json({ error: "Wallet approval did not check out." }, { status: 403 });
     if(!await consumeProof("backup:"+publicKey,String(body.signature||"")))return NextResponse.json({error:"Approval already used. Approve again."},{status:409});
     await saveEncryptedBackup({ email, publicKey, ciphertext: String(body.backup.ciphertext), salt: String(body.backup.salt || ""), iv: String(body.backup.iv || ""), iterations: Number(body.backup.iterations) || 600000 });
-    await recordActivity({ wallet: publicKey, kind: "wallet", title: "Encrypted backup saved", detail: "Email code plus PIN can restore this wallet", network: "testnet" });
+    await recordActivity({ wallet: publicKey, kind: "wallet", title: "Encrypted backup saved", detail: "Email and recovery code can restore this wallet", network: "testnet" });
     return NextResponse.json({ ok: true });
   }
 

@@ -57,6 +57,7 @@ export async function POST(req: NextRequest) {
     }
 
     if (body.action === "submit-sponsored") {
+      if(mainnet)return NextResponse.json({error:"New live claimable transfers are disabled. No payment was submitted."},{status:403});
       if(await rateLimited("sponsor-budget:"+network,20))return NextResponse.json({error:"Setup cover is temporarily busy."},{status:429});
       // Sender signed a send whose waiting-money reserve is sponsored in
       // XLM. Verify the exact shape before the sponsor signs anything, so

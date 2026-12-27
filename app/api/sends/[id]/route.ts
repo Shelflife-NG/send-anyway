@@ -1,14 +1,13 @@
+import { senderActionError } from "@/lib/fraud-policy.mjs";
 import { consumeProof } from "@/lib/proof-use";
 import { acquireSendLock } from "@/lib/send-lock";
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "crypto";
-import * as StellarSdk from "@stellar/stellar-sdk";
 import {
-  loadStore, findSend, saveStore, fireWebhook,
-  releaseEscrow, plainStellarError, verifyTxOnChain,
+  findSend, saveStore, fireWebhook, verifyTxOnChain,
 } from "@/lib/stellar";
 import { cancelReminder, sendClaimEmails, emailCredsFor } from "@/lib/email";
-import { decryptSecret, hashValue, verifySenderProof, publicSend, maskedSend } from "@/lib/vault";
+import { hashValue, verifySenderProof, publicSend, maskedSend } from "@/lib/vault";
 import { authenticateKey, presentedKey } from "@/lib/api-keys";
 import { requestOwner } from "@/lib/owner-auth";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
@@ -53,9 +52,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
 
   if (body.action === "claimed" || body.action === "returned") {
     if (send.status !== "waiting") return NextResponse.json({ error: `Already ${send.status}` }, { status: 400 });
+    if (body.action === "claimed" && (send.escrowSecretEnc || String(body.destination || send.destination) !== send.destination)) return NextResponse.json({ error: "Use the verified recipient claim flow." }, { status: 403 });
     if (body.action === "returned") {
       if (!send.balanceId) return NextResponse.json({ error: "Nothing waiting to return" }, { status: 400 });
-      if (Date.now() < new Date(send.expiresAt).getTime()) {
+      if (!Number.isFinite(Date.parse(send.expiresAt)) || Date.now() < new Date(send.expiresAt).getTime()) {
         return NextResponse.json({ error: `Money is still waiting for the receiver until ${new Date(send.expiresAt).toLocaleString()}. Return opens after expiry.` }, { status: 400 });
       }
     }
@@ -85,7 +85,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   }
 
   if (["edit-email", "resend", "cancel"].includes(body.action)) {
-    if (send.status !== "waiting") return NextResponse.json({ error: `Already ${send.status}` }, { status: 400 });
+    const policyError=senderActionError(send,body.action);
+    if(policyError)return NextResponse.json({error:policyError},{status:409});
     const proofOk = verifySenderProof(send, String(body.proofXdr || ""), {
       name: "sa-action",
       value: body.action==="edit-email"?hashValue(`edit-email:${send.id}:${String(body.email||"").trim()}`):`${body.action}:${send.id}`,
@@ -97,45 +98,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const rows = send.audit ? JSON.parse(send.audit) : [];
     const base = baseUrl(new URL(req.url).origin);
 
-    if (body.action === "cancel") {
-      if (!send.escrowSecretEnc) {
-        return NextResponse.json({ error: "This send went straight to a wallet address, so it cannot be cancelled early. It returns to you after expiry if unclaimed." }, { status: 400 });
-      }
-      try {
-        const escrow = StellarSdk.Keypair.fromSecret(decryptSecret(send.escrowSecretEnc));
-        send.claimTx = await releaseEscrow(send, escrow, send.sender);
-      } catch (e: any) {
-        console.error(`[Anyway cancel] failed send=${send.id}: ${JSON.stringify(e?.response?.data?.extras?.result_codes || e?.message || e)}`);
-        return NextResponse.json({ error: plainStellarError(e, "Cancel failed. The money is still waiting safely. Try again in a moment.") }, { status: 400 });
-      }
-      send.status = "cancelled";
-      await recordActivity({
-        wallet: send.sender, kind: "cancel", title: "Send cancelled",
-        detail: "Money back in sender wallet, old claim link dead",
-        amount: String(send.amount), asset: String(send.asset),
-        status: "cancelled", network: send.network, txHash: send.claimTx, sendId: send.id,
-      });
-      send.claimTokenHash = undefined;
-      rows.push({ at: new Date().toISOString(), action: "cancelled-by-sender", by: send.sender });
-      send.audit = JSON.stringify(rows.slice(-50));
-      await cancelReminder(send, await emailCredsFor(send));
-      await saveStore(store);
-      await fireWebhook("send.returned", send);
-      return NextResponse.json({ send: publicSend(send) });
-    }
-
-    if (body.action === "edit-email") {
-      const next = String(body.email || "").trim();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next)) {
-        return NextResponse.json({ error: "Enter a valid receiver email." }, { status: 400 });
-      }
-      rows.push({ at: new Date().toISOString(), action: "receiver-email-edited", by: send.sender });
-      send.contact = next;
-      send.otpHash = undefined;
-      send.otpVerifiedAt = undefined;
-    } else {
-      rows.push({ at: new Date().toISOString(), action: "claim-link-resent", by: send.sender });
-    }
+    if(await rateLimited("claim-resend:"+send.id,1,600000))return NextResponse.json({error:"A claim link was recently requested. Wait ten minutes."},{status:429});
+    rows.push({ at: new Date().toISOString(), action: "claim-link-resent", by: send.sender });
     const token = crypto.randomBytes(32).toString("base64url");
     send.claimTokenHash = hashValue(token);
     send.otpHash=undefined;send.otpVerifiedAt=undefined;send.otpExpiresAt=undefined;
@@ -148,7 +112,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     Object.assign(send, await sendClaimEmails(send, `${base}${claimLink}`, creds, crypto.randomBytes(6).toString("hex")));
     await recordActivity({
       wallet: send.sender, kind: "send",
-      title: body.action === "edit-email" ? "Receiver email fixed" : "Claim link resent",
+      title: "Claim link resent",
       detail: send.emailStatus === "sent"
         ? "Fresh claim email sent, old link dead"
         : "Fresh claim link created. We could not email the receiver. Copy it and send it yourself.",

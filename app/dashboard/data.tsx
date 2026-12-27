@@ -351,24 +351,21 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
               {sel.route === "claimable" && sel.status==="waiting" && sel.expiresAt && <><dt>Claim before</dt><dd className="num">{when(sel.expiresAt)}</dd></>}
               {sel.contact.includes("@")&&<><dt>Email delivery</dt><dd>{sel.emailStatus==="sent"?"Sent":["failed","limit","not-configured"].includes(sel.emailStatus)?"Not delivered":"Not confirmed"}</dd></>}
               <dt>Send tx</dt><dd><span className="mono">{short(sel.createTx || "")}</span><button className="copy-btn" onClick={() => copy(sel.createTx)}>{copied === sel.createTx ? "Copied" : "Copy"}</button></dd>
-              {sel.claimTx && <><dt>{sel.status === "returned" ? "Return tx" : "Claim tx"}</dt><dd><span className="mono">{short(sel.claimTx)}</span><button className="copy-btn" onClick={() => copy(sel.claimTx)}>{copied === sel.claimTx ? "Copied" : "Copy"}</button></dd></>}
+              {sel.claimTx && <><dt>{sel.status === "returned" ? "Return tx" : sel.status==="waiting" ? "Settlement tx (unconfirmed)" : "Claim tx"}</dt><dd><span className="mono">{short(sel.claimTx)}</span><button className="copy-btn" onClick={() => copy(sel.claimTx)}>{copied === sel.claimTx ? "Copied" : "Copy"}</button></dd></>}
             </dl>
-            {sel.status === "waiting" && sel.sender===wallet && sel.route==="claimable" && (sel.canCancel===true || sel.contact.includes("@")&&new Date(sel.expiresAt).getTime()>Date.now()) && (
+            {sel.status === "waiting" && sel.sender===wallet && sel.route==="claimable" && (sel.contact.includes("@")&&new Date(sel.expiresAt).getTime()>Date.now()) && (
               <div className="claim-panel transfer-manage">
                 <h3>Manage transfer</h3>
                 {sel.contact.includes("@")&&new Date(sel.expiresAt).getTime()>Date.now()&&<>
                   {["failed","limit","not-configured"].includes(sel.emailStatus)&&<p className="muted">Email was not delivered. Your payment is still waiting to be claimed.</p>}
                   <button type="button" className="btn-ghost wide" onClick={()=>senderAction("resend")} disabled={!!acting}>{acting==="resend"?"Preparing link…":"Resend claim link"}</button>
-                  <details className="disclose"><summary>Change recipient email</summary><div className="disclose-body"><label htmlFor="edit-recipient">Recipient email</label>
-                  <input id="edit-recipient" type="email" className="input" value={editEmail} onChange={e=>setEditEmail(e.target.value)} placeholder="name@example.com" />
-                  <button type="button" className="btn-ghost wide" onClick={()=>senderAction("edit-email")} disabled={!!acting||!editEmail.includes("@")}>{acting==="edit-email"?"Signing…":"Update and resend"}</button></div></details>
+                  <p className="muted small">The recipient is fixed. Unclaimed funds can be returned after the claim window expires.</p>
                 </>}
-                {sel.canCancel===true&&(!confirmCancel ? <button type="button" className="btn-ghost danger wide" onClick={()=>setConfirmCancel(true)} disabled={!!acting}>Cancel and return funds</button> : <div className="confirmation-inline"><p>Return the unclaimed funds to your sending wallet? The old claim link will stop working.</p><div className="cancel-actions"><button type="button" className="btn-ghost" disabled={!!acting} onClick={()=>setConfirmCancel(false)}>Keep transfer</button><button type="button" className="btn-ghost danger" onClick={()=>senderAction("cancel")} disabled={!!acting}>{acting==="cancel"?"Cancelling…":"Confirm cancellation"}</button></div></div>)}
                 {actionNote&&<p role="status" className="note-box">{actionNote}</p>}
                 {freshClaimLink&&<ClaimShareActions link={freshClaimLink} email={sel.contact} amount={sel.amount} asset={sel.asset}/>}
               </div>
             )}
-            {sel.status === "waiting" && sel.sender===wallet && sel.canCancel!==true && sel.balanceId && Date.now() >= new Date(sel.expiresAt).getTime() && (
+            {sel.status === "waiting" && sel.sender===wallet && sel.balanceId && Date.now() >= new Date(sel.expiresAt).getTime() && (
               <>
                 <button type="button" className="btn wide" onClick={returnMoney} disabled={returning}>
                   {returning ? "Waiting for wallet signature..." : "Sign and return money"}

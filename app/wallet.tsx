@@ -905,4 +905,3 @@ export function ModeTag() {
     ? null
     : <span className="testnet-tag">Test · Test assets</span>;
 }
-

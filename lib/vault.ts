@@ -73,7 +73,7 @@ export function verifySenderProof(
 export function publicSend(send: any) {
   if (!send) return send;
   const { escrowSecretEnc, claimTokenHash, otpHash, emailProvider, emailFallback, emailError, ...rest } = send;
-  return {...rest, canCancel: send.status==="waiting" && Boolean(escrowSecretEnc)};
+  return {...rest, canCancel: false};
 }
 
 export function maskContact(contact: string) {

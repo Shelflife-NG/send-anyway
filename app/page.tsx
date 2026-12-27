@@ -6,9 +6,9 @@ import HeroPanel from "./hero-panel";
 
 const faqs = [
   ["What can I send?", "Send USDC, a dollar-linked stablecoin, or XLM, the native asset of Stellar. These are crypto assets, not bank deposits."],
-  ["How does someone claim a transfer?", "They open their private claim link, confirm their email if required, and choose a Stellar wallet. They can create a wallet in Anyway if they do not have one."],
+  ["How does someone claim a transfer?", "They open their private claim link, confirm their email, and choose a Stellar wallet. They can create a wallet in Anyway if they do not have one."],
   ["What if they do not claim in time?", "The recipient can claim before the deadline. After expiry, the sender can reclaim the funds from Activity."],
-  ["What if I enter the wrong email?", "Before a waiting transfer is claimed, the sender can change the email, issue a new claim link or cancel it from Activity, subject to wallet approval."],
+  ["What if I enter the wrong email?", "Check the recipient carefully before sending. A recipient cannot be changed after submission. Unclaimed funds can be returned after the claim window expires. Live transfers currently use Stellar wallet addresses."],
 ];
 
 export default function Landing() {
@@ -19,8 +19,8 @@ export default function Landing() {
         <section className="hero">
           <div className="wrap hero-in">
             <div>
-              <h1>Send crypto to anyone, even without a wallet.</h1>
-              <p className="hero-sub">Send USDC or XLM directly to a Stellar wallet, or send a claim link by email.</p>
+              <h1>Send money on Stellar.</h1>
+              <p className="hero-sub">Send USDC or XLM directly to a Stellar wallet. Email claim links are available in Test mode.</p>
               <div className="hero-cta">
                 <Link href="/wallet" className="btn btn-dark">Get started for free</Link>
                 <Link href="/developers" className="btn-ghost">For developers</Link>
@@ -34,7 +34,7 @@ export default function Landing() {
             <h2>How it works</h2>
             <div className="story-grid claim-grid">
               <article><h3>Send</h3><p>Choose an asset, amount and recipient. Review the transfer before approving it.</p></article>
-              <article><h3>Share the link</h3><p>If the recipient is not ready, the money waits on Stellar. They receive a private claim link.</p></article>
+              <article><h3>Share the link</h3><p>In Test mode, email transfers reserve funds on Stellar until the recipient claims.</p></article>
               <article><h3>Receive</h3><p>They confirm their details and claim into a wallet. If the link expires, you can reclaim the money.</p></article>
             </div>
           </div>
@@ -42,7 +42,7 @@ export default function Landing() {
         <section className="builders">
           <div className="wrap split">
             <div className="split-copy">
-              <h2>Add Stellar payments and claim links to your app.</h2>
+              <h2>Add Stellar payments to your app.</h2>
               <p>Check destinations, record wallet-signed transfers and track their status with signed webhooks.</p>
               <div className="hero-cta">
                 <Link href="/developers" className="btn">Get started with the API</Link>

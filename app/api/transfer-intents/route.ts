@@ -1,3 +1,4 @@
+import { liveEmailBlocked } from "@/lib/fraud-policy.mjs";
 import { NextRequest, NextResponse } from "next/server";
 import { prepareJournal, journalEntry, journalPayload, markJournal, confirmedNotSubmitted } from "@/lib/transfer-journal";
 import { database } from "@/lib/database";
@@ -12,6 +13,8 @@ export async function POST(req:NextRequest){
   try{
     if(await rateLimited(clientKey(req,"transfer-intents"),60))return NextResponse.json({error:"Too many requests. Try again shortly."},{status:429});
     if(body.action==="prepare"){
+      const record=body.payload?.record;
+      if(liveEmailBlocked(record?.network,record?.contact)||record?.network==="mainnet"&&record?.route==="claimable")return NextResponse.json({error:"Live claimable transfers are disabled for new sends. Send directly to a wallet address."},{status:403});
       // Prove schema is writable before allowing any blockchain submission.
       const sql=database();
       if(sql){const rows=await sql`select exists(select 1 from pg_trigger where tgrelid=to_regclass('public.sends') and tgname='sends_webhook_outbox' and tgenabled<>'D') and to_regclass('public.send_locks') is not null and to_regclass('public.transfer_intents') is not null as ready`;if(!rows[0]?.ready)return NextResponse.json({error:"Transfer recording is under maintenance. No payment was sent."},{status:503});}

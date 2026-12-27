@@ -26,7 +26,7 @@ export async function POST(req: NextRequest) {
       asset === "XLM" ? "XLM" : "USDC",
       network === "mainnet" ? "mainnet" : "testnet",
     );
-    return NextResponse.json({ ...check, ...routeDecision(check, directOnly === true) });
+    return NextResponse.json({ ...check, ...routeDecision(check, directOnly === true || network === "mainnet") });
   } catch {
     return NextResponse.json({ error: "Could not check that address. Is it a valid Stellar public key?" }, { status: 400 });
   }

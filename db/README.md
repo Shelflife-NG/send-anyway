@@ -15,3 +15,6 @@ Remaining release gates: a proof-bound durable pre-submission transfer intent, a
 
 ## Transfer-recovery release (004)
 If /api/health says migration-required, stop initiating payments. Run the entire updated schema.sql on a backed-up preview branch and then production; it includes 003 and 004. Verify all checks. The transfer_intents table stores encrypted transfer metadata before broadcast; /api/jobs only reconciles existing signed transaction hashes, never broadcasts a new payment. Configure the authenticated scheduler or browser recovery can only run when the sender opens the send page. The Receive page queries live claimable balances, including unactivated addresses. For a missing historical address transfer, the recipient signs a non-broadcast ownership proof and Anyway restores the chain-verified record, then opens the claim page. Email claims still need the original private link and verification. Do not manually insert records for transfers with unknown state or escrow contacts. Keep the original encryption key.
+
+## Security release
+No additional migration is required beyond 004. Follow [SECURITY-RELEASE.md](../SECURITY-RELEASE.md), verify health and the scheduler, and retain the historical vault key.

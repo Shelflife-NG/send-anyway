@@ -255,4 +255,3 @@ export async function signBrowserWalletMessage(message: string, detail: string) 
   const signature = keys.sign(Buffer.from(message));
   return { publicKey: keys.publicKey(), signature: b64(new Uint8Array(signature)) };
 }
-

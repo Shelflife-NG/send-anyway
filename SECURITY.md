@@ -1,5 +1,7 @@
 # Anyway security notes
 
+**Current release gate:** see [SECURITY-RELEASE.md](SECURITY-RELEASE.md). Not independently audited or approved for substantial funds. Live email sends are gated; existing direct wallets are retained.
+
 ## Anyway Wallet private key
 
 - Browser wallet key is encrypted on the device before storage. Anyway servers do not receive the private key.
@@ -13,7 +15,7 @@
 
 - Fake sites and messages asking for the key or claim link.
 - Lost device plus lost backup: wallet cannot be recovered.
-- Wrong receiver email: sender can edit, resend, or cancel before claim; old claim link dies.
+- Wrong receiver email: recipient is immutable. Resend to original email only; funds can be returned after expiry.
 - Claim link is private. Anyone with it and the email code can claim.
 - Live money needs funded sponsor reserve, verified email domain, and dedicated claim vault key before launch.
 
@@ -33,7 +35,7 @@ Cash out is inactive and marked Coming soon. Plan: Owllet Pay Nigeria and wider 
 - Listing, creating or revoking keys, and reading or saving developer config, need a wallet signature proof or the 12-hour owner session it mints. Knowing a public address is not enough.
 - Send reads are scoped: full details only for the owning API key, owner session, or the claim link token for that one send. Without proof, receiver email and note are masked.
 - Recorded sends, claims and returns are verified against Stellar before status changes, so API calls cannot invent money movement.
-- Sender edit, resend and cancel need a signed proof naming that exact action and send. Proof signatures are verified against the sender key; expired proofs fail.
+- Resend needs a signed proof naming that exact action and send. Early cancel and recipient mutation are rejected. Proof signatures are verified against the sender key; expired proofs fail.
 - Webhooks to a developer URL are HMAC SHA-256 signed with that developer's secret over the exact raw body and retried. Anyway's internal receiver verifies the signature and rejects bad ones.
 - Developer Resend and webhook secrets are encrypted at rest and never returned to the browser. Developer sends use developer config; wallet sends use Anyway product config.
 - Basic rate limits cover check, record, claim, OTP, keys and config calls. The production implementation uses shared database-backed limits when configured; verify the deployed database and failure behavior.
@@ -41,7 +43,7 @@ Cash out is inactive and marked Coming soon. Plan: Owllet Pay Nigeria and wider 
 
 ## Signing safety
 
-- Sends, swaps, claims, make-ready trustline setup, cancel, edit-email, resend, returns and developer approvals all sign in the user's own wallet. Anyway never holds sender secret keys.
+- Sends, swaps, claims, make-ready trustline setup, resend, returns and developer approvals all sign in the user's own wallet. Anyway never holds sender secret keys.
 - WalletConnect requests deep-link into the chosen wallet app with the request and session, so the approval screen opens. Opening only the app home screen was a bug and is fixed.
 - WalletConnect requests expire after 300 seconds (the protocol minimum) and the local signing wait times out after about 175 seconds with a plain message that nothing was sent, instead of waiting forever.
 - Every returned signature is checked before use: right network (Test or Live) and valid signature from the connected address. Wrong account or wrong network is rejected and nothing is submitted.
@@ -50,7 +52,7 @@ Cash out is inactive and marked Coming soon. Plan: Owllet Pay Nigeria and wider 
 - Claim page uses the claim's own network without changing the global wallet mode, so a live claim cannot sign on testnet by mistake.
 - Wallet access is the account: a wallet signature proves ownership and sends are recorded against that wallet address.
 - Email sign-in links a confirmed email to a wallet address (Neon `wallet_email_links`) so the person is recognised and backup can wait until More > Private key after claim. No secret key is stored server-side for this. An email code alone can never approve a transaction, move money, or restore a lost device wallet. On a new phone it only shows which wallet the email belongs to; the person still needs the backup key or that wallet app.
-- Anyway browser-wallet approvals (send, swap, claim setup, cancel/edit/resend/return proofs, developer approvals, private-key reveal) pass a gate: passkey with WebAuthn user verification required and the challenge bound to the transaction hash, or a 6-digit PIN set on first approval / in More > Transaction approval. PIN is stored only as a PBKDF2-SHA256 digest (210,000 iterations, per-wallet salt) on the device, with 5-try lockout for 5 minutes. Cancelling the gate signs nothing.
+- Anyway browser-wallet approvals (send, swap, claim setup, resend/return proofs, developer approvals, private-key reveal) pass a gate: passkey with WebAuthn user verification required and the challenge bound to the transaction hash, or a 6-digit PIN set on first approval / in More > Transaction approval. PIN is stored only as a PBKDF2-SHA256 digest (210,000 iterations, per-wallet salt) on the device, with 5-try lockout for 5 minutes. Cancelling the gate signs nothing.
 - Honest limit: this is a device gate on a classic G-account whose encrypted key and non-exportable device key live in the browser. It stops casual use of an unlocked phone/browser, but malware or a stolen unlocked device with the PIN/passkey can still approve. It is not a Soroban smart-contract wallet and has no guardian recovery, spending limits, or session keys yet.
 
 ## Passkey smart wallet research (24 Dec 2026)
@@ -67,27 +69,18 @@ Options checked before choosing the current gate; none installed, because each c
 
 Decision now: keep self-custody G-account, email link for recognition, passkey/PIN approval gate, deferred backup in settings. Roadmap: Smart Account Kit pilot on testnet with recovery signer and spending-limit policy before any mainnet migration.
 
-## Email code + PIN encrypted backup (chosen flow)
+## Versioned encrypted backup
 
-- Claim create and wallet create set a 6-digit PIN. The private key is
-  encrypted on the device with a PIN-derived key (PBKDF2-SHA256, 600,000
-  iterations, AES-GCM) and only ciphertext is stored server-side in
-  `wallet_backups`, keyed by the confirmed email.
-- Restore on a new phone: email code proves the inbox, the server returns
-  the ciphertext, the PIN decrypts it on the device. Email verification controls access to the ciphertext through the API; it does not prevent offline PIN guessing if ciphertext is stolen.
-- Saving from settings requires the wallet itself to sign the request after
-  the passkey/PIN approval gate, and the email must already be linked.
-- Promo email is opt-in only: `users.consent_promo` stores the exact
-  checkbox state with time and source (claim-create, wallet-create,
-  onboarding-survey). Undefined never overwrites an earlier choice.
-- OTP emails (claim and sign-in) use the branded yellow Anyway template.
-
+- New backups use a generated 128-bit recovery code, PBKDF2-SHA256 (600,000 iterations) and AES-GCM. Codes are separate from device approval PINs, not sent to the backend, and not saved locally.
+- Legacy PIN ciphertext remains decryptable after email verification; upgrade in Settings. Email verification cannot prevent offline guessing of a stolen legacy backup.
+- Saving requires wallet signature proof and a verified linked email. New backups are version 2, stored in the existing ciphertext column.
+- Promo email consent stays opt-in. The user should test backup recovery on another device before removing existing recovery material.
 
 ## Production security review — 26 Dec 2026
 
 **Not a security certification. Do not treat this wallet as ready for substantial real-money funds until the following launch blockers are resolved.**
 
-- **High: backup entropy.** `lib/encrypted-backup.ts` encrypts backups with PBKDF2 (600,000 iterations) and AES-GCM, but the six-digit PIN has only 1,000,000 possible values. A stolen backup ciphertext can be guessed offline; OTP and API rate limits do not apply. Introduce versioned backups with a high-entropy recovery secret, migration and tested legacy restore. Never silently invalidate existing backups.
+- **High: backup entropy.** `lib/encrypted-backup.ts` encrypts backups with PBKDF2 (600,000 iterations) and AES-GCM, but the six-digit PIN has only 1,000,000 possible values. A stolen backup ciphertext can be guessed offline; OTP and API rate limits do not apply. Version 2 backups and legacy restore are now implemented; actual-device restore and upgrading legacy backups remain launch gates. Never silently invalidate existing backups.
 - **High: browser-origin compromise.** A malicious same-origin script could access the IndexedDB wallet or invoke signing/decryption. A non-exportable device key and local PIN/passkey approval are not hardware-enforced transaction authorization. Current CSP restricts embedding and forms, not script sources. Deploy and test a nonce-based script CSP (report-only first), reduce third-party scripts, review all HTML sinks and dependencies, and independently audit the signer.
 - **High: funds reconciliation.** Verify escrow release/cancellation, direct sends, claims, fee sponsorship and record recovery under concurrent requests, ambiguous Horizon submission and DB failure. Confirm against real testnet balances and transactions; fixtures alone are not sufficient. A direct confirmed payment cannot be reversed.
 - **Operational:** enforce least-privilege Neon/Vercel access, rotate secrets, test restore and reconciliation, establish monitoring/alerting and dependency scanning. Test on real devices before enabling public mainnet usage.
