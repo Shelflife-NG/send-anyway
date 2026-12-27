@@ -421,14 +421,14 @@ export default function ClaimPage() {
               <div className="claim-done"><h2>Status: {send.status}</h2></div>
             )}
 
-            {message && state !== "done" && (
+            {message && state !== "done" && (<>
               <FundingHelp live={mainnet} low={/XLM|fee|reserve/i.test(message)}/>
               <FlowStatus
                 stage={state === "claiming" || state === "creating" ? "sending" : /fail|error|not valid|could not|wrong/i.test(message) ? "failed" : "idle"}
                 message={message}
                 label={state === "claiming" ? "Claiming on Stellar" : state === "creating" ? "Creating your wallet" : undefined}
               />
-            )}
+            </>)}
             {send.status === "waiting" && !expired && state !== "done" && (
               <button type="button" className="btn-link claim-howto" onClick={() => setHowToOpen(true)}>Need help claiming?</button>
             )}
