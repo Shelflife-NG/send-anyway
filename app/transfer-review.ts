@@ -73,8 +73,13 @@ export async function prepareTransfer(input: TransferInput) {
   // A claimable balance with two claimants locks two base reserves. Keep the
   // existing XLM fee buffer; sponsorship is validated again on submission.
   const lockedReserve = !ready && !sponsorCover ? 1 : 0;
-  const xlmNeeded = (asset === "XLM" ? Number(amount) : 0) + lockedReserve + (sponsorCover ? 0 : 0.01);
-  if (nativeBalance - reserve + 1e-9 < xlmNeeded) throw new Error("Not enough spendable XLM for the amount, network fee or waiting-transfer reserve.");
+  let feeCover=false;
+  if(ready && !live && asset==="USDC" && nativeBalance-reserve<0.01){
+    const status=await fetch("/api/sponsor",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"status",network})}).then(r=>r.json()).catch(()=>null);
+    feeCover=status?.directFeeAvailable===true;
+  }
+  const xlmNeeded = (asset === "XLM" ? Number(amount) : 0) + lockedReserve + (sponsorCover||feeCover ? 0 : 0.01);
+  if (nativeBalance - reserve + 1e-9 < xlmNeeded) throw new Error("Not enough spendable XLM to cover this transfer. Receive a little XLM from another wallet, then try again.");
   const expirySeconds = String(Math.floor(expiresAt.getTime() / 1000));
   const builder = new StellarSdk.TransactionBuilder(source, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase });
   if (activatesAccount) builder.addOperation(StellarSdk.Operation.createAccount({destination,startingBalance:amount}));
@@ -91,6 +96,6 @@ export async function prepareTransfer(input: TransferInput) {
     if (sponsorCover) builder.addOperation(StellarSdk.Operation.endSponsoringFutureReserves({ source: wallet }));
   }
   const tx = builder.setTimeout(900).build();
-  return { key: transferKey(input), amount, contact, asset, wallet, mode, live, network, passphrase, horizon, issuer, destination, id, escrowTicket, ready, activatesAccount, sponsorCover, expiresAt, lockedReserve, tx, preparedAt: Date.now() };
+  return { key: transferKey(input), amount, contact, asset, wallet, mode, live, network, passphrase, horizon, issuer, destination, id, escrowTicket, ready, activatesAccount, sponsorCover, feeCover, expiresAt, lockedReserve, tx, preparedAt: Date.now() };
 }
 export type PreparedTransfer = Awaited<ReturnType<typeof prepareTransfer>>;

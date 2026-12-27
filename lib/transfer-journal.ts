@@ -55,10 +55,20 @@ export async function prepareJournal(body:any){
 }
 // Fee-bump envelope hash differs from the signed inner hash. Register the
 // exact outer hash before broadcasting, using the already validated inner hash.
-export async function bindSponsoredHash(network:string,innerHash:string,outerHash:string){
-  const sql=database();
-  if(sql)await sql`update transfer_intents set tx_hash=${outerHash} where network=${network} and inner_hash=${innerHash} and not completed`;
-  else for(const e of local.values())if(e.network===network&&e.inner_hash===innerHash&&!e.completed)e.tx_hash=outerHash;
+// A sponsor may bind only a capability-authorized, still-pending intent.
+// Do not let retries overwrite an outer hash whose submission is uncertain.
+export async function bindSponsoredHash(id:string,capability:string,network:string,innerHash:string,outerHash:string){
+  const sql=database(),capabilityHash=hashValue(capability);
+  if(sql){
+    const rows=await sql`update transfer_intents set tx_hash=${outerHash}
+      where id=${id} and capability_hash=${capabilityHash} and network=${network}
+        and inner_hash=${innerHash} and tx_hash=inner_hash and not completed and expires_at>now()
+      returning id`;
+    return rows.length===1;
+  }
+  const e=local.get(id);
+  if(!e||!safeEqual(e.capability_hash,capabilityHash)||e.network!==network||e.inner_hash!==innerHash||e.tx_hash!==innerHash||e.completed||Date.parse(e.expires_at)<=Date.now())return false;
+  e.tx_hash=outerHash;return true;
 }
 export async function journalEntry(id:string,capability:string){
   const sql=database(),entry:Entry|undefined=sql?(await sql`select * from transfer_intents where id=${id} limit 1`)[0] as any:local.get(id);

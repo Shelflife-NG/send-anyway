@@ -1,0 +1,9 @@
+{
+  "name": "anyway-smart-account-testnet-pilot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {"dev": "vite --host 127.0.0.1", "build": "tsc --noEmit && vite build"},
+  "dependencies": {"smart-account-kit": "0.11.1", "@stellar/stellar-sdk": "17.5.0"},
+  "devDependencies": {"typescript": "5.9.3", "vite": "7.3.2"}
+}

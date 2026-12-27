@@ -38,7 +38,7 @@ try {
   for(const item of ["node_modules",".next"])await symlink(resolve(root,item),join(dir,item));
   for(const item of ["package.json","next.config.mjs"])await copyFile(resolve(root,item),join(dir,item));
   await mkdir(join(dir,"data"));await writeFile(join(dir,"data","store.json"),JSON.stringify({sends:scenarios.map(x=>x.record),webhooks:[]}));
-  child=spawn(process.execPath,[resolve(root,"node_modules/next/dist/bin/next"),"start","-H","127.0.0.1","-p","3222"],{cwd:dir,env:{...envProxy,PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:"production",ANYWAY_LOCAL_QA:"1",TEST_ISSUER_SECRET:sender.secret(),CLAIM_VAULT_KEY:vault,WEBHOOK_SECRET:randomBytes(32).toString("hex"),NEXT_PUBLIC_BASE_URL:base},stdio:"ignore"});
+  child=spawn(process.execPath,[resolve(root,"node_modules/next/dist/bin/next"),"start","-H","127.0.0.1","-p","3222"],{cwd:dir,env:{...envProxy,PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:"production",ANYWAY_LOCAL_QA:"1",TEST_ISSUER_SECRET:sender.secret(),TESTNET_ATOMIC_ESCROW_CLEANUP:"1",CLAIM_VAULT_KEY:vault,WEBHOOK_SECRET:randomBytes(32).toString("hex"),NEXT_PUBLIC_BASE_URL:base},stdio:"ignore"});
   for(let i=0;i<40;i++){try{if((await req("/api/sends?issuerOnly=1")).status===200)break;}catch{}await pause(300);}
   const recv=recipient.publicKey();
   for(const {record,token,grant} of scenarios){
@@ -54,6 +54,8 @@ try {
     const ops=await h.operations().forTransaction(result.data.hash).limit(50).call();
     assert(ops.records.some(o=>o.type==="claim_claimable_balance"&&o.balance_id===record.balanceId));
     assert(ops.records.some(o=>o.type==="payment"&&o.to===recv&&Number(o.amount)===Number(amount)));
+    assert(ops.records.some(o=>o.type==="account_merge"&&o.account===record.destination));
+    await assert.rejects(h.loadAccount(record.destination),e=>e?.response?.status===404);
     assert.equal(Math.round(((await bal())-before)*1e7),Math.round(Number(amount)*1e7));
     assert.equal((await req("/api/receipt/"+id)).data.receipt.status,"claimed");
     assert.notEqual((await req("/api/claim",{...payload,grant})).status,200);

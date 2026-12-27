@@ -1,0 +1,102 @@
+import { SmartAccountKit, IndexedDBStorage } from "smart-account-kit";
+import { Asset, Keypair, Networks, Horizon, StrKey } from "@stellar/stellar-sdk";
+
+// Development-only separate origin. Never accept a production RPC, network,
+// user seed, or fee-payer secret from URL, environment, or a form.
+const testnet = Networks.TESTNET;
+const rpcUrl = "https://soroban-testnet.stellar.org";
+const accountWasmHash = "c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1";
+const webauthnVerifierAddress = "CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F";
+const nativeToken = Asset.native().contractId(testnet);
+const button=(id:string)=>document.getElementById(id) as HTMLButtonElement;
+const status=(message:string)=>{document.getElementById("status")!.textContent=message;};
+let kit:SmartAccountKit|null=null, connected="", running=false;
+let payer:Keypair|null=null;
+// A separate local-only encrypted store holds the generated faucet fee key.
+// It is never a smart-account signer and never imported from another wallet.
+async function feeStore():Promise<IDBDatabase>{
+  return await new Promise((resolve,reject)=>{
+    const req=indexedDB.open("anyway-smart-account-pilot-fee",1);
+    req.onupgradeneeded=()=>req.result.createObjectStore("fee");
+    req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+  });
+}
+async function feePayer(){
+  const db=await feeStore();
+  try {
+    const saved=await new Promise<any>((resolve,reject)=>{
+      const req=db.transaction("fee").objectStore("fee").get("current");
+      req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
+    });
+    const key=saved
+      ? Keypair.fromSecret(new TextDecoder().decode(await crypto.subtle.decrypt({name:"AES-GCM",iv:saved.iv},saved.key,saved.cipher)))
+      : Keypair.random();
+    if(!saved){
+      const aes=await crypto.subtle.generateKey({name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+      const iv=crypto.getRandomValues(new Uint8Array(12));
+      const cipher=await crypto.subtle.encrypt({name:"AES-GCM",iv},aes,new TextEncoder().encode(key.secret()));
+      await new Promise<void>((resolve,reject)=>{
+        const tx=db.transaction("fee","readwrite");
+        // add rather than put so opening two tabs cannot overwrite a fee key.
+        tx.objectStore("fee").add({key:aes,iv,cipher},"current");
+        tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);
+      });
+    }
+    const horizon=new Horizon.Server("https://horizon-testnet.stellar.org");
+    try{await horizon.loadAccount(key.publicKey());}
+    catch(error:any){
+      if(error?.response?.status!==404)throw Error("Could not reach Stellar Testnet.");
+      const res=await fetch("https://friendbot.stellar.org/?addr="+encodeURIComponent(key.publicKey()),{signal:AbortSignal.timeout(30000)});
+      if(!res.ok)throw Error("Testnet faucet unavailable. Try later.");
+      await horizon.loadAccount(key.publicKey());
+    }
+    return key;
+  }finally{db.close();}
+}
+async function instance(){
+  if(!["127.0.0.1","localhost"].includes(location.hostname))throw Error("This pilot only runs on localhost.");
+  if(!window.PublicKeyCredential)throw Error("This browser does not support passkeys.");
+  if(kit)return kit;
+  payer=await feePayer();
+  kit=new SmartAccountKit({rpcUrl,networkPassphrase:testnet,accountWasmHash,webauthnVerifierAddress,
+    acceptedWasmHashes:[accountWasmHash],acceptedBirthWasmHashes:[accountWasmHash],
+    storage:new IndexedDBStorage(),deployerSecret:payer.secret(),indexerUrl:false,rpName:"Anyway Testnet pilot",
+    signatureExpirationLedgers:120,timeoutInSeconds:60});
+  return kit;
+}
+function render(){
+  document.getElementById("account")!.textContent=connected;
+  button("create").disabled=running||!!connected;button("connect").disabled=running||!!connected;
+  for(const id of ["fund","transfer","disconnect"])button(id).disabled=running||!connected;
+}
+async function run(operation:()=>Promise<void>){
+  if(running)return;running=true;render();
+  try{await operation();}catch(e){status(e instanceof Error?e.message:"Testnet operation failed.");}
+  finally{running=false;render();}
+}
+button("create").onclick=()=>void run(async()=>{
+  status("Preparing the Testnet fee payer and creating a passkey…");
+  const client=await instance();
+  const result=await client.createWallet("Anyway Testnet pilot","Testnet wallet",{autoSubmit:true,autoFund:false,authenticatorSelection:{residentKey:"required"}});
+  if(!result.submitResult?.success)throw Error("Smart account deployment did not confirm. Do not create another until you verify its status.");
+  connected=result.contractId;status("Testnet deployment confirmed. "+result.submitResult.hash);
+});
+button("connect").onclick=()=>void run(async()=>{
+  const client=await instance();const result=await client.connectWallet({prompt:true});
+  if(!result)throw Error("No matching pilot passkey/account found.");
+  connected=result.contractId;status("Passkey verified. Reconnected to the Testnet account.");
+});
+button("fund").onclick=()=>void run(async()=>{
+  const result=await (await instance()).fundWallet(nativeToken);
+  if(!result.success)throw Error("Testnet faucet transfer failed.");
+  status("Testnet XLM received. "+result.hash);
+});
+button("transfer").onclick=()=>void run(async()=>{
+  const recipient=(document.getElementById("recipient") as HTMLInputElement).value.trim();
+  if(!StrKey.isValidEd25519PublicKey(recipient)&&!StrKey.isValidContract(recipient))throw Error("Enter a valid Testnet recipient.");
+  const result=await (await instance()).transfer(nativeToken,recipient,0.1);
+  if(!result.success)throw Error("Testnet transaction did not confirm.");
+  status("Passkey-authorized Testnet transfer confirmed. "+result.hash);
+});
+button("disconnect").onclick=()=>void run(async()=>{await kit?.disconnect();connected="";status("Disconnected. Reconnect with the same pilot passkey.");});
+render();

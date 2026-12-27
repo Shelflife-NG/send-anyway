@@ -536,8 +536,33 @@ try {
       await ap.getByText("Recent activity").waitFor();
       assert.equal(await ap.evaluate(()=>!!window.__qaSawSignIn),false,"stored session must not flash sign in");
 
+      // New wallets can browse and receive before backup but cannot initiate a send.
+      await ap.locator(".wallet-bottom-nav").getByRole("button",{name:"Send",exact:true}).click();
+      await ap.getByPlaceholder("0.00").fill("1");
+      await ap.getByPlaceholder("Email or wallet address").fill(dest);
+      await ap.getByRole("button",{name:"Review transfer",exact:true}).click();
+      await ap.getByText("Complete your email backup in Settings > Security before sending or swapping.").waitFor();
+      await ap.locator(".wallet-bottom-nav").getByRole("button",{name:"Home",exact:true}).click();
       await ap.getByRole("button",{name:"Set up backup"}).waitFor();
       await ap.getByRole("button",{name:"Set up backup"}).click();
+      await ap.getByText("1. Confirm your email").waitFor();
+      await ap.getByPlaceholder("you@example.com").fill("recovery@example.test");
+      await ap.getByRole("button",{name:"Email me a code",exact:true}).click();
+      await ap.getByPlaceholder("6-digit code").fill("135790");
+      await ap.getByRole("button",{name:"Confirm",exact:true}).click();
+      await ap.getByText(/Email linked to this wallet|Signed in as/).waitFor();
+      await ap.getByRole("button",{name:"Save encrypted backup",exact:true}).click();
+      await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
+      await ap.getByRole("button",{name:"Approve",exact:true}).click();
+      const recovery=ap.getByRole("dialog",{name:"Save your recovery code"});
+      await recovery.waitFor();recoveryCode=await recovery.locator(".recovery-code").innerText();
+      assert.match(recoveryCode,/^(?:[a-f0-9]{4}-){7}[a-f0-9]{4}$/);
+      assert(await recovery.getByRole("button",{name:"Save backup",exact:true}).isDisabled());
+      await recovery.getByRole("checkbox").check();
+      await recovery.getByRole("button",{name:"Save backup",exact:true}).click();
+      await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
+      await ap.getByRole("button",{name:"Approve",exact:true}).click();
+      await ap.getByText(/Saved for recovery@example.test/).waitFor();
       await ap.getByRole("button",{name:"Download encrypted backup",exact:true}).click();
       await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
       await ap.getByRole("button",{name:"Approve",exact:true}).click();
@@ -565,24 +590,6 @@ try {
         await op.getByText("Recent activity").waitFor();
         assert.equal(await op.evaluate(()=>localStorage.getItem("sa-wallet")),previousAddress);
       }finally{await offline.close();}
-      await ap.getByText("1. Confirm your email").waitFor();
-      await ap.getByPlaceholder("you@example.com").fill("recovery@example.test");
-      await ap.getByRole("button",{name:"Email me a code",exact:true}).click();
-      await ap.getByPlaceholder("6-digit code").fill("135790");
-      await ap.getByRole("button",{name:"Confirm",exact:true}).click();
-      await ap.getByText(/Email linked to this wallet|Signed in as/).waitFor();
-      await ap.getByRole("button",{name:"Save encrypted backup",exact:true}).click();
-      await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
-      await ap.getByRole("button",{name:"Approve",exact:true}).click();
-      const recovery=ap.getByRole("dialog",{name:"Save your recovery code"});
-      await recovery.waitFor();recoveryCode=await recovery.locator(".recovery-code").innerText();
-      assert.match(recoveryCode,/^(?:[a-f0-9]{4}-){7}[a-f0-9]{4}$/);
-      assert(await recovery.getByRole("button",{name:"Save backup",exact:true}).isDisabled());
-      await recovery.getByRole("checkbox").check();
-      await recovery.getByRole("button",{name:"Save backup",exact:true}).click();
-      await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
-      await ap.getByRole("button",{name:"Approve",exact:true}).click();
-      await ap.getByText(/Saved for recovery@example.test/).waitFor();
       assert(backupRecord);const original=await ap.evaluate(()=>localStorage.getItem("sa-wallet"));assert.equal(original,linkedWallet);
       const restore=await browser.newContext({viewport:{width:390,height:844}});
       try{

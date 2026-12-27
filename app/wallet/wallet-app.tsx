@@ -11,7 +11,7 @@ import { WalletPicker, useWallet, useMode, currentMode, ModeToggle, signWithWall
 import { LogoMark } from "../site";
 import { PageStatus } from "../page-status";
 import { House, PaperPlaneTilt, QrCode, ClockCounterClockwise, DotsThree, Copy, CheckCircle, Eye, EyeSlash, ShieldCheck, LinkSimple, ArrowClockwise, Info, CaretRight, ArrowDownLeft, ArrowUpRight, ArrowsLeftRight, Gear, Code, Bank } from "@phosphor-icons/react";
-import { createBrowserWallet, importBrowserWallet, savedBrowserWallet, exportBrowserWalletSecret, setBrowserWalletEmail, setBrowserWalletPin, checkBrowserWalletPin, signBrowserWalletMessage } from "@/lib/browser-wallet";
+import { createBrowserWallet, importBrowserWallet, savedBrowserWallet, exportBrowserWalletSecret, setBrowserWalletEmail, setBrowserWalletPin, checkBrowserWalletPin, signBrowserWalletMessage, requireEmailBackup } from "@/lib/browser-wallet";
 import { askRecoveryCode } from "../recovery-code";
 import { encryptBackup, decryptBackup, isStrongBackup } from "@/lib/encrypted-backup";
 import { askWalletPin } from "../approval-gate";
@@ -111,7 +111,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [fileBackup, setFileBackup] = useState(false);
   const [backupReminder, setBackupReminder] = useState(false);
-  const backupReminderRef = useDialogFocus(backupReminder && !busy && !fileBackup, () => setBackupReminder(false));
+  const backupReminderRef = useDialogFocus(backupReminder && !busy, () => setBackupReminder(false));
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [backupStatus, setBackupStatus] = useState<any>(null);
   const [swapFrom, setSwapFrom] = useState("USDC");
@@ -131,7 +131,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
     setBackupReminder(false);
   }, [wallet]);
   useEffect(()=>{
-    if(!wallet || kind!=="browser" || saved?.publicKey!==wallet || tab!=="home" || busy || fileBackup || backupStatus?.hasBackup || !backupStatus)return;
+    if(!wallet || kind!=="browser" || saved?.publicKey!==wallet || tab!=="home" || busy || (backupStatus?.hasBackup && backupStatus?.version===2))return;
     const key=`anyway-backup-reminder:${wallet}`;
     const last=Number(localStorage.getItem(key)||0);
     if(!last){localStorage.setItem(key,String(Date.now()));return;}
@@ -366,6 +366,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
     setBusy(true); setStage("checking"); setStageMessage("Checking recipient, balance and fees.");
     setLastClaimLink(""); setLastReceipt("");
     try {
+      await requireEmailBackup(wallet,kind);
       await assertRecordingReady();
       const prepared = await prepareTransfer(transferInput);
       setReview(prepared); setStage("idle"); setStageMessage("");
@@ -391,10 +392,11 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   async function sendMoney() {
     if (!review || busy || pendingRecord || !modeReady || currentMode() !== mode || review.key !== draftKey) return;
     if (Date.now() - review.preparedAt > 120000) { setReview(null); setStage("failed"); setStageMessage("Review expired. Review the transfer again."); return; }
-    const { passphrase, horizon, issuer, destination, id, escrowTicket, ready, sponsorCover, expiresAt, tx, amount: sendAmount } = review;
+    const { passphrase, horizon, issuer, destination, id, escrowTicket, ready, sponsorCover, feeCover, expiresAt, tx, amount: sendAmount } = review;
     let submitted = false;
     setBusy(true); setStage("opening"); setStageMessage("Approve the reviewed transfer.");
     try {
+      await requireEmailBackup(wallet,kind);
       const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve ${sendAmount} ${asset} in ${displayName}.` : next === "approved" ? "Approved. Sending now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
       setStage("sending"); setStageMessage("Your approval is in. Sending on Stellar.");
       const send = {
@@ -409,8 +411,8 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       setPendingRecord(journal);
       let result: any;
       submitted = true;
-      if (sponsorCover) {
-        const covered = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit-sponsored", xdr: signed, network: live ? "mainnet" : "testnet" }) });
+      if (sponsorCover || feeCover) {
+        const covered = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: feeCover ? "submit-direct-fee" : "submit-sponsored", id:journal.id, capability:journal.capability, xdr: signed, network: live ? "mainnet" : "testnet" }) });
         const coveredData = await covered.json();
         if (!covered.ok) throw new Error(coveredData.error || "Send failed. Nothing was sent.");
         result = coveredData;
@@ -479,6 +481,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
     setBusy(true); setMessage(""); setStage("checking"); setStageMessage("Preparing your swap.");
     let submitted = false;
     try {
+      await requireEmailBackup(wallet,kind);
       const passphrase = live ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
       const horizon = new StellarSdk.Horizon.Server(live ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
       const make = (code: string) => code === "XLM" ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", quote.issuer);
@@ -644,6 +647,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       localStorage.setItem(`anyway-backup-done:${wallet}`, "yes");
       setBackupDone(true);
       setBackupStatus({ hasBackup: true, version: 2, email, updatedAt: new Date().toISOString() });
+      setBackupReminder(false);
       toast("Encrypted backup saved. Your email and recovery code restore this wallet.", "ok");
     } catch (e: any) { setSigninNote(e?.message || "Backup could not save."); } finally { setBusy(false); }
   }
@@ -797,7 +801,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             {balances && !balances.trustline && <section className="wallet-backup-prompt wallet-receive-prompt"><AssetIcon asset="USDC" size={32}/><div><h2>Set up USDC</h2><p>{balances.exists?"Enable USDC to receive dollars directly.":"Activate your wallet to receive USDC and XLM."}</p></div><button className="btn" disabled={busy} onClick={()=>go("receive")}>Set up</button></section>}
             {pendingRecord&&<section className="wallet-backup-prompt"><ClockCounterClockwise size={25}/><div><h2>Transfer pending confirmation</h2><p>Check its status without sending again.</p></div><button className="btn-ghost" onClick={()=>go("send")}>View transfer</button></section>}
             {incomingClaims.length>0&&<button type="button" className="wallet-waiting" onClick={()=>go("receive")}><span><ArrowDownLeft size={21}/></span><b>{incomingClaims.length===1?"A payment is waiting for you":incomingClaims.length+" payments waiting for you"}</b><CaretRight size={18}/></button>}
-            {kind==="browser"&&saved?.publicKey===wallet&&(!fileBackup&&(backupStatus?.hasBackup!==true||backupStatus?.version===1))&&<section className="wallet-backup-prompt"><ShieldCheck size={27} weight="duotone"/><div><h2>{backupStatus?.version===1?"Upgrade your wallet backup":"Back up your wallet"}</h2><p>Save an encrypted backup and recovery code to restore your wallet on another device. Email is optional.</p></div><button className="btn" disabled={busy} onClick={()=>{setSettingsSection("security");go("settings");}}>Set up backup</button></section>}
+            {kind==="browser"&&saved?.publicKey===wallet&&(backupStatus?.hasBackup!==true||backupStatus?.version!==2)&&<section className="wallet-backup-prompt"><ShieldCheck size={27} weight="duotone"/><div><h2>{backupStatus?.version===1?"Upgrade your wallet backup":"Back up your wallet"}</h2><p>Confirm your email and save your encrypted backup to recover your wallet on another device.</p></div><button className="btn" disabled={busy} onClick={()=>{setSettingsSection("security");go("settings");}}>Set up backup</button></section>}
             {waiting.length > 0 && <button type="button" className="wallet-waiting" onClick={() => {setActivityFilter("waiting");go("activity");}}><span><ClockCounterClockwise size={21} weight="duotone" /></span><b>Transfers waiting to be claimed</b><CaretRight size={18} aria-hidden="true"/></button>}
 
             <section className="wallet-section">
@@ -941,13 +945,9 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
               <div><b>Developer tools</b><span>API keys, webhooks and integration settings.</span><Link href="/developers" className="settings-action">Open developer workspace <CaretRight size={17}/></Link></div>
               </div></section>}
               {settingsSection==="security"&&<section className="settings-section"><h2>Security and backup</h2><div className="settings-group-body">
-              {wallet && kind==="browser" && saved?.publicKey===wallet && <div className="private-key-box">
-                <b>Encrypted recovery file</b><span>{fileBackup?"Backup created. Keep the file and recovery code separate.":"Save a protected backup without using email."}</span>
-                <button className="btn-ghost reveal-btn" disabled={busy} onClick={saveOfflineBackup}>{busy?"Saving…":"Download encrypted backup"}</button>
-              </div>}
               <div className="private-key-box">
                 <b>1. Confirm your email</b>
-                <span>{linkedEmail || saved?.email ? `Email: ${linkedEmail || saved.email}` : "For signing in on a new phone."}</span>
+                <span>{linkedEmail || saved?.email ? `Email: ${linkedEmail || saved.email}` : "Required for recovery on a new device."}</span>
                 <input className="input" type="email" value={signinEmail} onChange={(e) => setSigninEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
                 {signinState !== "sent" && signinState !== "verifying" && (
                   <button type="button" className="btn-ghost reveal-btn" onClick={sendSigninCode} disabled={busy || signinState === "sending" || !signinEmail.includes("@")}>{signinState === "sending" ? "Sending code..." : linkedEmail ? "Confirm email again" : "Email me a code"}</button>
@@ -967,6 +967,10 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
                   <button type="button" className="btn-ghost reveal-btn" onClick={saveEncryptedBackupNow} disabled={busy}>{busy ? "Saving..." : backupStatus?.hasBackup ? "Save encrypted backup again" : "Save encrypted backup"}</button>
                 </div>
               )}
+              {wallet && kind==="browser" && saved?.publicKey===wallet && <div className="private-key-box">
+                <b>Additional recovery file</b><span>{fileBackup?"Backup created. Keep the file and recovery code separate.":"Keep a second encrypted copy offline. This does not replace your email backup."}</span>
+                <button className="btn-ghost reveal-btn" disabled={busy} onClick={saveOfflineBackup}>{busy?"Saving…":"Download encrypted backup"}</button>
+              </div>}
               {wallet && kind === "browser" && saved?.publicKey === wallet && (
                 <div className="private-key-box">
                   <b>Transaction approval</b>
@@ -1005,7 +1009,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
         )}
       </main>
 
-      {backupReminder && !busy && !fileBackup && <div ref={backupReminderRef as React.RefObject<HTMLDivElement>} className="approval-scrim" role="dialog" aria-modal="true" aria-label="Back up your wallet" tabIndex={-1}><section className="approval-sheet"><h2>Back up your wallet</h2><p>Keep access if you lose or replace this device. You can save an encrypted file without email.</p><div className="row"><button className="btn-ghost" onClick={()=>setBackupReminder(false)}>Not now</button><button className="btn" onClick={()=>{setBackupReminder(false);setSettingsSection("security");go("settings");}}>Set up backup</button></div></section></div>}
+      {backupReminder && !busy && !(backupStatus?.hasBackup && backupStatus?.version===2) && <div ref={backupReminderRef as React.RefObject<HTMLDivElement>} className="approval-scrim" role="dialog" aria-modal="true" aria-label="Back up your wallet" tabIndex={-1}><section className="approval-sheet"><h2>Back up your wallet</h2><p>Confirm your email and save your encrypted backup so you can recover your wallet if you lose this device.</p><div className="row"><button className="btn-ghost" onClick={()=>setBackupReminder(false)}>Not now</button><button className="btn" onClick={()=>{setBackupReminder(false);setSettingsSection("security");go("settings");}}>Set up backup</button></div></section></div>}
       {wallet && <nav className="wallet-bottom-nav" aria-label="Wallet">
         {["home","activity","send","receive","settings"].map(id=>{const item=tabs.find(t=>t.id===id)!;const Icon=item.icon;return <button key={id} type="button" aria-current={tab===id?"page":undefined} className={tab===id?"on":""} onClick={()=>go(id)}><Icon size={22} weight={tab===id?"fill":"duotone"}/><span>{item.name}</span></button>;})}
       </nav>}

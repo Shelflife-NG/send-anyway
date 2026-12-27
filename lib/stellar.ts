@@ -6,6 +6,8 @@ import { database } from "./database";
 import { baseUrl } from "./site-url";
 import { deliverDeveloperWebhook } from "./webhook-target";
 import { receiverTotals } from "./transfer-rules.mjs";
+import { transientEscrowClaim } from "./transient-escrow";
+import { rateLimited } from "./rate-limit";
 import { encodeCursor, pageRows } from "./paging.mjs";
 
 export const HORIZON = "https://horizon-testnet.stellar.org";
@@ -383,6 +385,25 @@ export async function releaseEscrow(send: Send, escrow: StellarSdk.Keypair, dest
   // reconciliation rather than blindly spending an escrow account balance.
   try { await horizon.claimableBalances().claimableBalance(send.balanceId).call(); }
   catch { throw new Error("The waiting balance could not be verified. Do not retry a new payment. Contact support with the transaction ID."); }
+  // Optional Testnet pilot: a previously nonexistent, sponsored escrow account
+  // is created, claims, pays and closes in the same transaction. Its reserve
+  // is released atomically. Never merge an existing/historical escrow.
+  if(send.network==="testnet"&&process.env.TESTNET_ATOMIC_ESCROW_CLEANUP==="1"){
+    let missing=false;
+    try{await horizon.loadAccount(escrow.publicKey());}
+    catch(e:any){if(e?.response?.status===404)missing=true;else throw e;}
+    if(missing){
+      const sponsor=await sponsorKeysFor(send.network);
+      if(!sponsor)throw Error("Testnet setup cover unavailable.");
+      if(await rateLimited("transient-escrow-claim:"+send.id,3,86400000)||await rateLimited("transient-escrow-global",20,86400000))throw Error("Testnet claim limit reached. Try again later.");
+      const loaded=await horizon.loadAccount(sponsor.publicKey());
+      const tx=transientEscrowClaim({sponsorAccount:new StellarSdk.Account(sponsor.publicKey(),loaded.sequenceNumber()),sponsor:sponsor.publicKey(),escrow:escrow.publicKey(),destination,asset,amount:String(send.amount),balanceId:send.balanceId,expiresAt:send.expiresAt,network:send.network});
+      tx.sign(sponsor,escrow);
+      await beforeSubmit?.(Buffer.from(tx.hash()).toString("hex"));
+      const result:any=await horizon.submitTransaction(tx);
+      return result.hash as string;
+    }
+  }
   await ensureEscrowReady(send, escrow);
   const account = await horizon.loadAccount(escrow.publicKey());
   const tx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })

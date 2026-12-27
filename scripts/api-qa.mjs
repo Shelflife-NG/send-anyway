@@ -11,15 +11,29 @@ import * as Stellar from "@stellar/stellar-sdk";
 import ts from "typescript";
 const dir=await mkdtemp(join(tmpdir(),"anyway-api-qa-"));
 const root=process.cwd(), sender=Stellar.Keypair.random(),receiver=Stellar.Keypair.random(),other=Stellar.Keypair.random(),issuer=Stellar.Keypair.random();
+const feeSender=Stellar.Keypair.random(),feeSponsor=Stellar.Keypair.random();let feeBroadcasts=0;
 const wallet=sender.publicKey(),destination=receiver.publicKey(),otherAddress=other.publicKey(),known=new Map();
 const checks=[];
 const reply=(res,status,obj)=>{res.writeHead(status,{"content-type":"application/json"});res.end(JSON.stringify(obj));};
 const horizon=createServer((req,res)=>{
  const path=new URL(req.url,"http://localhost").pathname;
+ if(path==="/transactions"&&req.method==="POST"){
+   let body="";req.on("data",chunk=>body+=chunk);req.on("end",()=>{
+     try {
+       const bump=Stellar.TransactionBuilder.fromXDR(new URLSearchParams(body).get("tx"),Stellar.Networks.TESTNET);
+       assert.equal(bump.feeSource,feeSponsor.publicKey());
+       assert.equal(bump.innerTransaction.source,feeSender.publicKey());
+       assert(Number(bump.fee)<=2000);
+       assert(bump.signatures.some(sig=>feeSponsor.verify(bump.hash(),sig.signature)));
+       feeBroadcasts++;reply(res,200,{hash:Buffer.from(bump.hash()).toString("hex")});
+     }catch(e){reply(res,400,{error:String(e)});}
+   });return;
+ }
+
  if(path.startsWith("/accounts/")){
   const address=path.split("/")[2];
   if(address===otherAddress)return reply(res,404,{status:404,title:"Resource Missing"});
-  return reply(res,200,{id:address,account_id:address,sequence:"100",balances:[{asset_type:"native",balance:"100.0000000",selling_liabilities:"0"},{asset_type:"credit_alphanum4",asset_code:"USDC",asset_issuer:issuer.publicKey(),balance:"10.0000000",selling_liabilities:"0"}],subentry_count:1,num_sponsoring:0,num_sponsored:0,data_attr:{},_links:{}});
+  return reply(res,200,{id:address,account_id:address,sequence:"100",balances:[{asset_type:"native",balance:address===feeSender.publicKey()?"1.5000000":"100.0000000",selling_liabilities:"0"},{asset_type:"credit_alphanum4",asset_code:"USDC",asset_issuer:issuer.publicKey(),balance:"10.0000000",selling_liabilities:"0"}],subentry_count:1,num_sponsoring:0,num_sponsored:0,data_attr:{},_links:{}});
  }
  if(path.startsWith("/transactions/")){
   const hash=path.split("/")[2],record=known.get(hash);
@@ -36,7 +50,7 @@ let child,log="";
 try {
  for(const item of [".next","node_modules"])await symlink(resolve(root,item),join(dir,item),"dir");
  for(const item of ["package.json","next.config.mjs"])await copyFile(resolve(root,item),join(dir,item));
- child=spawn(process.execPath,[resolve(root,"node_modules/next/dist/bin/next"),"start","-H","127.0.0.1","-p",String(port)],{cwd:dir,env:{PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:"production",NEXT_TELEMETRY_DISABLED:"1",ANYWAY_LOCAL_QA:"1",ANYWAY_LOCAL_QA_HORIZON:"http://127.0.0.1:"+horizon.address().port,TEST_ISSUER_SECRET:issuer.secret(),CLAIM_VAULT_KEY:randomBytes(32).toString("hex"),WEBHOOK_SECRET:randomBytes(32).toString("hex"),NEXT_PUBLIC_BASE_URL:base},stdio:["ignore","pipe","pipe"]});
+ child=spawn(process.execPath,[resolve(root,"node_modules/next/dist/bin/next"),"start","-H","127.0.0.1","-p",String(port)],{cwd:dir,env:{PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:"production",NEXT_TELEMETRY_DISABLED:"1",ANYWAY_LOCAL_QA:"1",ANYWAY_LOCAL_QA_HORIZON:"http://127.0.0.1:"+horizon.address().port,TEST_ISSUER_SECRET:issuer.secret(),TESTNET_FEE_SPONSOR_SECRET:feeSponsor.secret(),CLAIM_VAULT_KEY:randomBytes(32).toString("hex"),WEBHOOK_SECRET:randomBytes(32).toString("hex"),NEXT_PUBLIC_BASE_URL:base},stdio:["ignore","pipe","pipe"]});
  child.stdout.on("data",d=>log+=d);child.stderr.on("data",d=>log+=d);
  for(let i=0;i<60;i++){try{if((await fetch(base)).ok)break;}catch{}await new Promise(r=>setTimeout(r,500));if(i===59)throw Error("Server failed to start");}
  async function req(path,body,headers={},method){const r=await fetch(base+path,{method:method||(body?"POST":"GET"),headers:{"content-type":"application/json",...headers},body:body?JSON.stringify(body):undefined});return {status:r.status,data:await r.json(),headers:r.headers};}
@@ -101,6 +115,20 @@ try {
    const intent={action:"prepare",signedXdr:tx.toXDR(),capability:randomBytes(32).toString("base64url"),payload};
    for(const bad of [{...payload,record:{...r,contact:"attacker@example.test"}},{...payload,escrowTicket:"invalid"},{...payload,escrowSecret:sender.secret()}])assert.equal((await req("/api/transfer-intents",{...intent,payload:bad})).status,503);
    assert.equal((await req("/api/transfer-intents",intent)).status,200);
+ });
+ await check("limited Testnet direct fee cover requires a journal and prevents replay",async()=>{
+   const feeWallet=feeSender.publicKey();
+   assert.equal((await req("/api/sponsor",{action:"status",network:"testnet"})).data.directFeeAvailable,true);
+   const tx=new Stellar.TransactionBuilder(new Stellar.Account(feeWallet,"100"),{fee:Stellar.BASE_FEE,networkPassphrase:Stellar.Networks.TESTNET}).addOperation(Stellar.Operation.payment({destination,asset:new Stellar.Asset("USDC",issuer.publicKey()),amount:"4.25"})).setTimeout(180).build();tx.sign(feeSender);
+   const record={...rows[0],id:"fee-cover-qa",sender:feeWallet,createTx:Buffer.from(tx.hash()).toString("hex")};
+   const capability=randomBytes(32).toString("base64url");
+   const body={action:"submit-direct-fee",network:"testnet",xdr:tx.toXDR(),id:record.id,capability};
+   assert.equal((await req("/api/sponsor",{...body,network:"mainnet"})).status,403);
+   assert.equal((await req("/api/sponsor",body)).status,403);
+   assert.equal((await req("/api/transfer-intents",{action:"prepare",signedXdr:tx.toXDR(),capability,payload:{record}})).status,200);
+   assert.equal((await req("/api/sponsor",{...body,capability:"wrong"})).status,403);
+   const covered=await req("/api/sponsor",body);assert.equal(covered.status,200,JSON.stringify(covered.data));assert.equal(feeBroadcasts,1);
+   assert.equal((await req("/api/sponsor",body)).status,403);assert.equal(feeBroadcasts,1);
  });
  await check("logout clears cookie",async()=>{const r=await req("/api/owner-session",null,{},"DELETE");assert.match(r.headers.get("set-cookie"),/Max-Age=0/i);});
  console.log(JSON.stringify({passed:checks.length,checks},null,2));

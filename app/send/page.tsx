@@ -16,6 +16,7 @@ import { AmountHint } from "../amount-hint";
 import { ClaimShareActions } from "../claim-share";
 import { ReceiptActions } from "../receipt-actions";
 import { prepareTransfer, transferKey, type PreparedTransfer } from "../transfer-review";
+import { requireEmailBackup } from "@/lib/browser-wallet";
 import { TransferReviewCard } from "../transfer-review-card";
 import { validTransferAmount, validRecipient } from "../../lib/transfer-rules.mjs";
 
@@ -86,7 +87,7 @@ function SendInner() {
   async function reviewSend() {
     if (!wallet || busy || !modeReady || currentMode() !== mode) return;
     setBusy("send"); setError(""); setResult(null); setStage("checking"); setStageMessage("Checking recipient, balance and fees.");
-    try { await assertRecordingReady(); setReview(await prepareTransfer(transferInput)); setStage("idle"); setStageMessage(""); }
+    try { await requireEmailBackup(wallet,kind); await assertRecordingReady(); setReview(await prepareTransfer(transferInput)); setStage("idle"); setStageMessage(""); }
     catch (e: any) { setStage("failed"); setStageMessage(e?.message || "Could not prepare transfer."); }
     finally { setBusy(""); }
   }
@@ -106,10 +107,11 @@ function SendInner() {
   async function walletSend() {
     if (!review || review.key !== draftKey || busy || pendingRecord || !modeReady || currentMode() !== mode) return;
     if (Date.now() - review.preparedAt > 120000) { setReview(null); setStage("failed"); setStageMessage("Review expired. Review the transfer again."); return; }
-    const { passphrase, horizon, issuer, destination, id, escrowTicket, ready, sponsorCover, expiresAt, tx, amount: sendAmount } = review;
+    const { passphrase, horizon, issuer, destination, id, escrowTicket, ready, sponsorCover, feeCover, expiresAt, tx, amount: sendAmount } = review;
     let submitted = false;
     setBusy("send"); setError(""); setStage("opening"); setStageMessage("Approve the reviewed transfer.");
     try {
+      await requireEmailBackup(wallet,kind);
       const signedXdr = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve ${amount} ${asset} in ${displayName}.` : next === "approved" ? "Approved. Sending now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
       setStage("sending"); setStageMessage("Your approval is in. Sending on Stellar.");
       const send = {
@@ -125,8 +127,8 @@ function SendInner() {
       setPendingRecord(journal);
       let result: any;
       submitted = true;
-      if (sponsorCover) {
-        const covered = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit-sponsored", xdr: signedXdr, network: live ? "mainnet" : "testnet" }) });
+      if (sponsorCover || feeCover) {
+        const covered = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: feeCover ? "submit-direct-fee" : "submit-sponsored", id:journal.id, capability:journal.capability, xdr: signedXdr, network: live ? "mainnet" : "testnet" }) });
         const coveredData = await covered.json();
         if (!covered.ok) throw new Error(coveredData.error || "Send failed. Nothing was sent.");
         result = coveredData;
