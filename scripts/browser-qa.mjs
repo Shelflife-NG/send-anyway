@@ -94,10 +94,29 @@ page.on("pageerror",e=>errors.push(e.message));
 page.setDefaultTimeout(7000);
 async function open(path) { const r=await page.goto(base+path,{waitUntil:"domcontentloaded"}); assert(r?.ok(),path); await page.waitForTimeout(350); }
 async function check(label,fn){try{await fn();console.log("PASS",label)}catch(e){failures.push(label+": "+e.message);console.log("FAIL",label,e.message, "\nPAGE:",(await page.locator("body").innerText().catch(()=>"")).slice(-1600))}}
-const routes=["/","/pricing","/docs","/privacy","/terms","/wallet","/wallet/send","/wallet/receive","/wallet/swap","/wallet/activity","/wallet/settings","/wallet/claim","/wallet?tab=more","/send","/claim/sample01#fixture-token","/claim/expired01#fixture-token","/receipt/sample01","/receipt/missing1","/developers","/developers/keys","/developers/transactions","/developers/receivers","/developers/webhooks","/developers/settings","/developers/api-test"];
+const routes=["/","/pricing","/docs","/blog","/blog/cash-out","/blog/network-fees","/blog/get-xlm","/blog/wallet-keys","/blog/back-up-wallet","/blog/wallet-security","/blog/email-payments","/blog/send-money","/blog/receive-money","/blog/swap-assets","/privacy","/terms","/wallet","/wallet/send","/wallet/receive","/wallet/swap","/wallet/activity","/wallet/settings","/wallet/claim","/wallet?tab=more","/send","/claim/sample01#fixture-token","/claim/expired01#fixture-token","/receipt/sample01","/receipt/missing1","/developers","/developers/keys","/developers/transactions","/developers/receivers","/developers/webhooks","/developers/settings","/developers/api-test"];
 let examined=0;
 try {
   if (!process.env.QA_AUTH_ONLY) {
+  await check("blog navigation and contextual cash-out links",async()=>{
+    await open("/blog");await page.getByRole("heading",{name:"Blog",exact:true}).waitFor();
+    await page.getByRole("link",{name:/How to turn USDC or XLM into cash/}).click();
+    await page.getByRole("heading",{name:"How to turn USDC or XLM into cash"}).waitFor();
+    await page.getByRole("link",{name:"network fee and any required account reserve"}).click();
+    await page.getByRole("heading",{name:"Why do I need XLM to send or swap?"}).waitFor();
+    await page.getByRole("link",{name:/Get a small amount of XLM on Stellar/}).click();
+    await page.getByRole("heading",{name:"How to get XLM and fund your wallet"}).waitFor();
+  });
+  await check("dark home sections use transparent backgrounds",async()=>{
+    await open("/wallet");await page.getByRole("heading",{name:"Assets",exact:true}).waitFor();
+    await page.evaluate(()=>{localStorage.setItem("anyway-theme","dark");document.documentElement.dataset.theme="dark";window.dispatchEvent(new Event("anyway-theme"));});
+    for(const width of [390,768,1024,1440]){
+      await page.setViewportSize({width,height:844});
+      const backgrounds=await page.locator(".wallet-home .wallet-section").evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor));
+      assert(backgrounds.length>=2);assert(backgrounds.every(color=>color==="rgba(0, 0, 0, 0)"));
+    }
+    await page.evaluate(()=>{localStorage.setItem("anyway-theme","light");document.documentElement.dataset.theme="light";window.dispatchEvent(new Event("anyway-theme"));});
+  });
   await check("branded missing route",async()=>{
     const response=await page.goto(base+"/qa-page-not-found");
     assert.equal(response.status(),404);

@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { testIssuer, testAssetIssuer, findSend, horizonFor } from "@/lib/stellar";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
+import { xlmFunding, fundingMessage } from "@/lib/stellar-funding.mjs";
 import { setupGrant, verifySetupGrant, walletSigned } from "@/lib/sponsor-policy";
 import { recordActivity } from "@/lib/activity";
 
@@ -42,19 +43,16 @@ export async function POST(req: NextRequest) {
   const passphrase = mainnet ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
   const server = horizon(mainnet);
   const statusOnly=body.action === "status";
-  // Direct fee cover uses an explicitly configured, separate Testnet-only key.
-  // Never use a USDC issuer, production key, or automatic live sponsorship.
-  let feeKeys: StellarSdk.Keypair|null = null;
-  if(!mainnet && process.env.TESTNET_FEE_SPONSOR_SECRET)try{
-    feeKeys=StellarSdk.Keypair.fromSecret(process.env.TESTNET_FEE_SPONSOR_SECRET);
-    if(feeKeys.publicKey()===testAssetIssuer())feeKeys=null;
-  }catch{}
-  const sponsorKeys = (!mainnet && (statusOnly||body.action==="submit-direct-fee")) ? null : await sponsor(mainnet).catch(() => null);
+  if(body.action==="submit-direct-fee")return NextResponse.json({error:"Normal payments use your own XLM for network fees. No payment was submitted."},{status:403});
+  // No public fee subsidy for normal payments. The Testnet issuer may
+  // sponsor disposable test setup/escrow; existing Live claims retain their
+  // explicitly configured legacy recovery path.
+  const sponsorKeys = (mainnet && body.action!=="feebump" || !mainnet && statusOnly) ? null : await sponsor(mainnet).catch(() => null);
 
   try {
     if (body.action === "status") {
       const key = mainnet ? sponsorKeys?.publicKey() : (()=>{try{return testAssetIssuer();}catch{return undefined;}})();
-      const directFeeAvailable=Boolean(feeKeys && await sponsorSpendableXlm(server,feeKeys)>=0.01);
+      const directFeeAvailable=false;
       if (!key) return NextResponse.json({ available: false, directFeeAvailable, reason: "not-funded" });
       const spendable = await sponsorSpendableXlm(server, StellarSdk.Keypair.fromPublicKey(key));
       return NextResponse.json({
@@ -63,36 +61,6 @@ export async function POST(req: NextRequest) {
         sponsor: key,
         reason: spendable < 0 ? "sponsor-missing" : spendable >= 1.01 ? "ready" : "sponsor-low",
       });
-    }
-
-    if(body.action==="submit-direct-fee"){
-      if(mainnet)return NextResponse.json({error:"Live fee sponsorship is disabled."},{status:403});
-      if(!feeKeys)return NextResponse.json({error:"Fee cover is not configured."},{status:503});
-      const inner=StellarSdk.TransactionBuilder.fromXDR(String(body.xdr||""),passphrase) as StellarSdk.Transaction;
-      const innerHash=Buffer.from(inner.hash()).toString("hex"),id=String(body.id||""),capability=String(body.capability||"");
-      const entry=await journalEntry(id,capability);
-      if(!entry||entry.completed||entry.network!==network||entry.inner_hash!==innerHash||entry.tx_hash!==innerHash||Date.parse(entry.expires_at)<=Date.now())
-        return NextResponse.json({error:"No eligible pending transfer approval."},{status:403});
-      const record=journalPayload(entry).record,op:any=inner.operations?.[0];
-      if(record.route!=="direct"||record.asset!=="USDC"||inner.source===feeKeys.publicKey()||
-         !walletSigned(inner,inner.source)||inner.operations.length!==1||op?.type!=="payment"||
-         op.source&&op.source!==inner.source||op.destination===inner.source||op.destination===feeKeys.publicKey()||
-         op.asset?.getCode()!=="USDC"||op.asset?.getIssuer()!==testAssetIssuer()||Number(inner.fee)>1000)
-        return NextResponse.json({error:"This transfer is not eligible for fee cover."},{status:403});
-      const available=await sponsorSpendableXlm(server,StellarSdk.Keypair.fromPublicKey(inner.source));
-      if(available<0 || available>=0.01 || await sponsorSpendableXlm(server,feeKeys)<0.01)
-        return NextResponse.json({error:"Fee cover is unavailable. Use your own XLM when possible."},{status:503});
-      // Conservative attempt limits, shared by all serverless instances.
-      // Max 20 fee bumps per 24-hour window, 2 per sender; at most 0.004
-      // XLM in max fee exposure per window. Reject rather than spend more.
-      if(await rateLimited("direct-fee-wallet:"+inner.source,2,86400000)||await rateLimited("direct-fee-budget:v1",20,86400000))
-        return NextResponse.json({error:"Fee cover limit reached. Use your own XLM or try later."},{status:429});
-      const bump=StellarSdk.TransactionBuilder.buildFeeBumpTransaction(feeKeys,"1000",inner,passphrase);
-      bump.sign(feeKeys);
-      if(!await bindSponsoredHash(id,capability,network,innerHash,Buffer.from(bump.hash()).toString("hex")))
-        return NextResponse.json({error:"This approval is already being processed."},{status:409});
-      const result:any=await server.submitTransaction(bump);
-      return NextResponse.json({hash:result.hash,result_xdr:result.result_xdr});
     }
 
     if (body.action === "submit-sponsored") {
@@ -146,8 +114,11 @@ export async function POST(req: NextRequest) {
       const tx = StellarSdk.TransactionBuilder.fromXDR(String(body.xdr || ""), passphrase) as StellarSdk.Transaction;
       const approved=verifySetupGrant(tx,String(body.setupGrant||""),network);
       if(!approved)return NextResponse.json({error:"Setup approval is invalid or expired. Request a fresh setup."},{status:403});
-      if(await rateLimited("sponsor-setup:"+approved,2,86400000)||await rateLimited("sponsor-budget:"+network,20,86400000))return NextResponse.json({error:"Setup limit reached. Try again later."},{status:429});
-      if (sponsorKeys && (tx.source===sponsorKeys.publicKey() || tx.operations.some(op=>op.source===sponsorKeys.publicKey()))) tx.sign(sponsorKeys);
+      const subsidized=Boolean(sponsorKeys && (tx.source===sponsorKeys.publicKey() || tx.operations.some(op=>op.source===sponsorKeys.publicKey())));
+      if(subsidized){
+        if(await rateLimited("sponsor-setup:"+approved,2,86400000)||await rateLimited("sponsor-budget:"+network,20,86400000))return NextResponse.json({error:"Testnet setup temporarily unavailable. Try again later."},{status:429});
+        tx.sign(sponsorKeys!);
+      }
       const result: any = await server.submitTransaction(tx);
       const trustOp: any = (tx.operations || []).find((op: any) => op.type === "changeTrust");
       const readyWallet = trustOp?.source || tx.source;
@@ -186,16 +157,19 @@ export async function POST(req: NextRequest) {
     const asset = new StellarSdk.Asset("USDC", issuer);
 
     let account: any = null;
-    try { account = await server.loadAccount(destination); } catch {}
+    try { account = await server.loadAccount(destination); } catch (error:any) { if(error?.response?.status!==404)throw error; }
     const hasTrust = Boolean(account?.balances?.some((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer));
     if (account && (body.asset === "XLM" || hasTrust)) {
       return NextResponse.json({ ready: true, stage: "ready" });
     }
     if (!sponsorKeys) {
       if (!account) {
-        return NextResponse.json({ error: "This live wallet does not exist on Stellar yet, and live setup cover is not funded. Receive XLM from another wallet first, then enable USDC." }, { status: 501 });
+        return NextResponse.json({ error: "Receive XLM on Stellar to activate this wallet, then enable USDC. See Get XLM for help." }, { status: 501 });
       }
-      const selfTx = new StellarSdk.TransactionBuilder(await server.loadAccount(destination), { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
+      const latest=await server.ledgers().order("desc").limit(1).call();
+      const funding=xlmFunding(account,{baseReserveStroops:Number(latest.records[0]?.base_reserve_in_stroops),feeStroops:Number(StellarSdk.BASE_FEE),additionalReserves:1});
+      if(!funding.ready)return NextResponse.json({error:fundingMessage(funding)},{status:400});
+      const selfTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
         .addOperation(StellarSdk.Operation.changeTrust({ asset, source: destination }))
         .setTimeout(180)
         .build();

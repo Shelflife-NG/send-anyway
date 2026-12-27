@@ -70,4 +70,4 @@ await pay.recordSend(signedSendRecord);`}</pre>
   );
 }
 
-export const metadata: Metadata = pageMeta("Send crypto by email", "Send USDC or XLM on Stellar to an email or wallet address, even when the recipient does not have a wallet yet.", "/");
+export const metadata: Metadata = pageMeta("Send money on Stellar", "Send USDC or XLM directly to a Stellar wallet. Test email claim links and explore helpful wallet guides.", "/");

@@ -17,7 +17,9 @@ import { ClaimShareActions } from "../claim-share";
 import { ReceiptActions } from "../receipt-actions";
 import { prepareTransfer, transferKey, type PreparedTransfer } from "../transfer-review";
 import { requireEmailBackup } from "@/lib/browser-wallet";
+import { FundingHelp } from "../funding-help";
 import { TransferReviewCard } from "../transfer-review-card";
+import { xlmFunding } from "../../lib/stellar-funding.mjs";
 import { validTransferAmount, validRecipient } from "../../lib/transfer-rules.mjs";
 
 function SendInner() {
@@ -59,7 +61,7 @@ function SendInner() {
         const account: any = await horizon.loadAccount(wallet);
         const usdc = account.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === CIRCLE_USDC_ISSUER);
         const xlm = account.balances.find((b: any) => b.asset_type === "native");
-        setBalances({ accountExists: true, hasTrustline: Boolean(usdc), usdcBalance: usdc?.balance || "0", xlmBalance: xlm?.balance || "0", reserveXlm: ((2 + (account.subentry_count || 0) + (account.num_sponsoring || 0) - (account.num_sponsored || 0)) * 0.5).toFixed(1) });
+        setBalances({ accountExists: true, hasTrustline: Boolean(usdc), usdcBalance: usdc?.balance || "0", xlmBalance: xlm?.balance || "0", xlmSpendable: Math.max(0,xlmFunding(account).available-Number(StellarSdk.BASE_FEE)/1e7) });
       } catch {
         setBalances({ accountExists: false, hasTrustline: false, usdcBalance: "0", xlmBalance: "0" });
       }
@@ -107,7 +109,7 @@ function SendInner() {
   async function walletSend() {
     if (!review || review.key !== draftKey || busy || pendingRecord || !modeReady || currentMode() !== mode) return;
     if (Date.now() - review.preparedAt > 120000) { setReview(null); setStage("failed"); setStageMessage("Review expired. Review the transfer again."); return; }
-    const { passphrase, horizon, issuer, destination, id, escrowTicket, ready, sponsorCover, feeCover, expiresAt, tx, amount: sendAmount } = review;
+    const { passphrase, horizon, issuer, destination, id, escrowTicket, ready, sponsorCover, expiresAt, tx, amount: sendAmount } = review;
     let submitted = false;
     setBusy("send"); setError(""); setStage("opening"); setStageMessage("Approve the reviewed transfer.");
     try {
@@ -127,8 +129,8 @@ function SendInner() {
       setPendingRecord(journal);
       let result: any;
       submitted = true;
-      if (sponsorCover || feeCover) {
-        const covered = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: feeCover ? "submit-direct-fee" : "submit-sponsored", id:journal.id, capability:journal.capability, xdr: signedXdr, network: live ? "mainnet" : "testnet" }) });
+      if (sponsorCover) {
+        const covered = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit-sponsored", id:journal.id, capability:journal.capability, xdr: signedXdr, network: live ? "mainnet" : "testnet" }) });
         const coveredData = await covered.json();
         if (!covered.ok) throw new Error(coveredData.error || "Send failed. Nothing was sent.");
         result = coveredData;
@@ -241,7 +243,7 @@ function SendInner() {
                   <input id="standalone-amount" className="input amount-input num" placeholder="0.00" value={amount} disabled={Boolean(busy || review)} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
                   <AmountHint
                     balance={balances ? Number(asset === "USDC" ? balances.usdcBalance || 0 : balances.xlmBalance || 0) : null}
-                    maxValue={balances ? (asset === "USDC" ? Number(balances.usdcBalance || 0) : Math.max(0, Number(balances.xlmBalance || 0) - Number(balances.reserveXlm || 1.5) - 0.01)) : null}
+                    maxValue={balances ? (asset === "USDC" ? Number(balances.usdcBalance || 0) : balances.xlmSpendable ?? Math.max(0, Number(balances.xlmBalance || 0) - Number(balances.reserveXlm || 1.5) - Number(StellarSdk.BASE_FEE)/1e7)) : null}
                     asset={asset}
                     value={amount}
                     onMax={setAmount}
@@ -278,6 +280,7 @@ function SendInner() {
                   </div>
                   {review && <TransferReviewCard review={review} busy={Boolean(busy)} onEdit={() => setReview(null)} onConfirm={walletSend} />}
                   <FlowStatus stage={stage} message={stageMessage} />
+                  <FundingHelp live={live} low={stage==="failed"&&/XLM|network fee|reserve/i.test(stageMessage)}/>
                   {pendingRecord&&pendingRecord.record.sender===wallet&&<div className="note-box"><p>We are checking your transfer automatically. You can leave and return here. Checking never sends another payment.</p><button type="button" className="btn-ghost" disabled={Boolean(busy)} onClick={retryRecord}>Check transfer status</button></div>}
                                   </div>
               </>

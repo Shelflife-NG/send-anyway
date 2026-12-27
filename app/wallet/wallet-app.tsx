@@ -24,9 +24,11 @@ import { ReceiptActions } from "../receipt-actions";
 import { HowTo } from "../how-to";
 import { prepareTransfer, transferKey, type PreparedTransfer } from "../transfer-review";
 import { useDialogFocus } from "../dialog-focus";
+import { FundingHelp } from "../funding-help";
 import { TransferReviewCard } from "../transfer-review-card";
 import { AssetIcon } from "../asset-icon";
 import { HelpTip } from "../help-tip";
+import { xlmFunding, fundingMessage } from "../../lib/stellar-funding.mjs";
 import { validTransferAmount, validRecipient } from "../../lib/transfer-rules.mjs";
 
 export default function WalletApp({ initialTab = "home" }: { initialTab?: string }) {
@@ -240,8 +242,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       const usdc = account.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
       const xlm = account.balances.find((b: any) => b.asset_type === "native");
       // XLM locked as reserve cannot move, so Max uses what is spendable.
-      const reserve = (2 + (account.subentry_count || 0) + (account.num_sponsoring || 0) - (account.num_sponsored || 0)) * 0.5;
-      const xlmSpendable = Math.max(0, Number(xlm?.balance || 0) - Number(xlm?.selling_liabilities || 0) - reserve - 0.01);
+      const xlmSpendable = Math.max(0, xlmFunding(account).available - Number(StellarSdk.BASE_FEE)/1e7);
       const otherUsdc = account.balances.some((b: any) => b.asset_code === "USDC" && b.asset_issuer !== issuer && Number(b.balance) > 0);
       if (!current()) return;
       setBalances({ exists: true, usdc: usdc?.balance || "0", usdcSpendable: Math.max(0,Number(usdc?.balance||0)-Number(usdc?.selling_liabilities||0)), xlm: xlm?.balance || "0", trustline: Boolean(usdc), xlmUsd: null, xlmSpendable, otherUsdc });
@@ -392,7 +393,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   async function sendMoney() {
     if (!review || busy || pendingRecord || !modeReady || currentMode() !== mode || review.key !== draftKey) return;
     if (Date.now() - review.preparedAt > 120000) { setReview(null); setStage("failed"); setStageMessage("Review expired. Review the transfer again."); return; }
-    const { passphrase, horizon, issuer, destination, id, escrowTicket, ready, sponsorCover, feeCover, expiresAt, tx, amount: sendAmount } = review;
+    const { passphrase, horizon, issuer, destination, id, escrowTicket, ready, sponsorCover, expiresAt, tx, amount: sendAmount } = review;
     let submitted = false;
     setBusy(true); setStage("opening"); setStageMessage("Approve the reviewed transfer.");
     try {
@@ -411,8 +412,8 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       setPendingRecord(journal);
       let result: any;
       submitted = true;
-      if (sponsorCover || feeCover) {
-        const covered = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: feeCover ? "submit-direct-fee" : "submit-sponsored", id:journal.id, capability:journal.capability, xdr: signed, network: live ? "mainnet" : "testnet" }) });
+      if (sponsorCover) {
+        const covered = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit-sponsored", id:journal.id, capability:journal.capability, xdr: signed, network: live ? "mainnet" : "testnet" }) });
         const coveredData = await covered.json();
         if (!covered.ok) throw new Error(coveredData.error || "Send failed. Nothing was sent.");
         result = coveredData;
@@ -488,6 +489,9 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       const path = quote.path.map((item: any) => item.asset_type === "native" ? StellarSdk.Asset.native() : new StellarSdk.Asset(item.asset_code, item.asset_issuer));
       const least = (Number(quote.receive) * (1 - slippage / 100)).toFixed(7);
       const source = await horizon.loadAccount(wallet);
+      const latest = await horizon.ledgers().order("desc").limit(1).call();
+      const funding=xlmFunding(source,{baseReserveStroops:Number(latest.records[0]?.base_reserve_in_stroops),feeStroops:Number(StellarSdk.BASE_FEE),xlmAmount:quote.from==="XLM"?Number(quote.amount):0});
+      if(!funding.ready)throw new Error(fundingMessage(funding));
       const tx = new StellarSdk.TransactionBuilder(source, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
         .addOperation(StellarSdk.Operation.pathPaymentStrictSend({
           sendAsset: make(quote.from), sendAmount: quote.amount, destination: wallet,
@@ -801,13 +805,14 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             {balances && !balances.trustline && <section className="wallet-backup-prompt wallet-receive-prompt"><AssetIcon asset="USDC" size={32}/><div><h2>Set up USDC</h2><p>{balances.exists?"Enable USDC to receive dollars directly.":"Activate your wallet to receive USDC and XLM."}</p></div><button className="btn" disabled={busy} onClick={()=>go("receive")}>Set up</button></section>}
             {pendingRecord&&<section className="wallet-backup-prompt"><ClockCounterClockwise size={25}/><div><h2>Transfer pending confirmation</h2><p>Check its status without sending again.</p></div><button className="btn-ghost" onClick={()=>go("send")}>View transfer</button></section>}
             {incomingClaims.length>0&&<button type="button" className="wallet-waiting" onClick={()=>go("receive")}><span><ArrowDownLeft size={21}/></span><b>{incomingClaims.length===1?"A payment is waiting for you":incomingClaims.length+" payments waiting for you"}</b><CaretRight size={18}/></button>}
-            {kind==="browser"&&saved?.publicKey===wallet&&(backupStatus?.hasBackup!==true||backupStatus?.version!==2)&&<section className="wallet-backup-prompt"><ShieldCheck size={27} weight="duotone"/><div><h2>{backupStatus?.version===1?"Upgrade your wallet backup":"Back up your wallet"}</h2><p>Confirm your email and save your encrypted backup to recover your wallet on another device.</p></div><button className="btn" disabled={busy} onClick={()=>{setSettingsSection("security");go("settings");}}>Set up backup</button></section>}
+            {kind==="browser"&&saved?.publicKey===wallet&&(backupStatus?.hasBackup!==true||backupStatus?.version!==2)&&<section className="wallet-backup-prompt"><ShieldCheck size={27} weight="duotone"/><div><h2>{backupStatus?.version===1?"Upgrade your wallet backup":"Back up your wallet"}</h2><p>Set up recovery so you can open your wallet on another device.</p></div><button className="btn" disabled={busy} onClick={()=>{setSettingsSection("security");go("settings");}}>Set up backup</button></section>}
             {waiting.length > 0 && <button type="button" className="wallet-waiting" onClick={() => {setActivityFilter("waiting");go("activity");}}><span><ClockCounterClockwise size={21} weight="duotone" /></span><b>Transfers waiting to be claimed</b><CaretRight size={18} aria-hidden="true"/></button>}
 
             <section className="wallet-section">
               <div className="wallet-section-head"><h2>Assets</h2></div>
               <div className="wallet-asset"><AssetIcon asset="USDC" size={36}/><div><b>USDC</b><small>Dollar-linked stablecoin</small></div><strong className="num">{!showBalance?"••••":balances ? `${money(Number(balances.usdc))} USDC` : balanceError ? "Unavailable" : <span className="skeleton balance-row-skeleton" aria-label="Loading USDC"/>}</strong></div>
               <div className="wallet-asset"><AssetIcon asset="XLM" size={36}/><div><b>XLM</b><small>{showBalance && balances?.xlmUsd ? `Stellar · ≈ $${money(Number(balances.xlm) * balances.xlmUsd)}` : "Stellar"}</small></div><strong className="num">{!showBalance?"••••":balances ? `${money(Number(balances.xlm))} XLM` : balanceError ? "Unavailable" : <span className="skeleton balance-row-skeleton" aria-label="Loading XLM"/>}</strong></div>
+              {live&&<Link href="/blog/cash-out" className="wallet-cashout"><div><b>Cash out</b><small>Learn how to withdraw to a bank account</small></div><CaretRight size={20}/></Link>}
             </section>
 
             <section className="wallet-section">
@@ -848,6 +853,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             <button className="btn wallet-big-btn" onClick={reviewMoney} disabled={busy || !modeReady || !validTransferAmount(amount) || !validRecipient(contact, confirmContact) || (sentKey === draftKey || Boolean(pendingRecord))}>{busy ? "Checking transfer…" : sentKey === draftKey ? "Transfer submitted" : "Review transfer"}</button>
             </>}
             <FlowStatus stage={stage} message={stageMessage} />
+            <FundingHelp live={live} low={stage==="failed"&&/XLM|network fee|reserve/i.test(stageMessage)}/>
             {pendingRecord&&pendingRecord.record.sender===wallet&&<div className="note-box"><p>We are checking your transfer automatically. You can leave and return here. Checking never sends another payment.</p><button type="button" className="btn-ghost" disabled={busy} onClick={retryRecord}>Check transfer status</button></div>}
             {stage === "done" && lastReceipt && <ReceiptActions id={lastReceipt} />}
             {lastClaimLink && <ClaimShareActions link={lastClaimLink} email={lastClaim?.email} amount={lastClaim?.amount} asset={lastClaim?.asset} onCopied={() => toast("Claim link copied.", "ok")} />}
@@ -902,6 +908,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             {balances && !balances.trustline && <button className="btn-ghost" onClick={setupWallet} disabled={busy}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : "Opening wallet..." : "Enable USDC"}</button>}
             <button className="btn wallet-big-btn" onClick={swapQuote ? doSwap : getSwapQuote} disabled={busy || !validTransferAmount(swapAmount)}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : "Checking price..." : swapQuote ? `Swap ${swapFrom} to ${swapTo}` : "Get quote"}</button>
             <FlowStatus stage={stage} message={stageMessage} label={stage === "sending" ? "Swapping on Stellar" : undefined} />
+            <FundingHelp live={live} low={stage==="failed"&&/XLM|network fee|reserve/i.test(stageMessage)}/>
             {stage === "done" && swapReceipt && <ReceiptActions id={swapReceipt} />}
             {swapQuote && <button type="button" className="btn-ghost" onClick={getSwapQuote} disabled={busy}>Refresh quote</button>}
           </section>
@@ -918,6 +925,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             {balances && live && !balances.exists && <p className="muted small">Receive XLM first to activate this address. Then enable USDC.</p>}
             {balances && !balances.trustline && (balances.exists || !live) && <button className="btn wallet-big-btn" onClick={setupWallet} disabled={busy}>{busy?"Setting up…":"Enable USDC"}</button>}
             <FlowStatus stage={stage} message={stageMessage}/>
+            <FundingHelp live={live} low={Boolean(balances&&!balances.trustline)}/>
             <button className="btn-ghost" onClick={()=>go("claim")}>Claim a payment link <CaretRight size={16}/></button>
           </section>
         ) : tab === "claim" ? (
@@ -944,9 +952,9 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
               {wallet && <div><b>{kind === "browser" ? "Signed in" : "Connected wallet"}</b><span>{kind === "browser" ? "Wallet stays on this device." : displayName}</span><button type="button" className="settings-action" onClick={disconnectWallet}>{kind === "browser" ? "Sign out" : "Disconnect"}</button></div>}
               <div><b>Developer tools</b><span>API keys, webhooks and integration settings.</span><Link href="/developers" className="settings-action">Open developer workspace <CaretRight size={17}/></Link></div>
               </div></section>}
-              {settingsSection==="security"&&<section className="settings-section"><h2>Security and backup</h2><div className="settings-group-body">
+              {settingsSection==="security"&&<section className="settings-section"><h2>Security and backup</h2><div className="wallet-funding-links"><Link href="/blog/back-up-wallet">How recovery works</Link><Link href="/blog/wallet-keys">About wallet keys</Link></div><div className="settings-group-body">
               <div className="private-key-box">
-                <b>1. Confirm your email</b>
+                <b>Confirm your email</b>
                 <span>{linkedEmail || saved?.email ? `Email: ${linkedEmail || saved.email}` : "Required for recovery on a new device."}</span>
                 <input className="input" type="email" value={signinEmail} onChange={(e) => setSigninEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
                 {signinState !== "sent" && signinState !== "verifying" && (
@@ -962,13 +970,13 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
               </div>
               {wallet && kind === "browser" && saved?.publicKey === wallet && (
                 <div className="private-key-box">
-                  <b>2. Save your encrypted backup</b>
+                  <b>Create recovery code</b>
                   <span>{backupStatus?.hasBackup ? backupStatus.version===1 ? "Older PIN backup. Upgrade to a recovery code." : `Saved for ${backupStatus.email}.` : "Not saved yet."}</span>
                   <button type="button" className="btn-ghost reveal-btn" onClick={saveEncryptedBackupNow} disabled={busy}>{busy ? "Saving..." : backupStatus?.hasBackup ? "Save encrypted backup again" : "Save encrypted backup"}</button>
                 </div>
               )}
               {wallet && kind==="browser" && saved?.publicKey===wallet && <div className="private-key-box">
-                <b>Additional recovery file</b><span>{fileBackup?"Backup created. Keep the file and recovery code separate.":"Keep a second encrypted copy offline. This does not replace your email backup."}</span>
+                <b>Download a recovery file</b><span>{fileBackup?"Backup created. Keep the file and recovery code separate.":"Keep a second encrypted copy offline. This does not replace your email backup."}</span>
                 <button className="btn-ghost reveal-btn" disabled={busy} onClick={saveOfflineBackup}>{busy?"Saving…":"Download encrypted backup"}</button>
               </div>}
               {wallet && kind === "browser" && saved?.publicKey === wallet && (

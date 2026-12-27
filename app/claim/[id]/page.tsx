@@ -10,6 +10,7 @@ import { createBrowserWallet, savedBrowserWallet, unlockBrowserWallet, setBrowse
 import { AssetIcon } from "../../asset-icon";
 import { askWalletPin } from "../../approval-gate";
 import { recordActivity } from "../../activity-client";
+import { FundingHelp } from "../../funding-help";
 import { FlowStatus } from "../../feedback";
 import { HowTo } from "../../how-to";
 import { ReceiptActions } from "../../receipt-actions";
@@ -86,9 +87,9 @@ export default function ClaimPage() {
     if (!res.ok) throw new Error(data.error || "Could not make this wallet ready.");
     if (data.ready) return;
     if (!sign) {
-      throw new Error("That address is not ready to receive yet and a pasted address cannot approve setup. Connect that wallet, or create a wallet here and we set it up for you.");
+      throw new Error("That address is not ready to receive yet and a pasted address cannot approve setup. Connect that wallet and approve setup, or choose an address that can already receive this asset.");
     }
-    setMessage("Setting up your wallet. We cover the Stellar reserve, you buy no XLM...");
+    setMessage(mainnet?"Approve the wallet setup. Stellar requires XLM for account reserves and fees.":"Setting up your Testnet wallet.");
     const signed = await sign(data.xdr);
     const submit = await fetch("/api/sponsor", {
       method: "POST", headers: { "content-type": "application/json" },
@@ -167,7 +168,7 @@ export default function ClaimPage() {
           const tx = StellarSdk.TransactionBuilder.fromXDR(xdr, passphrase) as StellarSdk.Transaction;
           await approveBrowserWallet({
             title: "Approve wallet setup",
-            detail: "Make this wallet ready to receive your money. We cover the Stellar reserve, you buy no XLM.",
+            detail: mainnet ? "Make this wallet ready to receive. Stellar requires XLM for account reserves and fees." : "Make this Testnet wallet ready to receive.",
             challenge: new Uint8Array(tx.hash()),
           });
           tx.sign(keys);
@@ -421,6 +422,7 @@ export default function ClaimPage() {
             )}
 
             {message && state !== "done" && (
+              <FundingHelp live={mainnet} low={/XLM|fee|reserve/i.test(message)}/>
               <FlowStatus
                 stage={state === "claiming" || state === "creating" ? "sending" : /fail|error|not valid|could not|wrong/i.test(message) ? "failed" : "idle"}
                 message={message}

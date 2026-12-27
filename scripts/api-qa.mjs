@@ -116,9 +116,9 @@ try {
    for(const bad of [{...payload,record:{...r,contact:"attacker@example.test"}},{...payload,escrowTicket:"invalid"},{...payload,escrowSecret:sender.secret()}])assert.equal((await req("/api/transfer-intents",{...intent,payload:bad})).status,503);
    assert.equal((await req("/api/transfer-intents",intent)).status,200);
  });
- await check("limited Testnet direct fee cover requires a journal and prevents replay",async()=>{
+ await check("ordinary fee sponsorship is disabled even with a signed journal",async()=>{
    const feeWallet=feeSender.publicKey();
-   assert.equal((await req("/api/sponsor",{action:"status",network:"testnet"})).data.directFeeAvailable,true);
+   assert.equal((await req("/api/sponsor",{action:"status",network:"testnet"})).data.directFeeAvailable,false);
    const tx=new Stellar.TransactionBuilder(new Stellar.Account(feeWallet,"100"),{fee:Stellar.BASE_FEE,networkPassphrase:Stellar.Networks.TESTNET}).addOperation(Stellar.Operation.payment({destination,asset:new Stellar.Asset("USDC",issuer.publicKey()),amount:"4.25"})).setTimeout(180).build();tx.sign(feeSender);
    const record={...rows[0],id:"fee-cover-qa",sender:feeWallet,createTx:Buffer.from(tx.hash()).toString("hex")};
    const capability=randomBytes(32).toString("base64url");
@@ -127,8 +127,8 @@ try {
    assert.equal((await req("/api/sponsor",body)).status,403);
    assert.equal((await req("/api/transfer-intents",{action:"prepare",signedXdr:tx.toXDR(),capability,payload:{record}})).status,200);
    assert.equal((await req("/api/sponsor",{...body,capability:"wrong"})).status,403);
-   const covered=await req("/api/sponsor",body);assert.equal(covered.status,200,JSON.stringify(covered.data));assert.equal(feeBroadcasts,1);
-   assert.equal((await req("/api/sponsor",body)).status,403);assert.equal(feeBroadcasts,1);
+   const covered=await req("/api/sponsor",body);assert.equal(covered.status,403,JSON.stringify(covered.data));assert.equal(feeBroadcasts,0);
+   assert.equal((await req("/api/sponsor",body)).status,403);assert.equal(feeBroadcasts,0);
  });
  await check("logout clears cookie",async()=>{const r=await req("/api/owner-session",null,{},"DELETE");assert.match(r.headers.get("set-cookie"),/Max-Age=0/i);});
  console.log(JSON.stringify({passed:checks.length,checks},null,2));
