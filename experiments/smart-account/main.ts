@@ -1,4 +1,4 @@
-import { SmartAccountKit, IndexedDBStorage, type StoredCredential } from "smart-account-kit";
+import { SmartAccountKit, IndexedDBStorage, createThresholdParams, type StoredCredential } from "smart-account-kit";
 import { Asset, Keypair, Networks, Horizon, StrKey } from "@stellar/stellar-sdk";
 
 // Development-only separate origin. Never accept a production RPC, network,
@@ -7,6 +7,7 @@ const testnet = Networks.TESTNET;
 const rpcUrl = "https://soroban-testnet.stellar.org";
 const accountWasmHash = "c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1";
 const webauthnVerifierAddress = "CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F";
+const thresholdPolicyAddress = "CB3FATQKCIRIQOCYRUPCQ2KREQ7T4RPKS7EAEOZWPEPUKWEDRVROBCEG";
 const nativeToken = Asset.native().contractId(testnet);
 import {parseRecovery,serializeRecovery} from "./recovery.mjs";
 const storage=new IndexedDBStorage();
@@ -66,6 +67,7 @@ async function instance(){
   kit=new SmartAccountKit({rpcUrl,networkPassphrase:testnet,accountWasmHash,webauthnVerifierAddress,
     acceptedWasmHashes:[accountWasmHash],acceptedBirthWasmHashes:[accountWasmHash],
     storage,deployerSecret:payer.secret(),indexerUrl:false,rpName:"Anyway Testnet pilot",
+    defaultPolicies:[{address:thresholdPolicyAddress,type:"threshold",installParams:createThresholdParams(1)}],
     signatureExpirationLedgers:120,timeoutInSeconds:60});
   return kit;
 }
@@ -113,6 +115,13 @@ button("enroll-recovery").onclick=()=>void run(async()=>{
   if(added.credentialId===original)throw Error("Choose a different authenticator.");
   const result=await client.signAndSubmitAdmin(added.transaction,{credentialId:original});
   if(!result.success)throw Error("Recovery signer addition did not confirm. Check the ledger before retrying.");
+  const threshold=client.policyClients.threshold(thresholdPolicyAddress);
+  const {result:rule}=await client.rules.get(0);
+  // Policy contracts maintain their own signer set. Update it after adding
+  // the recovery signer while the original signer is still available.
+  const sync=await client.signAndSubmitAdmin(await threshold.setThreshold(1,rule),{credentialId:original});
+  if(!sync.success)throw Error("Recovery policy update did not confirm: "+(sync.error?.message||"Unknown error").slice(0,200));
+  if(await threshold.getThreshold(0)!==1)throw Error("Recovery threshold is not one.");
   // Explicitly verify fresh user verification, immutable deployment and the
   // exact live recovery signer before permitting a metadata download.
   await client.disconnect();
