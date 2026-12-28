@@ -19,3 +19,14 @@ This service is a separate trust boundary, not a second Next.js API route. The m
 6. Test with controlled mail inbox. Sender reviews amount and email, signs a deposit with reservation hash in memo. Service binds exact signed deposit then verifies actual ledger result and claimant predicates. Recipient receives a short-lived OTP from the independent service. The service constructs precisely one atomic claim-and-payment, persists the signed envelope and hash before broadcast and reconciles a retry against that original hash. Resend requires sender proof and cannot alter the recipient or overwrite an active grant. The app independently verifies on-chain settlement before recording it.
 
 Run `node --test lib/email-authority.test.mjs` (local database and mocked KMS/mail/ledger) and `node scripts/email-authority-testnet-qa.mjs` (real Stellar Testnet, simulated KMS and controlled inbox). Never point the test at Mainnet. Physical and actual credit-asset interoperability / deployment tests remain required. The separate Testnet-only signer deliberately refuses Mainnet requests. Treat this as preview code until actual IAM, provider, monitoring and independent review pass. A failed/expired signed payout requires ledger reconciliation before any new envelope can be authorized; do not blind-retry or edit DB rows.
+
+### Testnet KMS account setup helper
+
+After creating a dedicated Ed25519 Cloud KMS key, install the repo dependencies and authenticate a narrowly scoped setup operator with Google Cloud CLI. Set `AUTHORITY_KMS_KEY_VERSION` to the full key resource and `AUTHORITY_USDC_ISSUER` to the app's Testnet issuer **public address**, then run:
+
+```sh
+node scripts/setup-email-authority-testnet.mjs
+node scripts/setup-email-authority-testnet.mjs --fund-testnet
+```
+
+The first command derives the public address without any transaction. The second uses Friendbot and the KMS key to sign only a Testnet trustline setup. No private key is exported. The service uses this address and needs only narrow online signing permission. This helper has not been executed against a real Cloud KMS project here (no cloud IAM access).

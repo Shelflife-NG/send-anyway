@@ -58,7 +58,7 @@ function claimHtml(send: Send, claimUrl: string, reminder: boolean) {
       ${note}
       <p style="color:#454745">Claim before ${escapeHtml(new Date(send.expiresAt).toUTCString())}. After that, the sender can reclaim it.</p>
       <p style="margin:28px 0"><a href="${escapeHtml(claimUrl)}" style="display:inline-block;background:#171400;color:#fff;text-decoration:none;font-weight:700;border-radius:999px;padding:15px 28px">Claim money</a></p>
-      <p style="color:#6a6c6a;font-size:14px;line-height:1.6">Keep this link private. Anyone with the full link can claim. If you already claimed it, ignore this email.</p>
+      <p style="color:#6a6c6a;font-size:14px;line-height:1.6">Keep this link private. The recipient must also verify their email before claiming. If you already claimed it, ignore this email.</p>
     </div>
   </div></body></html>`;
 }
