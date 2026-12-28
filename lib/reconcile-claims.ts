@@ -1,3 +1,4 @@
+import { managedEmail, managedEscrowAddress } from "./managed-email";
 import { database } from "./database";
 import { acquireSendLock } from "./send-lock";
 import { findSend, horizonFor, verifyTxOnChain, saveStore, fireWebhook } from "./stellar";
@@ -9,14 +10,20 @@ import { recordActivity } from "./activity";
 export async function reconcileClaims(limit=10) {
   const sql=database();
   if(!sql)return 0;
-  const candidates=await sql`select id from sends where status='waiting' and claim_tx is not null and escrow_secret_enc is not null order by updated_at asc limit ${limit}`;
+  const candidates=await sql`select id from sends where status='waiting' and (claim_tx is not null or escrow_secret_enc like 'managed-v1:%') and escrow_secret_enc is not null order by updated_at asc limit ${limit}`;
   let count=0;
   for(const row of candidates){
     const unlock=await acquireSendLock("send:"+row.id);
     if(!unlock)continue;
     try {
       const send=await findSend(row.id);
-      if(!send||send.status!=="waiting"||!send.claimTx||!send.escrowSecretEnc)continue;
+      if(!send||send.status!=="waiting"||!send.escrowSecretEnc)continue;
+      if(managedEscrowAddress(send.escrowSecretEnc)&&!send.claimTx){
+        const remote=await managedEmail("status",{id:send.id});
+        if(!remote.settled||!remote.hash||!await verifyTxOnChain(send,remote.hash,"claimed",remote.destination))continue;
+        send.claimTx=remote.hash;
+      }
+      if(!send.claimTx)continue;
       const hash=send.claimTx;
       const horizon=horizonFor(send.network);
       const ops:any=await horizon.operations().forTransaction(hash).limit(50).call();

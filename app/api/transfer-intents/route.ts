@@ -1,3 +1,4 @@
+import { managedEmail, managedEmailConfigured } from "@/lib/managed-email";
 import { reserveEmailEscrow } from "@/lib/email-escrow";
 import { liveEmailBlocked } from "@/lib/fraud-policy.mjs";
 import { NextRequest, NextResponse } from "next/server";
@@ -15,7 +16,7 @@ export async function POST(req:NextRequest){
     if(await rateLimited(clientKey(req,"transfer-intents"),60))return NextResponse.json({error:"Too many requests. Try again shortly."},{status:429});
     if(body.action==="escrow-prepare"){
       if(body.network!=="testnet")return NextResponse.json({error:"Live email transfers are disabled."},{status:403});
-      try{return NextResponse.json(reserveEmailEscrow(body));}
+      try{return NextResponse.json(managedEmailConfigured()?await managedEmail("reserve",body):reserveEmailEscrow(body));}
       catch{return NextResponse.json({error:"Could not reserve a claim wallet. No payment was sent."},{status:400});}
     }
     if(body.action==="prepare"){

@@ -94,7 +94,7 @@ page.on("pageerror",e=>errors.push(e.message));
 page.setDefaultTimeout(7000);
 async function open(path) { const r=await page.goto(base+path,{waitUntil:"domcontentloaded"}); assert(r?.ok(),path); await page.waitForTimeout(350); }
 async function check(label,fn){try{await fn();console.log("PASS",label)}catch(e){failures.push(label+": "+e.message);console.log("FAIL",label,e.message, "\nPAGE:",(await page.locator("body").innerText().catch(()=>"")).slice(-1600))}}
-const routes=["/","/pricing","/docs","/blog","/blog/cash-out","/blog/network-fees","/blog/get-xlm","/blog/wallet-keys","/blog/back-up-wallet","/blog/wallet-security","/blog/email-payments","/blog/send-money","/blog/receive-money","/blog/swap-assets","/privacy","/terms","/wallet","/wallet/send","/wallet/receive","/wallet/swap","/wallet/activity","/wallet/settings","/wallet/claim","/wallet?tab=more","/send","/claim/sample01#fixture-token","/claim/expired01#fixture-token","/receipt/sample01","/receipt/missing1","/developers","/developers/keys","/developers/transactions","/developers/receivers","/developers/webhooks","/developers/settings","/developers/api-test"];
+const routes=["/","/pricing","/docs","/blog","/blog/cash-out","/blog/network-fees","/blog/get-xlm","/blog/wallet-keys","/blog/back-up-wallet","/blog/wallet-security","/blog/email-payments","/blog/send-money","/blog/receive-money","/blog/swap-assets","/privacy","/terms","/wallet","/wallet/smart","/wallet/send","/wallet/receive","/wallet/swap","/wallet/activity","/wallet/settings","/wallet/claim","/wallet?tab=more","/send","/claim/sample01#fixture-token","/claim/expired01#fixture-token","/receipt/sample01","/receipt/missing1","/developers","/developers/keys","/developers/transactions","/developers/receivers","/developers/webhooks","/developers/settings","/developers/api-test"];
 let examined=0;
 try {
   if (!process.env.QA_AUTH_ONLY) {
@@ -103,8 +103,17 @@ try {
     const csp=first?.headers()["content-security-policy"]||"";
     const scripts=csp.split("; ").find(x=>x.startsWith("script-src "))||"";
     assert.match(scripts,/'nonce-[A-Za-z0-9+/]{32}'/);assert(!scripts.includes("unsafe-inline"));assert(!scripts.includes("unsafe-eval"));
-    await page.evaluate(()=>{const script=document.createElement("script");script.textContent="window.__qaInjectedScript=true";document.body.appendChild(script);script.remove();});
-    assert.equal(await page.evaluate(()=>Boolean(window.__qaInjectedScript)),false,"unnonced script must not execute");
+    // DevTools evaluate itself is privileged and can bypass CSP; inject into
+    // the network-delivered HTML instead, exercising normal parser execution.
+    await page.route(base+"/wallet?csp-injection-qa=1",async route=>{
+      const response=await route.fetch();
+      const html=await response.text();
+      assert(html.includes("</head>"));
+      await route.fulfill({response,body:html.replace("</head>","<script>window.__qaInjectedScript=true</script></head>")});
+    },{times:1});
+    const attack=await page.goto(base+"/wallet?csp-injection-qa=1",{waitUntil:"domcontentloaded"});
+    assert.match(attack?.headers()["content-security-policy"]||"",/'nonce-[A-Za-z0-9+/]{32}'/);
+    assert.equal(await page.evaluate(()=>Boolean(window.__qaInjectedScript)),false,"unnonced parser-injected script must not execute");
     const second=await page.goto(base+"/wallet",{waitUntil:"domcontentloaded"});
     assert.notEqual(second?.headers()["content-security-policy"],csp,"nonce must change with each full render");
     await page.getByRole("heading",{name:"Assets",exact:true}).waitFor();

@@ -1271,3 +1271,16 @@ html[data-theme="dark"] .claim-top .testnet-tag{background:#3a3000;color:#ffd95e
 .wallet-cashout svg{flex-shrink:0}
 @media(max-width:900px){.learn-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.learn-page{padding-block:36px 56px}.learn-grid{grid-template-columns:1fr}.learn-card{padding:18px}.learn-header{margin-bottom:28px}}
+
+/* Integrated passkey wallet uses the existing Anyway theme and controls. */
+.smart-wallet-page{width:min(100% - 32px,720px);margin:0 auto;padding:24px 0 64px}
+.smart-wallet-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px;flex-wrap:wrap}
+.smart-wallet-panel{padding:clamp(20px,4vw,36px);min-width:0}
+.smart-wallet-panel h1{margin:0 0 8px}.smart-wallet-panel h2{font-size:1.2rem;margin:0}
+.smart-wallet-stack{display:grid;gap:12px;min-width:0;margin-top:20px}
+.smart-wallet-stack section{border-top:1px solid var(--line);padding-top:22px;margin-top:12px}
+.smart-wallet-stack .btn,.smart-wallet-stack .btn-ghost{width:100%;min-height:44px;white-space:normal}
+.smart-wallet-stack .input{width:100%;min-width:0}
+.smart-wallet-address{overflow-wrap:anywhere;word-break:break-word}
+.smart-wallet-balance{font-size:2rem;font-weight:650;margin:0}
+.smart-wallet-message{margin-top:20px;overflow-wrap:anywhere}

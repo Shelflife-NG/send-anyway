@@ -1,3 +1,4 @@
+import { managedEmail, managedTicket, managedMarker } from "@/lib/managed-email";
 import { acquireSendLock } from "@/lib/send-lock";
 import { NextRequest, NextResponse } from "next/server";
 import { testAssetIssuer, readSendPage, findSend, saveStore, fireWebhook, verifyCreateTx } from "@/lib/stellar";
@@ -86,7 +87,8 @@ export async function POST(req: NextRequest) {
   const isEmail=record.contact.includes("@");
   if(isEmail && (record.route!=="claimable"||!/^\S+@[^\s@]+\.[^\s@]+$/.test(record.contact)||!/^[A-Za-z0-9_-]{43,128}$/.test(claimToken)))return NextResponse.json({error:"A waiting email transfer requires a valid claim token."},{status:400});
   if(!isEmail && record.contact && record.contact!==record.destination)return NextResponse.json({error:"Recipient does not match the transaction."},{status:400});
-  if(isEmail){
+  const managed=isEmail&&managedTicket(body.managedEscrowTicket);
+  if(isEmail&&!managed){
     try{if(StellarSdk.Keypair.fromSecret(String(body.escrowSecret||"")).publicKey()!==record.destination)throw Error();}catch{return NextResponse.json({error:"Claim wallet does not match the transaction."},{status:400});}
   }
   const claimPathFor=(send:any)=>`/claim/${send.id}#${claimToken}.${Buffer.from(JSON.stringify(publicSend(send))).toString("base64url")}`;
@@ -123,7 +125,12 @@ export async function POST(req: NextRequest) {
   record.owner = apiOwner || record.sender;
   record.viaApi = Boolean(apiOwner);
   if (isEmail) {
-    record.escrowSecretEnc = encryptSecret(String(body.escrowSecret));
+    if(managed){
+      if(record.network!=="testnet")return NextResponse.json({error:"Managed Live transfers are not enabled."},{status:403});
+      const confirmed=await managedEmail("register",{id:record.id,record,ticket:body.managedEscrowTicket,claimToken});
+      if(confirmed.balanceId!==record.balanceId)return NextResponse.json({error:"Independent deposit verification mismatch."},{status:409});
+      record.escrowSecretEnc=managedMarker(record.destination);
+    }else record.escrowSecretEnc = encryptSecret(String(body.escrowSecret));
     record.claimTokenHash = hashValue(String(body.claimToken));
     record.audit = JSON.stringify([{ at: new Date().toISOString(), action: "created", by: record.sender }]);
   }
@@ -160,3 +167,4 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ send: publicSend(record), emailConfigured: emailConfigured(creds) });
   } finally { if(unlockId)await unlockId().catch(()=>{}); await unlockTx().catch(()=>{}); }
 }
+

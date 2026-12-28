@@ -29,6 +29,7 @@ export async function prepareTransfer(input: TransferInput) {
   const id = crypto.randomUUID().replace(/-/g,"").slice(0,24);
   const expiresAt = new Date(Date.now() + Number(expiry) * 60000);
   let escrowTicket: string | undefined;
+  let escrowMemo: string | undefined;
   let destination = contact;
   if (!isAddress) {
     const response = await fetch("/api/transfer-intents", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"escrow-prepare",id,network,sender:wallet,contact,asset,amount,expiresAt:expiresAt.toISOString()})});
@@ -36,6 +37,7 @@ export async function prepareTransfer(input: TransferInput) {
     if (!response.ok || !StellarSdk.StrKey.isValidEd25519PublicKey(reservation.destination) || typeof reservation.ticket!=="string") throw new Error(reservation.error || "Could not prepare the payment. No money was sent.");
     destination = reservation.destination;
     escrowTicket = reservation.ticket;
+    if(reservation.ticket.startsWith("managed-v1:")){if(!/^[a-f0-9]{64}$/.test(reservation.memoHash||""))throw Error("Invalid managed reservation.");escrowMemo=reservation.memoHash;}
   }
   const ready = isAddress;
   let activatesAccount = false;
@@ -67,7 +69,7 @@ export async function prepareTransfer(input: TransferInput) {
   // Only disposable Testnet email escrow may use test reserve sponsorship.
   // Ordinary payments, including USDC, pay their own XLM fees.
   let sponsorCover: string | null = null;
-  if (!ready && !live) {
+  if (!ready && !live && !escrowMemo) {
     const sponsor = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "status", network }) }).then(r => r.json()).catch(() => null);
     if (sponsor?.available && sponsor.sponsor) sponsorCover = sponsor.sponsor;
   }
@@ -78,6 +80,7 @@ export async function prepareTransfer(input: TransferInput) {
   if(!funding.ready)throw new Error(fundingMessage(funding));
   const expirySeconds = String(Math.floor(expiresAt.getTime() / 1000));
   const builder = new StellarSdk.TransactionBuilder(source, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase });
+  if(escrowMemo)builder.addMemo(StellarSdk.Memo.hash(escrowMemo));
   if (activatesAccount) builder.addOperation(StellarSdk.Operation.createAccount({destination,startingBalance:amount}));
   else if (ready) builder.addOperation(StellarSdk.Operation.payment({ destination, asset: assetObj, amount }));
   else {

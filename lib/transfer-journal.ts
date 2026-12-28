@@ -1,3 +1,4 @@
+import { managedEmail, managedTicket, managedEmailConfigured } from "./managed-email";
 // Pre-broadcast journal. Only encrypted metadata is retained; never store a
 // signed transaction envelope or wallet seed in local storage.
 import { resolveEmailEscrow } from "./email-escrow";
@@ -14,6 +15,7 @@ const hash=(tx:Stellar.Transaction)=>Buffer.from(tx.hash()).toString("hex");
 export async function prepareJournal(body:any){
   const {record:input,claimToken,escrowTicket}=body.payload||{};
   let escrowSecret: string | undefined;
+  let managedEscrowTicket: string | undefined;
   if(body.payload?.escrowSecret)throw Error("New email transfers require a server escrow reservation.");
   const r=input&&Object.fromEntries(["id","amount","asset","issuer","destination","contact","note","route","status","createdAt","expiresAt","network","sender"].map(k=>[k,input[k]]));
   const capability=String(body.capability||"");
@@ -36,12 +38,20 @@ export async function prepareJournal(body:any){
     if(!op.claimants.some((c:any)=>c.destination===r.destination&&c.predicate.toXDR("base64")===before.toXDR("base64"))||!op.claimants.some((c:any)=>c.destination===r.sender&&c.predicate.toXDR("base64")===not.toXDR("base64")))throw Error("Claimants do not match signed transfer.");
     if(String(r.contact).includes("@")){
       if(!/^\S+@[^\s@]+\.[^\s@]+$/.test(r.contact)||!/^[A-Za-z0-9_-]{43,128}$/.test(claimToken||""))throw Error("Invalid claim wallet.");
-      escrowSecret=resolveEmailEscrow(r,escrowTicket);
+      if(managedTicket(escrowTicket)){
+        if(r.network!=="testnet"||covered)throw Error("Managed claim must use a self-funded Testnet deposit.");
+        const binding=await managedEmail("bind",{id:r.id,record:r,ticket:escrowTicket,xdr:body.signedXdr});
+        if(binding.hash!==hash(tx))throw Error("Independent deposit approval mismatch.");
+        managedEscrowTicket=escrowTicket;
+      }else{
+        if(managedEmailConfigured())throw Error("An independent escrow reservation is required.");
+        escrowSecret=resolveEmailEscrow(r,escrowTicket);
+      }
     }else if(r.contact!==r.destination||claimToken||escrowTicket)throw Error("Invalid address transfer.");
   }else throw Error("Invalid route.");
   const innerHash=hash(tx);
   r.createTx=innerHash;r.balanceId=undefined;
-  const encrypted=encryptSecret(JSON.stringify({record:r,claimToken,escrowSecret}));
+  const encrypted=encryptSecret(JSON.stringify({record:r,claimToken,escrowSecret,managedEscrowTicket}));
   const entry:Entry={id:r.id,network:r.network,sender:r.sender,inner_hash:innerHash,tx_hash:innerHash,capability_hash:hashValue(capability),payload_enc:encrypted,expires_at:new Date(Number(tx.timeBounds.maxTime)*1000).toISOString(),completed:false};
   const sql=database();
   if(sql){
@@ -102,3 +112,4 @@ export async function confirmedNotSubmitted(entry:Entry){
     catch(e:any){return e?.response?.status===404;}
   }catch{return false;}
 }
+

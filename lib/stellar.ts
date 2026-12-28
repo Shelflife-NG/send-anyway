@@ -1,3 +1,4 @@
+import { managedEscrowAddress } from "./managed-email";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import fs from "fs";
 import path from "path";
@@ -418,7 +419,7 @@ export async function verifyReceiptStatus(send: Send) {
   try {
     if(send.escrowSecretEnc){
       const {decryptSecret}=await import("./vault");
-      original.destination=StellarSdk.Keypair.fromSecret(decryptSecret(send.escrowSecretEnc)).publicKey();
+      original.destination=managedEscrowAddress(send.escrowSecretEnc)||StellarSdk.Keypair.fromSecret(decryptSecret(send.escrowSecretEnc)).publicKey();
     }
     if(!await verifyCreateTx(original))return "unverified";
     if(send.status==="landed"&&send.route==="direct")return "landed";

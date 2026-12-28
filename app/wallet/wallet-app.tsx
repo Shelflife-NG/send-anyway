@@ -747,6 +747,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
                 ) : emailSigninCard}
                 <div className="auth-alt">
                   <button type="button" onClick={() => setAuthView("connect")}>Connect a wallet</button>
+                  {process.env.NEXT_PUBLIC_VERCEL_ENV !== "production" && <Link href="/wallet/smart">Open passkey wallet</Link>}
                   <button type="button" onClick={() => setAuthView("import")}>Use backup key</button>
                 </div>
               </>
@@ -757,6 +758,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
                 <form className="create-wallet-form" onSubmit={e=>{e.preventDefault();void createWallet();}}>
                   <p className="muted">Use your device's security or a PIN. No email or private key required.</p>
                   <button type="submit" className="btn wallet-big-btn" disabled={busy}>{busy ? "Creating..." : "Create my wallet"}</button>
+                  {process.env.NEXT_PUBLIC_VERCEL_ENV !== "production" && <Link href="/wallet/smart" className="btn-ghost wallet-big-btn">Create a passkey wallet</Link>}
                 </form>
 
               </>
