@@ -30,3 +30,5 @@ node scripts/setup-email-authority-testnet.mjs --fund-testnet
 ```
 
 The first command derives the public address without any transaction. The second uses Friendbot and the KMS key to sign only a Testnet trustline setup. No private key is exported. The service uses this address and needs only narrow online signing permission. This helper has not been executed against a real Cloud KMS project here (no cloud IAM access).
+
+For a guided first deployment, follow [DEPLOYMENT.md](./DEPLOYMENT.md) and run `bash scripts/deploy-email-authority-testnet.sh` from a clean checkout in Cloud Shell. This is a Testnet-only operator helper; it has not been run against a real Google Cloud account here.
