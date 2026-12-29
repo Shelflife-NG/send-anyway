@@ -101,3 +101,30 @@ The Privy Worker uses Resend as primary and SendPulse as its only fallback.
 Fallback on provider outages or throttling preserves the same OTP and does
 not authorize any new transfer. Explicit recipient rejection is not bypassed.
 Both providers must be validated with controlled inboxes before release.
+
+## Actual provider settlement acceptance (29 December 2026)
+
+- Real Privy/Resend + Neon Testnet XLM payout:
+  `71cf4f32269872cab08f816ac009032ef848ca6727eeb5471a5071053a8a748d`.
+- Real Privy/Resend + Neon Testnet USDC payout:
+  `1df67dcc571325f1c463c2c2588b4f2fa2997f549196c6257d2fa465f158e23c`.
+- The sender's early refund was rejected by Stellar. The permitted after-expiry
+  return was confirmed at `fcc7be1bbf6ac2f25b2cf324c3e11eba6f08d2902a9a6a5a12f927327b2f6a8e`.
+- The active Testnet Worker had both SendPulse bindings; a missing historical
+  Privy wallet ID was restored without changing signing credentials. For a
+  disposable 1.25 USDC claim, the primary provider was deliberately made to
+  return HTTP 429; SendPulse actually accepted the exact same OTP. Gmail
+  independently received the branded email at 20:44:27 UTC. Wrong OTP and
+  unverified payout were rejected; payout succeeded at
+  `eda7bea62dbedce567caa6082b9a3bd1038b5633843b4de509feb9f0edaa1efe`
+  (ledger 6510682, recipient balance +1.25 USDC); the status call confirmed
+  settlement and duplicate execution returned the same hash, one Privy sign
+  call. The in-memory test fixture consumed its own outbound code; this was
+  not a manual recipient browser/inbox-code-entry test. The temporary test
+  handler was removed from the active Worker; normal health returns 200.
+- The Mainnet authority remains unactivated (Horizon 404), with readiness
+  and new acceptance flags 0. No real funds were used. Mainnet trustline
+  setup is now a guarded operator command, with pure unit tests; no Mainnet
+  transaction was submitted. This evidence does not replace an independent
+  smart-wallet/authority security review or remaining physical-device,
+  browser integration, recovery, monitoring and operational checks.

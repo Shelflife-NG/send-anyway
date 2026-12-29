@@ -130,3 +130,57 @@ durable recovery plan, quota/monitoring and independent security review.
 The new smart account remains Testnet-only pending Mainnet contract,
 fee/funding, recovery and custody verification. Existing standard-wallet
 Mainnet direct payments are preserved.
+
+## Mainnet activation runbook (after release approval)
+
+The existing dedicated Mainnet wallet is already provisioned. Do not create it again.
+Keep both authority flags at 0 and ENABLE_MAINNET_EMAIL=0 until the release
+review is complete. Verify the address in Cloudflare against the Privy wallet
+before moving any funds. The public Mainnet USDC issuer is
+`GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN`.
+At the verified current base reserve of 0.5 XLM, a new wallet plus one trustline
+requires 1.5 XLM minimum balance, plus operating fee headroom. The operator
+may choose a small initial balance such as 5 XLM, but this is not a transfer
+limit or a fee guarantee. A funded sender creates the authority account with
+the agreed amount. The setup tool below never creates or funds the account.
+
+On a trusted private terminal, clone the reviewed branch and run npm ci.
+Read the matching Mainnet credentials from your secure backup (not Testnet);
+do not paste secrets into chat, logs or a shared terminal.
+
+```bash
+export AUTHORITY_NETWORK=mainnet
+export AUTHORITY_USDC_ISSUER=GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN
+read -rp 'Verified Mainnet authority public address: ' AUTHORITY_ESCROW_PUBLIC_KEY
+read -rp 'Privy Mainnet wallet ID: ' PRIVY_WALLET_ID
+read -rp 'Privy app ID: ' PRIVY_APP_ID
+read -rsp 'Privy app secret: ' PRIVY_APP_SECRET; echo
+read -rp 'Mainnet authorization owner ID: ' PRIVY_OWNER_ID
+read -rsp 'Mainnet authorization private key: ' PRIVY_AUTHORIZATION_KEY; echo
+export AUTHORITY_ESCROW_PUBLIC_KEY PRIVY_WALLET_ID PRIVY_APP_ID PRIVY_APP_SECRET PRIVY_OWNER_ID PRIVY_AUTHORIZATION_KEY
+node scripts/setup-privy-authority.mjs --check-mainnet
+# Only after explicit real-fund release review, wallet activation and reserve check:
+node scripts/setup-privy-authority.mjs --add-mainnet-trustline --confirm-mainnet
+node scripts/setup-privy-authority.mjs --check-mainnet
+unset PRIVY_APP_SECRET PRIVY_AUTHORIZATION_KEY
+```
+
+The read-only command cannot sign. The explicit trustline command builds exactly
+one changeTrust operation against the fixed official issuer and Mainnet
+passphrase, verifies the Privy signature locally, refuses wrong wallet or
+insufficient reserve, and rechecks ledger state. Do not fund a second wallet
+or rerun a successful trustline operation. It was unit-tested without real funds.
+
+Once the independently reviewed release gates are met, merge app PR #7 with
+green checks and deploy with email acceptance still disabled. Confirm the
+authority DB schema (separate from app DB), credential isolation, signed jobs
+scheduler, verified domain, provider quotas, low-balance and stuck-claim
+alerts, backup/rollback and support plan. Set AUTHORITY_MAINNET_READY=1 first
+while AUTHORITY_ACCEPT_NEW remains 0, verify Mainnet /health returns 200
+with accepting:false and perform non-broadcast credential/readiness checks.
+For an approved limited pilot, set AUTHORITY_ACCEPT_NEW=1 on the Mainnet Worker,
+then ENABLE_MAINNET_EMAIL=1 in Vercel Production and redeploy. Roll back new
+acceptance by turning both acceptance flags off; do not disable readiness or
+change keys while outstanding payments require reconciliation. Keep
+ENABLE_MAINNET_SPONSORSHIP=0 and the smart-account pilot Testnet-only until
+its independent production/recovery/fee validation is complete.
