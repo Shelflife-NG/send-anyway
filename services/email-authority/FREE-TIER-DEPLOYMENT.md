@@ -60,6 +60,16 @@ preview key if possible; API keys do not create additional free email quotas.
 Set sender values to a valid verified sender, e.g. Anyway <payments@your-domain>.
 Never use a full-access key for app mail.
 
+### SendPulse fallback (existing account)
+
+Resend is primary for the authority code. If Resend is rate-limited,
+unavailable or times out, the authority sends the same code via SendPulse.
+It does not retry explicit recipient rejections via another provider.
+No Brevo integration is required. Use the existing verified SendPulse sender
+and SMTP API key (Account settings > API, or SMTP API integration).
+Prefer a separate restricted sending key where available. Never put
+provider keys in client code. An API acknowledgement is not inbox delivery.
+
 ## 3. Cloudflare (one account, two isolated environments)
 
 Open Workers & Pages. The permanent Worker is anyway-email-authority,
@@ -77,6 +87,8 @@ and public escrow address go to their matching network.
 | AUTHORITY_ESCROW_PUBLIC_KEY | Network-specific public G address |
 | AUTHORITY_RESEND_KEY | Claim Verification sending key |
 | AUTHORITY_EMAIL_FROM | Verified sender address |
+| AUTHORITY_SENDPULSE_API_KEY | SendPulse SMTP API key (secret) |
+| AUTHORITY_SENDPULSE_EMAIL_FROM | Verified SendPulse sender |
 
 AUTHORITY_NETWORK, AUTHORITY_USDC_ISSUER, AUTHORITY_DATABASE_URL,
 AUTHORITY_API_TOKEN and AUTHORITY_OTP_KEY are provisioned separately by
@@ -99,7 +111,7 @@ is off until release approval. Do not set the same URL or token for the two
 networks. SPONSOR_SECRET and mainnet sponsorship are not required for ordinary
 direct sends. Keep existing production DATABASE_URL, CLAIM_VAULT_KEY and mail
 credentials. Preview has its own database, vault key and sending-only mail
-credentials, not the production data. RESEND_API_KEY and EMAIL_FROM are app
+credentials, not the production data. RESEND_API_KEY, EMAIL_FROM, SENDPULSE_API_KEY and SENDPULSE_EMAIL_FROM are app
 settings. Never put Privy or authority DB secrets in Vercel.
 
 On Vercel use the existing PR #7 deployment's **Redeploy** action with Preview
@@ -108,7 +120,7 @@ selected; do not promote to Production or merge main until checks pass.
 ## 5. Release gates
 
 Run the database and signer tests, then real Testnet ledger QA. Repeat with
-actual Privy and Resend accounts and controlled inboxes, including wrong OTP,
+actual Privy, Resend and SendPulse accounts and controlled inboxes, including wrong OTP,
 replay, recipient trustline, email outage, expired or failed payout,
 record reconciliation, backup/recovery, direct transfers and mobile UI.
 Review Worker CPU and quota constraints. The code supports separate

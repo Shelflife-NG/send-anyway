@@ -96,3 +96,8 @@ turning off new reservations does not disable existing claim reconciliation.
 Mainnet-shaped tests use mocks without real funds. A successful Testnet
 ledger test is not evidence of funded Mainnet infrastructure or real
 provider security. See services/email-authority/FREE-TIER-DEPLOYMENT.md.
+
+The Privy Worker uses Resend as primary and SendPulse as its only fallback.
+Fallback on provider outages or throttling preserves the same OTP and does
+not authorize any new transfer. Explicit recipient rejection is not bypassed.
+Both providers must be validated with controlled inboxes before release.
