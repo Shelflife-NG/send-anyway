@@ -89,6 +89,7 @@ export async function POST(req: NextRequest) {
   if(!isEmail && record.contact && record.contact!==record.destination)return NextResponse.json({error:"Recipient does not match the transaction."},{status:400});
   const managed=isEmail&&managedTicket(body.managedEscrowTicket);
   if(isEmail&&!managed){
+    if(record.network==="mainnet")return NextResponse.json({error:"An independent Live escrow reservation is required."},{status:403});
     try{if(StellarSdk.Keypair.fromSecret(String(body.escrowSecret||"")).publicKey()!==record.destination)throw Error();}catch{return NextResponse.json({error:"Claim wallet does not match the transaction."},{status:400});}
   }
   const claimPathFor=(send:any)=>`/claim/${send.id}#${claimToken}.${Buffer.from(JSON.stringify(publicSend(send))).toString("base64url")}`;
@@ -126,8 +127,7 @@ export async function POST(req: NextRequest) {
   record.viaApi = Boolean(apiOwner);
   if (isEmail) {
     if(managed){
-      if(record.network!=="testnet")return NextResponse.json({error:"Managed Live transfers are not enabled."},{status:403});
-      const confirmed=await managedEmail("register",{id:record.id,record,ticket:body.managedEscrowTicket,claimToken});
+      const confirmed=await managedEmail("register",{id:record.id,record,ticket:body.managedEscrowTicket,claimToken},record.network);
       if(confirmed.balanceId!==record.balanceId)return NextResponse.json({error:"Independent deposit verification mismatch."},{status:409});
       record.escrowSecretEnc=managedMarker(record.destination);
     }else record.escrowSecretEnc = encryptSecret(String(body.escrowSecret));
@@ -167,4 +167,5 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ send: publicSend(record), emailConfigured: emailConfigured(creds) });
   } finally { if(unlockId)await unlockId().catch(()=>{}); await unlockTx().catch(()=>{}); }
 }
+
 

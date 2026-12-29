@@ -1,6 +1,6 @@
 -- Run on a separate Neon database owned by the email authority, not the app.
 CREATE TABLE IF NOT EXISTS email_escrows (
- id text PRIMARY KEY, network text NOT NULL CHECK(network='testnet'),
+ id text PRIMARY KEY, network text NOT NULL CHECK(network IN ('testnet','mainnet')),
  sender text NOT NULL, contact text NOT NULL, destination text NOT NULL,
  asset text NOT NULL CHECK(asset IN ('XLM','USDC')), issuer text NOT NULL,
  amount text NOT NULL, expires_at timestamptz NOT NULL, ticket_hash text NOT NULL UNIQUE,
@@ -17,3 +17,4 @@ CREATE TABLE IF NOT EXISTS authority_locks (
 CREATE TABLE IF NOT EXISTS authority_resend_proofs (
  proof_hash text PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now()
 );
+

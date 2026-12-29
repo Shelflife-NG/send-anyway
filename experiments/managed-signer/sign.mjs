@@ -7,11 +7,12 @@ const canonicalAmount = x => {
   const [a,b=""]=String(x).split(".");
   return BigInt(a)*10000000n+BigInt(b.padEnd(7,"0"));
 };
-export function validateTestnetClaim({xdr,record,recipient,grantExpiresAt},publicKey){
-  if(record.network!=="testnet"||record.status!=="waiting"||record.destination!==publicKey||!Stellar.StrKey.isValidEd25519PublicKey(recipient)||recipient===publicKey)throw Error("Not an approved Testnet claim");
+export function validateNetworkClaim({xdr,record,recipient,grantExpiresAt},publicKey,network){
+  if(!["mainnet","testnet"].includes(network))throw Error("Unsupported network.");
+  if(record.network!==network||record.status!=="waiting"||record.destination!==publicKey||!Stellar.StrKey.isValidEd25519PublicKey(recipient)||recipient===publicKey)throw Error("Not an approved claim");
   const now=Math.floor(Date.now()/1000), deadline=Math.floor(Math.min(Date.parse(record.expiresAt),Date.parse(grantExpiresAt))/1000);
   if(!Number.isFinite(deadline)||deadline<=now)throw Error("Expired authorization");
-  const tx=Stellar.TransactionBuilder.fromXDR(xdr,Stellar.Networks.TESTNET);
+  const tx=Stellar.TransactionBuilder.fromXDR(xdr,network==="mainnet"?Stellar.Networks.PUBLIC:Stellar.Networks.TESTNET);
   if(!(tx instanceof Stellar.Transaction)||tx.source!==publicKey||tx.signatures.length||tx.operations.length!==2||
       !tx.timeBounds||Number(tx.timeBounds.maxTime)<=now||Number(tx.timeBounds.maxTime)>Math.min(deadline,now+120)||
       Number(tx.fee)>2000||tx.memo.type!=="none")throw Error("Unexpected transaction");
@@ -22,6 +23,7 @@ export function validateTestnetClaim({xdr,record,recipient,grantExpiresAt},publi
       canonicalAmount(pay.amount)!==canonicalAmount(record.amount)||canonicalAmount(pay.amount)<=0n)throw Error("Transaction does not match approval");
   return tx;
 }
+export function validateTestnetClaim(input,publicKey){return validateNetworkClaim(input,publicKey,"testnet");}
 export function attachVerifiedSignature(tx,publicKey,signature){
   const hash=Buffer.from(tx.hash());
   if(signature.length!==64||!Stellar.Keypair.fromPublicKey(publicKey).verify(hash,signature))throw Error("Invalid signer signature");

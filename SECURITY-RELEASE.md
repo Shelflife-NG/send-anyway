@@ -87,3 +87,12 @@ release gate. See services/email-authority/FREE-TIER-DEPLOYMENT.md.
 - Five targeted tests passed (existing KMS settlement, Privy Worker settlement, recovery encryption, invalid destination/amount/network/expiry, invalid returned signature).
 - Wrangler 4.177.0 dry-run bundle passed: 310.41 KiB compressed. A local workerd launch was blocked by the execution environment's network-interface restriction; actual Cloudflare CPU quota has not been measured.
 - Actual Testnet XLM deposit `54d2cf08294312f06fff0acfdff79283421b89e74e1d026f04de577843e66a34`, payout `2c453affad925b60aa762c897620968c36b9824fc4f492630a6356407643834f`; USDC deposit `ac802de2e2109b9431035d72067cb5bc30aa82777498f090f9d3d44575ef5376`, payout `08d55bcdec334e87af22bebee232d337943bdafb844e3cc7ba240c874e7296bd`. The Worker handler and request signatures were exercised with mocked Privy and Resend, actual Stellar Testnet settlement. No live service credentials or real funds were used.
+
+### Permanent authority environments
+PR #7 uses fixed Mainnet/Testnet network configuration and isolated endpoints,
+database credentials, escrow wallets and authorization keys within one provider
+account. New Mainnet email payments remain opt-in at both app and authority;
+turning off new reservations does not disable existing claim reconciliation.
+Mainnet-shaped tests use mocks without real funds. A successful Testnet
+ledger test is not evidence of funded Mainnet infrastructure or real
+provider security. See services/email-authority/FREE-TIER-DEPLOYMENT.md.

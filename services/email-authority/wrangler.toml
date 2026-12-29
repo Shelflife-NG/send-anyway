@@ -1,10 +1,19 @@
-name = "anyway-email-authority-testnet"
+name = "anyway-email-authority"
 main = "worker.mjs"
 compatibility_date = "2026-12-22"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 preview_urls = false
 [vars]
-AUTHORITY_NETWORK = "testnet"
+AUTHORITY_NETWORK = "mainnet"
+AUTHORITY_MAINNET_READY = "0"
+AUTHORITY_ACCEPT_NEW = "0"
 [observability]
 enabled = false
+
+[env.testnet]
+name = "anyway-email-authority-testnet"
+workers_dev = true
+preview_urls = false
+[env.testnet.vars]
+AUTHORITY_NETWORK = "testnet"

@@ -49,7 +49,7 @@ export async function POST(req: NextRequest) {
     try{
       if(!["otp-send","otp-verify","execute"].includes(body.action))return NextResponse.json({error:"Unknown action."},{status:400});
       if(body.action==="otp-send"&&await rateLimited("claim-otp-send:"+send.id,3,600000))return NextResponse.json({error:"Too many code requests."},{status:429});
-      const response=await managedEmail(body.action,{id:send.id,token:body.token,code:body.code,grant:body.grant,destination:body.destination});
+      const response=await managedEmail(body.action,{id:send.id,token:body.token,code:body.code,grant:body.grant,destination:body.destination},send.network);
       if(body.action==="otp-verify"){
         if(typeof response.grant!=="string")throw Error("Verification failed.");
         send.otpVerifiedAt=new Date().toISOString();send.otpHash=hashValue("claim-grant:"+response.grant);send.otpExpiresAt=new Date(Date.now()+10*60000).toISOString();
@@ -185,3 +185,4 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } finally { await unlock().catch(()=>{}); }
 }
+

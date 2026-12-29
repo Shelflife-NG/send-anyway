@@ -1,7 +1,7 @@
 // Privy REST adapter: fixed wallet, fixed endpoint, signed request, exact hash.
 // Raw signing is deliberately NOT an HTTP action exposed to the main app.
 import {createPrivateKey,sign as ecdsaSign} from "node:crypto";
-import {validateTestnetClaim,attachVerifiedSignature} from "../../experiments/managed-signer/sign.mjs";
+import {validateNetworkClaim,attachVerifiedSignature} from "../../experiments/managed-signer/sign.mjs";
 
 export function privyConfig(env){
   const {PRIVY_APP_ID:appId,PRIVY_APP_SECRET:appSecret,PRIVY_WALLET_ID:walletId,PRIVY_AUTHORIZATION_KEY:authorizationKey}=env;
@@ -15,11 +15,12 @@ export function privyConfig(env){
 
 // Canonical JSON for the fixed documented request shape (all keys ordered).
 // This interoperates with Privy's v1 P-256 DER authorization signature.
-export async function privySignHash(hash,config,fetcher=fetch){
+export async function privySignHash(hash,config,fetcher=fetch,network="testnet"){
+  if(!["mainnet","testnet"].includes(network))throw Error("Unsupported signing network.");
   if(!Buffer.isBuffer(hash)||hash.length!==32)throw Error("Expected the Stellar transaction hash.");
   const url="https://api.privy.io/v1/wallets/"+config.walletId+"/raw_sign";
   const body={params:{hash:"0x"+hash.toString("hex")}};
-  const headers={"privy-app-id":config.appId,"privy-idempotency-key":"anyway-testnet-"+hash.toString("hex"),"privy-request-expiry":String(Date.now()+30000)};
+  const headers={"privy-app-id":config.appId,"privy-idempotency-key":"anyway-"+network+"-"+hash.toString("hex"),"privy-request-expiry":String(Date.now()+30000)};
   const canonical=JSON.stringify({body,headers,method:"POST",url,version:1});
   const signature=ecdsaSign("sha256",Buffer.from(canonical),config.key).toString("base64");
   const response=await fetcher(url,{method:"POST",redirect:"error",signal:AbortSignal.timeout(10000),
@@ -31,8 +32,10 @@ export async function privySignHash(hash,config,fetcher=fetch){
   return Buffer.from(data.data.signature.slice(2),"hex");
 }
 
-export async function signPrivyTestnetClaim(input,{publicKey,config,fetcher=fetch}){
-  const tx=validateTestnetClaim(input,publicKey);
-  const signature=await privySignHash(Buffer.from(tx.hash()),config,fetcher);
+export async function signPrivyClaim(input,{publicKey,config,network,fetcher=fetch}){
+  const tx=validateNetworkClaim(input,publicKey,network);
+  const signature=await privySignHash(Buffer.from(tx.hash()),config,fetcher,network);
   return attachVerifiedSignature(tx,publicKey,signature);
 }
+
+export function signPrivyTestnetClaim(input,options){return signPrivyClaim(input,{...options,network:"testnet"});}

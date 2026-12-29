@@ -1,131 +1,120 @@
-# Privy + Cloudflare: Testnet deployment (no Google Cloud required)
+# Anyway: Privy and Cloudflare operator setup
 
-This is the zero-budget alternative to the Google Cloud instructions. It keeps
-the existing independent authority schema, deposit checks, OTP, and payout
-journal. **It is Testnet-only.** This is not an activation guide for real
-money. Use separate accounts and credentials. Do not replace a signing key
-if a payment is still waiting, and never export/import a user's wallet seed.
+One Privy Free app and one Cloudflare account support the permanent Anyway
+product. Production and Testnet run the same checked-in Worker code, but use
+different signing wallets, authorization keys, authority databases, API
+tokens and OTP secrets. The app retains its own UI; Privy is a server-side
+signer, not a login screen or user-wallet provider. Existing browser and
+external wallets are unchanged.
 
-## Before starting
+## 1. Privy (one app)
 
-- Privy Developer Free advertises 50,000 signatures/month, up to 500 MAU and
-  $1M transaction volume. Check the actual dashboard's terms, whether a
-  payment method is required, and overage behavior before making a wallet.
-  Do not enable a paid plan or gas sponsorship. Raw signing is supported for
-  Stellar. No production credentials have been used to verify this adapter.
-- Cloudflare Workers Free advertises 100,000 requests/day and a 10 ms CPU
-  allowance per invocation. Deployment bundle is small, but actual CPU
-  usage, latency and quota behavior must be measured on a deployed Worker.
-  **Do not upgrade Workers to a paid plan to make these tests run.**
-- Real Stellar Mainnet transaction fees and applicable account reserves
-  cannot be eliminated by free cloud services.
-
-## 1. Neon + Resend
-
-Use the separate database and restricted runtime role in DEPLOYMENT.md step 1.
-If you already created it, reuse it and run schema.sql only there. Keep the
-existing app's DATABASE_URL unchanged. Create a separate sending-only Resend
-API key for a verified domain as in step 2. The app must retain its existing
-mail key for link delivery and wallet backup.
-
-## 2. Privy setup
-
-1. At https://dashboard.privy.io create a separate app named
-   `Anyway Email Authority Testnet`. Confirm Free plan and no paid features.
-2. App settings: obtain App ID and App Secret. Under Wallet infrastructure >
-   Authorization keys, create a dedicated key (quorum). Save its owner/quorum
-   ID and private authorization key privately. The key must be P-256, encoded
-   as the dashboard's wallet-auth key or base64 PKCS8. Do not export a Stellar
-   seed. Do not connect this app to your user wallet sign-in.
-3. In a terminal in a clean checkout of PR #7, run npm ci. Enter secrets
-   interactively; do not paste them in a command line or chat.
+1. Open https://dashboard.privy.io and create one Developer Free app named
+   **Anyway**. In App settings copy the app ID and app secret privately.
+2. Open Wallet infrastructure > Authorization keys > Create new key.
+   Create **Anyway Live Authority** and **Anyway Test Authority**. Save each
+   key's ID (owner/quorum ID) and private P-256 authorization key securely.
+   They must be different. Never export a Stellar seed or put these in Vercel.
+3. Create a Stellar wallet owned by each key using the checked-in helper
+   below. Run this from the repository root on PR #7 after npm ci. Create
+   one wallet per network, never attach an existing user wallet. If a wallet
+   already exists, set its ID instead of creating a second one.
 
 ```bash
+read -rp 'Network (mainnet or testnet): ' AUTHORITY_NETWORK
 read -rp 'Privy App ID: ' PRIVY_APP_ID
 read -rsp 'Privy App Secret: ' PRIVY_APP_SECRET; echo
-read -rp 'Privy authorization owner/quorum ID: ' PRIVY_OWNER_ID
-read -rsp 'Privy authorization private key: ' PRIVY_AUTHORIZATION_KEY; echo
-read -rp 'Anyway preview Testnet USDC issuer public G address: ' AUTHORITY_USDC_ISSUER
-export PRIVY_APP_ID PRIVY_APP_SECRET PRIVY_OWNER_ID PRIVY_AUTHORIZATION_KEY AUTHORITY_USDC_ISSUER
-node scripts/setup-privy-authority-testnet.mjs --create
+read -rp 'Authorization owner/quorum ID for this network: ' PRIVY_OWNER_ID
+read -rsp 'Authorization private key for this network: ' PRIVY_AUTHORIZATION_KEY; echo
+export AUTHORITY_NETWORK PRIVY_APP_ID PRIVY_APP_SECRET PRIVY_OWNER_ID PRIVY_AUTHORIZATION_KEY
+node scripts/setup-privy-authority.mjs --create
 ```
 
-The command creates one dedicated Stellar account and prints
-PRIVY_WALLET_ID and AUTHORITY_ESCROW_PUBLIC_KEY. Save these public identifiers.
-If the command fails after returning a wallet ID, inspect that same wallet;
-do not repeatedly create wallets. Then use its wallet ID:
+Save the two public outputs, PRIVY_WALLET_ID and AUTHORITY_ESCROW_PUBLIC_KEY.
+Repeat for the other network with its distinct owner/key. Verify both wallet
+IDs and Stellar G addresses are different. The helper uses no real funds.
+
+For Testnet only, while still in the terminal using the Testnet credentials:
 
 ```bash
-read -rp 'Privy Wallet ID: ' PRIVY_WALLET_ID
-export PRIVY_WALLET_ID
-node scripts/setup-privy-authority-testnet.mjs --fund-testnet
+read -rp 'Testnet Privy Wallet ID: ' PRIVY_WALLET_ID
+read -rp 'Anyway Testnet USDC issuer G address: ' AUTHORITY_USDC_ISSUER
+export PRIVY_WALLET_ID AUTHORITY_USDC_ISSUER
+node scripts/setup-privy-authority.mjs --fund-testnet
 unset PRIVY_APP_SECRET PRIVY_AUTHORIZATION_KEY
 ```
 
-This uses Friendbot and one signed Testnet trustline operation. The helper
-verifies returned Ed25519 signatures and never uses Mainnet.
+This uses Friendbot, then a single Testnet trustline transaction. Mainnet
+account activation, reserve, USDC trustline and payout fee funding require real
+XLM; do not fund or activate while validating. Use no paid hosting plan.
 
-## 3. Cloudflare Workers
+## 2. Resend (one account, two sending roles)
 
-1. Open https://dash.cloudflare.com > Workers & Pages. Use Workers Free.
-2. From the repository root, run:
+Go to https://resend.com/domains and verify the actual sending domain. Do not
+change DNS if already verified. Under API Keys create a **Sending access**
+key restricted to that domain, named Anyway Claim Verification. This goes
+only into the authority Worker, never into the Next.js application. Keep the
+existing app's sending-only key (or create Anyway App Mail if absent); it
+sends claim links and wallet backup emails. Use an additional separate
+preview key if possible; API keys do not create additional free email quotas.
+Set sender values to a valid verified sender, e.g. Anyway <payments@your-domain>.
+Never use a full-access key for app mail.
 
-```bash
-npx wrangler@4.177.0 login
-npx wrangler@4.177.0 deploy --config services/email-authority/wrangler.toml
-```
+## 3. Cloudflare (one account, two isolated environments)
 
-This deploys only the independent Worker, not the Next.js application. The
-Worker returns 503 until configured. In Cloudflare dashboard open
-anyway-email-authority-testnet > Settings > Variables and Secrets.
-Add all these values as **Secrets** unless marked public:
+Open Workers & Pages. The permanent Worker is anyway-email-authority,
+with its existing Testnet counterpart anyway-email-authority-testnet.
+Settings > Variables and Secrets > Add. Use Secret for credentials; the
+same Privy App ID/secret go to both, unique wallet ID and authorization key
+and public escrow address go to their matching network.
 
 | Name | Value |
 |---|---|
-| AUTHORITY_NETWORK | testnet (already in wrangler.toml, public) |
-| AUTHORITY_DATABASE_URL | Restricted separate Neon connection string |
-| AUTHORITY_API_TOKEN | New random 32-byte base64url string |
-| AUTHORITY_OTP_KEY | Another different random 32-byte base64url string |
-| AUTHORITY_ESCROW_PUBLIC_KEY | Public G address output by setup helper |
-| AUTHORITY_USDC_ISSUER | Public preview Testnet USDC issuer G address |
-| AUTHORITY_RESEND_KEY | Separate Resend sending key |
-| AUTHORITY_EMAIL_FROM | Verified sender email |
-| PRIVY_APP_ID | Privy dedicated app ID |
-| PRIVY_APP_SECRET | Privy app secret |
-| PRIVY_WALLET_ID | Dedicated Privy wallet ID |
-| PRIVY_AUTHORIZATION_KEY | Dedicated P-256 authorization key |
+| PRIVY_APP_ID | One Anyway app ID |
+| PRIVY_APP_SECRET | Same app secret |
+| PRIVY_WALLET_ID | Network-specific wallet ID from helper |
+| PRIVY_AUTHORIZATION_KEY | Network-specific P-256 key |
+| AUTHORITY_ESCROW_PUBLIC_KEY | Network-specific public G address |
+| AUTHORITY_RESEND_KEY | Claim Verification sending key |
+| AUTHORITY_EMAIL_FROM | Verified sender address |
 
-Generate each random token separately using
-`node -e 'console.log(require("node:crypto").randomBytes(32).toString("base64url"))'`
-in your own terminal or password manager. Never send secrets in chat, commit
-them, put them in Vercel public variables, or enable verbose logging.
-Save/deploy the Worker. GET its /health URL should respond 200, testnet,
-signer privy. This checks configuration only, not database/connectivity or
-settlement. POST /action without bearer token must return 401.
+AUTHORITY_NETWORK, AUTHORITY_USDC_ISSUER, AUTHORITY_DATABASE_URL,
+AUTHORITY_API_TOKEN and AUTHORITY_OTP_KEY are provisioned separately by
+the deployment owner. Do not replace them or mix networks. Mainnet
+AUTHORITY_MAINNET_READY=0 and AUTHORITY_ACCEPT_NEW=0 until release review.
+The /health endpoint is a configuration check, not proof of live settlement.
+
+For new deployments from source: use wrangler deploy --env="" for the
+permanent Worker and wrangler deploy --env testnet for the existing test
+environment. Preserve existing secret bindings. Never deploy over a wallet
+that still has pending payments with a different key.
 
 ## 4. Vercel
 
-Preview only, scoped to this PR branch if possible:
+Existing app URLs/tokens remain Testnet authority settings:
+ANYWAY_MANAGED_ESCROW_URL, ANYWAY_MANAGED_ESCROW_TOKEN. Mainnet gets
+ANYWAY_MAINNET_ESCROW_URL, ANYWAY_MAINNET_ESCROW_TOKEN. Both may be configured
+on the official production website after validation; ENABLE_MAINNET_EMAIL
+is off until release approval. Do not set the same URL or token for the two
+networks. SPONSOR_SECRET and mainnet sponsorship are not required for ordinary
+direct sends. Keep existing production DATABASE_URL, CLAIM_VAULT_KEY and mail
+credentials. Preview has its own database, vault key and sending-only mail
+credentials, not the production data. RESEND_API_KEY and EMAIL_FROM are app
+settings. Never put Privy or authority DB secrets in Vercel.
 
-- ANYWAY_MANAGED_ESCROW_URL = Worker HTTPS URL, no trailing /action
-- ANYWAY_MANAGED_ESCROW_TOKEN = same AUTHORITY_API_TOKEN as Cloudflare
-- ENABLE_MAINNET_SPONSORSHIP = 0
+On Vercel use the existing PR #7 deployment's **Redeploy** action with Preview
+selected; do not promote to Production or merge main until checks pass.
 
-Keep the original app DATABASE_URL, test issuer and Resend settings.
-Redeploy Preview. No new migration to the existing app database.
+## 5. Release gates
 
-## 5. Validation and operational gates
-
-Run `node --test lib/email-authority.test.mjs lib/privy-authority.test.mjs`.
-Run `node scripts/email-authority-testnet-qa.mjs` for actual ledger deposits
-and payouts with a simulated Privy and inbox. Then repeat the full flow
-against the real deployed Worker and Privy with controlled inboxes, including
-XLM, USDC, duplicate claims, wrong OTP, wrong recipient, provider outage,
-expired transfer and receipt. Inspect Worker CPU failures on the Free plan.
-No signature or mail API is considered operational until that test passes.
-
-The Worker and signer guard reject Mainnet. The smart account is still
-preview/Testnet-only. Mainnet needs network-specific escrow configuration,
-fee funding, startup and payout failure reconciliation, real-provider tests,
-and independent security review. Provisioning these free services does not
-alone make the product suitable for real or substantial funds.
+Run the database and signer tests, then real Testnet ledger QA. Repeat with
+actual Privy and Resend accounts and controlled inboxes, including wrong OTP,
+replay, recipient trustline, email outage, expired or failed payout,
+record reconciliation, backup/recovery, direct transfers and mobile UI.
+Review Worker CPU and quota constraints. The code supports separate
+Mainnet passphrase, issuer and credentials, not an automatic authorization
+to enable real funds. Mainnet needs a funded authority wallet, trustline,
+durable recovery plan, quota/monitoring and independent security review.
+The new smart account remains Testnet-only pending Mainnet contract,
+fee/funding, recovery and custody verification. Existing standard-wallet
+Mainnet direct payments are preserved.

@@ -34,10 +34,11 @@ export async function issueClaimGrant(fields,sign,now=Date.now()){
   const signature=Buffer.from(await sign(grantBytes(grant))).toString("base64");
   return {grant,signature};
 }
-export function verifyLiveBalance(record,balance,now=Date.now()){
+export function verifyLiveBalance(record,balance,now=Date.now(),expectedNetwork="testnet"){
+  if(!["mainnet","testnet"].includes(expectedNetwork))throw Error("Unsupported network.");
   const expiry=Math.floor(Date.parse(record.expiresAt)/1000)*1000;
   const expectedAsset=record.asset==="XLM"?"native":record.asset==="USDC"&&address(record.issuer)?"USDC:"+record.issuer:null;
-  if(record.network!=="testnet"||record.status!=="waiting"||!address(record.sender)||!address(record.destination)||
+  if(record.network!==expectedNetwork||record.status!=="waiting"||!address(record.sender)||!address(record.destination)||
     record.sender===record.destination||!expectedAsset||!Number.isFinite(expiry)||expiry<=now||
     !balance||balance.id!==record.balanceId||balance.asset!==expectedAsset||amount(balance.amount)!==amount(record.amount)||
     amount(balance.amount)<=0n||balance.claimants?.length!==2)throw Error("Claimable balance does not match the immutable record.");
@@ -72,3 +73,4 @@ export async function authorizeAndSignTestnetClaim(request,dependencies){
   if(grant.expiresAt<=Date.now())throw Error("Claim authorization expired.");
   return signTestnetClaim({xdr:request.xdr,record,recipient:grant.recipient,grantExpiresAt:new Date(grant.expiresAt).toISOString()},signer);
 }
+

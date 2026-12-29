@@ -1,4 +1,4 @@
-import { managedEmail, managedTicket, managedEmailConfigured } from "./managed-email";
+import { managedEmail, managedTicket, managedEmailConfigured, managedMainnetEnabled } from "./managed-email";
 // Pre-broadcast journal. Only encrypted metadata is retained; never store a
 // signed transaction envelope or wallet seed in local storage.
 import { resolveEmailEscrow } from "./email-escrow";
@@ -39,12 +39,12 @@ export async function prepareJournal(body:any){
     if(String(r.contact).includes("@")){
       if(!/^\S+@[^\s@]+\.[^\s@]+$/.test(r.contact)||!/^[A-Za-z0-9_-]{43,128}$/.test(claimToken||""))throw Error("Invalid claim wallet.");
       if(managedTicket(escrowTicket)){
-        if(r.network!=="testnet"||covered)throw Error("Managed claim must use a self-funded Testnet deposit.");
-        const binding=await managedEmail("bind",{id:r.id,record:r,ticket:escrowTicket,xdr:body.signedXdr});
+        if(covered||r.network==="mainnet"&&!managedMainnetEnabled())throw Error("Managed claim must use a self-funded deposit on an enabled network.");
+        const binding=await managedEmail("bind",{id:r.id,record:r,ticket:escrowTicket,xdr:body.signedXdr},r.network);
         if(binding.hash!==hash(tx))throw Error("Independent deposit approval mismatch.");
         managedEscrowTicket=escrowTicket;
       }else{
-        if(managedEmailConfigured())throw Error("An independent escrow reservation is required.");
+        if(r.network==="mainnet"||managedEmailConfigured())throw Error("An independent escrow reservation is required.");
         escrowSecret=resolveEmailEscrow(r,escrowTicket);
       }
     }else if(r.contact!==r.destination||claimToken||escrowTicket)throw Error("Invalid address transfer.");
@@ -112,4 +112,5 @@ export async function confirmedNotSubmitted(entry:Entry){
     catch(e:any){return e?.response?.status===404;}
   }catch{return false;}
 }
+
 

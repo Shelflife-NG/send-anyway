@@ -1,4 +1,3 @@
-import { liveEmailBlocked } from "../lib/fraud-policy.mjs";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { CIRCLE_USDC_ISSUER, type Mode } from "./wallet";
 import { xlmFunding, fundingMessage } from "../lib/stellar-funding.mjs";
@@ -19,7 +18,6 @@ export async function prepareTransfer(input: TransferInput) {
   if (!validRecipient(contact, input.confirmation) || (!contact.includes("@") && !StellarSdk.StrKey.isValidEd25519PublicKey(contact))) throw new Error("Enter a valid wallet address or confirm the recipient email.");
   if (!expiryMinutesAllowed(expiry)) throw new Error("Choose a supported claim window.");
   const live = mode === "live";
-  if (liveEmailBlocked(live ? "mainnet" : "testnet",contact)) throw new Error("Live email transfers are temporarily unavailable. Send directly to a Stellar wallet address. No money was sent.");
   const passphrase = live ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
   const network = live ? "mainnet" : "testnet";
   const horizon = new StellarSdk.Horizon.Server(live ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
@@ -98,3 +96,4 @@ export async function prepareTransfer(input: TransferInput) {
   return { key: transferKey(input), amount, contact, asset, wallet, mode, live, network, passphrase, horizon, issuer, destination, id, escrowTicket, ready, activatesAccount, sponsorCover, expiresAt, lockedReserve, tx, preparedAt: Date.now() };
 }
 export type PreparedTransfer = Awaited<ReturnType<typeof prepareTransfer>>;
+

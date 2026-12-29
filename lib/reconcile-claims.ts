@@ -19,7 +19,7 @@ export async function reconcileClaims(limit=10) {
       const send=await findSend(row.id);
       if(!send||send.status!=="waiting"||!send.escrowSecretEnc)continue;
       if(managedEscrowAddress(send.escrowSecretEnc)&&!send.claimTx){
-        const remote=await managedEmail("status",{id:send.id});
+        const remote=await managedEmail("status",{id:send.id},send.network);
         if(!remote.settled||!remote.hash||!await verifyTxOnChain(send,remote.hash,"claimed",remote.destination))continue;
         send.claimTx=remote.hash;
       }
@@ -48,3 +48,4 @@ export async function reconcileClaims(limit=10) {
   }
   return count;
 }
+

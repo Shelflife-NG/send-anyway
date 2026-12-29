@@ -103,7 +103,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     rows.push({ at: new Date().toISOString(), action: "claim-link-resent", by: send.sender });
     const token = crypto.randomBytes(32).toString("base64url");
     if(managedEscrowAddress(send.escrowSecretEnc)){
-      try{await managedEmail("rotate",{id:send.id,newToken:token,proofXdr:body.proofXdr});}
+      try{await managedEmail("rotate",{id:send.id,newToken:token,proofXdr:body.proofXdr},send.network);}
       catch{return NextResponse.json({error:"A verified claim may be in progress. The recipient and original claim window cannot be changed."},{status:409});}
     }
     send.claimTokenHash = hashValue(token);
@@ -131,3 +131,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } finally { await unlock().catch(()=>{}); }
 }
+

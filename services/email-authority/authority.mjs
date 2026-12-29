@@ -1,13 +1,15 @@
 // Shared core for Node or Workers. All durable state is in the independent database.
+import {authorityNetwork} from "./networks.mjs";
 import {randomBytes,randomInt,createHmac} from "node:crypto";
 import * as S from "@stellar/stellar-sdk";
 import {reservation,validateDepositXdr,verifyDeposit,validateResendProof,hash,equal,tokenShape} from "./validation.mjs";
 import {verifyLiveBalance} from "../../experiments/managed-signer/authorize.mjs";
-export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,now=()=>Date.now()}){
+export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,network="testnet",allowNew=true,now=()=>Date.now()}){
+  const {passphrase}=authorityNetwork(network);
   const random=()=>randomBytes(32).toString("base64url");
   const otpHash=(id,code)=>createHmac("sha256",secret).update(id+":"+code).digest("hex");
   async function row(id){
-    const r=(await sql`select *,expires_at as "expiresAt", balance_id as "balanceId",bound_hash as "createTx" from email_escrows where id=${id}`)[0];
+    const r=(await sql`select *,expires_at as "expiresAt", balance_id as "balanceId",bound_hash as "createTx" from email_escrows where id=${id} and network=${network}`)[0];
     if(!r)throw Error("Payment not found.");
     return {...r,expiresAt:new Date(r.expiresAt).toISOString(),status:"waiting"};
   }
@@ -18,18 +20,20 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,no
   }
   async function lock(){
     const holder=random();
-    const result=await sql`insert into authority_locks(key,holder,expires_at) values('payout',${holder},now()+interval '3 minutes')
+    const result=await sql`insert into authority_locks(key,holder,expires_at) values(${network+':payout'},${holder},now()+interval '3 minutes')
       on conflict(key) do update set holder=excluded.holder,expires_at=excluded.expires_at where authority_locks.expires_at<now() returning holder`;
     if(!result.length)throw Error("Claim processing is busy; retry shortly.");
-    return ()=>sql`delete from authority_locks where key='payout' and holder=${holder}`;
+    return ()=>sql`delete from authority_locks where key=${network+':payout'} and holder=${holder}`;
   }
   async function confirmed(hashValue){
     try{const tx=await chain.transactions().transaction(hashValue).call();return tx.successful===true;}
     catch(e){if(e?.response?.status===404)return false;throw e;}
   }
   return async function action(body){
+    if(body.network!==undefined&&body.network!==network)throw Error("Authority network mismatch.");
     if(body.action==="reserve"){
-      const r=reservation(body,escrow,issuer,now()),ticket=random(),ticketHash=hash(ticket);
+      if(!allowNew)throw Error("New transfers are disabled.");
+      const r=reservation(body,escrow,issuer,now(),network),ticket=random(),ticketHash=hash(ticket);
       // Fail before deposit if the independently controlled payout account
       // cannot hold the asset or pay minimum fees. No sender money is locked.
       const account=await chain.loadAccount(escrow),latest=await chain.ledgers().order("desc").limit(1).call();
@@ -42,7 +46,7 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,no
         if(!trust||trust.is_authorized===false||Number(trust.limit)-Number(trust.balance)-Number(trust.buying_liabilities||0)<Number(r.amount))throw Error("Claim service cannot hold USDC.");
       }
       await sql`insert into email_escrows(id,network,sender,contact,destination,asset,issuer,amount,expires_at,ticket_hash)
-        values(${r.id},'testnet',${r.sender},${r.contact},${r.destination},${r.asset},${r.issuer},${r.amount},${r.expiresAt},${ticketHash})`;
+        values(${r.id},${network},${r.sender},${r.contact},${r.destination},${r.asset},${r.issuer},${r.amount},${r.expiresAt},${ticketHash})`;
       return {destination:escrow,ticket:"managed-v1:"+ticket,memoHash:ticketHash};
     }
     if(body.action==="bind"||body.action==="register"){
@@ -54,7 +58,7 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,no
       if(Number(body.record?.amount)!==Number(r.amount)||Math.floor(Date.parse(body.record?.expiresAt)/1000)!==Date.parse(r.expiresAt)/1000)throw Error("Reservation details changed.");
       if(body.action==="bind"){
         if(Date.parse(r.expiresAt)<=now())throw Error("Reservation expired.");
-        const approved=validateDepositXdr(r,r.ticket_hash,body.xdr);
+        const approved=validateDepositXdr(r,r.ticket_hash,body.xdr,network);
         const rows=await sql`update email_escrows set bound_hash=${approved} where id=${r.id} and (bound_hash is null or bound_hash=${approved}) returning id`;
         if(!rows.length)throw Error("Reservation already bound.");
         return {ok:true,hash:approved};
@@ -64,7 +68,7 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,no
         if(!equal(r.claim_token_hash,hash(body.claimToken)))throw Error("Claim token changed.");
         return {ok:true,balanceId:r.balance_id};
       }
-      const balanceId=await verifyDeposit(r,r.bound_hash,chain);
+      const balanceId=await verifyDeposit(r,r.bound_hash,chain,network);
       const result=await sql`update email_escrows set balance_id=${balanceId},claim_token_hash=${hash(body.claimToken)}
         where id=${r.id} and balance_id is null returning id`;
       if(!result.length)throw Error("Payment registration is concurrent. Retry.");
@@ -73,7 +77,7 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,no
     if(body.action==="rotate"){
       const r=await row(body.id);
       if(!r.balance_id||!tokenShape(body.newToken)||Date.parse(r.expiresAt)<=now())throw Error("This claim cannot be resent.");
-      const proof=validateResendProof(r,body.proofXdr,now());
+      const proof=validateResendProof(r,body.proofXdr,now(),network);
       // The app cannot change the recipient or rotate a live OTP grant.
       const changed=await sql`with consumed as (
         insert into authority_resend_proofs(proof_hash) values(${proof}) on conflict do nothing returning proof_hash
@@ -124,19 +128,26 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,no
         if(current.payout_recipient!==body.destination)throw Error("A different payout is already pending.");
         if(!await confirmed(current.payout_hash)){
           if(!current.payout_xdr||Date.parse(current.payout_valid_until)<=now())throw Error("Payout needs ledger reconciliation; do not send again.");
-          const result=await chain.submitTransaction(S.TransactionBuilder.fromXDR(current.payout_xdr,S.Networks.TESTNET));
+          const result=await chain.submitTransaction(S.TransactionBuilder.fromXDR(current.payout_xdr,passphrase));
           if(result.hash!==current.payout_hash)throw Error("Unexpected payout hash.");
         }
         await sql`update email_escrows set settled_at=now(),payout_xdr=null where id=${r.id}`;
         return {ok:true,hash:current.payout_hash,destination:body.destination};
       }
       if(Date.parse(current.grant_expires_at)<=now())throw Error("Verification expired.");
-      verifyLiveBalance(current,await chain.claimableBalances().claimableBalance(current.balance_id).call(),now());
+      verifyLiveBalance(current,await chain.claimableBalances().claimableBalance(current.balance_id).call(),now(),network);
       const asset=current.asset==="XLM"?S.Asset.native():new S.Asset("USDC",current.issuer);
+      // Check recipient before journaling any signed payout. A missing account
+      // or insufficient trustline must not trap a valid claim in a failed XDR.
+      const receiver=await chain.loadAccount(body.destination);
+      if(current.asset==="USDC"){
+        const trust=receiver.balances?.find(b=>b.asset_code==="USDC"&&b.asset_issuer===current.issuer);
+        if(!trust||trust.is_authorized===false||Number(trust.limit)-Number(trust.balance)-Number(trust.buying_liabilities||0)<Number(current.amount))throw Error("Recipient cannot receive USDC yet.");
+      }
       const account=await chain.loadAccount(escrow);
       const deadline=Math.floor(Math.min(Date.parse(current.expiresAt),Date.parse(current.grant_expires_at),now()+60000)/1000);
       if(deadline<=now()/1000)throw Error("Verification expired.");
-      const tx=new S.TransactionBuilder(account,{fee:S.BASE_FEE,networkPassphrase:S.Networks.TESTNET})
+      const tx=new S.TransactionBuilder(account,{fee:S.BASE_FEE,networkPassphrase:passphrase})
         .addOperation(S.Operation.claimClaimableBalance({balanceId:current.balance_id}))
         .addOperation(S.Operation.payment({destination:body.destination,asset,amount:current.amount}))
         .setTimebounds(0,deadline).build();
@@ -146,7 +157,7 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,no
       const journal=await sql`update email_escrows set payout_hash=${txHash},payout_recipient=${body.destination},
         payout_xdr=${signed},payout_valid_until=${new Date(deadline*1000).toISOString()} where id=${r.id} and payout_hash is null and grant_hash=${hash(body.grant)} returning id`;
       if(!journal.length)throw Error("Payout already pending.");
-      const submitted=await chain.submitTransaction(S.TransactionBuilder.fromXDR(signed,S.Networks.TESTNET));
+      const submitted=await chain.submitTransaction(S.TransactionBuilder.fromXDR(signed,passphrase));
       if(submitted.hash!==txHash)throw Error("Unexpected payout hash.");
       await sql`update email_escrows set settled_at=now(),payout_xdr=null where id=${r.id}`;
       return {ok:true,hash:txHash,destination:body.destination};
