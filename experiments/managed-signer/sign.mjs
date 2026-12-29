@@ -7,8 +7,7 @@ const canonicalAmount = x => {
   const [a,b=""]=String(x).split(".");
   return BigInt(a)*10000000n+BigInt(b.padEnd(7,"0"));
 };
-export async function signTestnetClaim({xdr,record,recipient,grantExpiresAt}, {keyVersion,publicKey,accessToken,fetcher=fetch}){
-  if(!/^projects\/[\w-]+\/locations\/[\w-]+\/keyRings\/[\w-]+\/cryptoKeys\/[\w-]+\/cryptoKeyVersions\/[1-9]\d*$/.test(keyVersion)||!accessToken)throw Error("Invalid signer configuration");
+export function validateTestnetClaim({xdr,record,recipient,grantExpiresAt},publicKey){
   if(record.network!=="testnet"||record.status!=="waiting"||record.destination!==publicKey||!Stellar.StrKey.isValidEd25519PublicKey(recipient)||recipient===publicKey)throw Error("Not an approved Testnet claim");
   const now=Math.floor(Date.now()/1000), deadline=Math.floor(Math.min(Date.parse(record.expiresAt),Date.parse(grantExpiresAt))/1000);
   if(!Number.isFinite(deadline)||deadline<=now)throw Error("Expired authorization");
@@ -21,6 +20,17 @@ export async function signTestnetClaim({xdr,record,recipient,grantExpiresAt}, {k
   if(!expectedAsset||claim.type!=="claimClaimableBalance"||claim.balanceId!==record.balanceId|| (claim.source&&claim.source!==publicKey)||
       pay.type!=="payment"||(pay.source&&pay.source!==publicKey)||pay.destination!==recipient||!pay.asset.equals(expectedAsset)||
       canonicalAmount(pay.amount)!==canonicalAmount(record.amount)||canonicalAmount(pay.amount)<=0n)throw Error("Transaction does not match approval");
+  return tx;
+}
+export function attachVerifiedSignature(tx,publicKey,signature){
+  const hash=Buffer.from(tx.hash());
+  if(signature.length!==64||!Stellar.Keypair.fromPublicKey(publicKey).verify(hash,signature))throw Error("Invalid signer signature");
+  tx.addSignature(publicKey,signature.toString("base64"));
+  return tx.toXDR();
+}
+export async function signTestnetClaim(input,{keyVersion,publicKey,accessToken,fetcher=fetch}){
+  if(!/^projects\/[\w-]+\/locations\/[\w-]+\/keyRings\/[\w-]+\/cryptoKeys\/[\w-]+\/cryptoKeyVersions\/[1-9]\d*$/.test(keyVersion)||!accessToken)throw Error("Invalid signer configuration");
+  const tx=validateTestnetClaim(input,publicKey);
   // Ed25519 signs Stellar's 32-byte transaction hash as the raw input.
   const hash=Buffer.from(tx.hash());
   const response=await fetcher("https://cloudkms.googleapis.com/v1/"+keyVersion+":asymmetricSign", {
@@ -29,7 +39,6 @@ export async function signTestnetClaim({xdr,record,recipient,grantExpiresAt}, {k
   });
   if(!response.ok)throw Error("Signer unavailable");
   const signature=Buffer.from((await response.json()).signature||"","base64");
-  if(signature.length!==64||!Stellar.Keypair.fromPublicKey(publicKey).verify(hash,signature))throw Error("Invalid signer signature");
-  tx.addSignature(publicKey,signature.toString("base64"));
-  return tx.toXDR();
+  return attachVerifiedSignature(tx,publicKey,signature);
 }
+

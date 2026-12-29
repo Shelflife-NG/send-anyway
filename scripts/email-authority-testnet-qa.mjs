@@ -1,11 +1,11 @@
-// Real Stellar Testnet deposits and atomic payouts. KMS and delivery are
+// Real Stellar Testnet deposits and atomic payouts. Privy and delivery are
 // simulated with ephemeral Testnet-only keys and a controlled in-memory inbox.
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {PGlite} from "@electric-sql/pglite";
 import * as S from "@stellar/stellar-sdk";
-import {createAuthority} from "../services/email-authority/server.mjs";
-import {signTestnetClaim} from "../experiments/managed-signer/sign.mjs";
+import {buildWorker} from "../services/email-authority/worker.mjs";
+import {generateKeyPairSync,verify} from "node:crypto";
 const chain=new S.Horizon.Server("https://horizon-testnet.stellar.org");
 const keys=Array.from({length:4},()=>S.Keypair.random());
 const [sender,escrow,recipient,issuer]=keys;
@@ -24,8 +24,17 @@ const db=new PGlite();
 await db.exec(await readFile(new URL("../services/email-authority/schema.sql",import.meta.url),"utf8"));
 const sql=async(strings,...values)=>(await db.query(strings.reduce((s,v,i)=>s+(i?"$"+i:"")+v,""),values)).rows;
 let code="",signs=0;
-const authority=createAuthority({sql,chain,escrow:escrow.publicKey(),issuer:issuer.publicKey(),secret:"only-testnet-qa-ephemeral-secret",sendCode:async(address,value)=>{assert.equal(address,"qa@example.test");code=value;},
-sign:async args=>{signs++;return signTestnetClaim(args,{publicKey:escrow.publicKey(),keyVersion:"projects/test/locations/global/keyRings/test/cryptoKeys/test/cryptoKeyVersions/1",accessToken:"test-mock",fetcher:async(_,opts)=>({ok:true,json:async()=>({signature:Buffer.from(escrow.sign(Buffer.from(JSON.parse(opts.body).data,"base64"))).toString("base64")})})});}});
+const auth=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+const env={AUTHORITY_NETWORK:"testnet",AUTHORITY_API_TOKEN:"t".repeat(43),AUTHORITY_OTP_KEY:"o".repeat(43),AUTHORITY_DATABASE_URL:"postgresql://fixture",AUTHORITY_RESEND_KEY:"re_fixture",AUTHORITY_EMAIL_FROM:"qa@example.test",AUTHORITY_ESCROW_PUBLIC_KEY:escrow.publicKey(),AUTHORITY_USDC_ISSUER:issuer.publicKey(),PRIVY_APP_ID:"app-fixture",PRIVY_APP_SECRET:"secret-fixture",PRIVY_WALLET_ID:"wallet-fixture",PRIVY_AUTHORIZATION_KEY:"wallet-auth:"+auth.privateKey.export({format:"der",type:"pkcs8"}).toString("base64")};
+const worker=buildWorker({makeSql:()=>sql,makeChain:()=>chain,fetcher:async(url,opts)=>{
+  const body=JSON.parse(opts.body);
+  if(url==="https://api.resend.com/emails"){assert.equal(body.to[0],"qa@example.test");code=body.text.match(/\b[0-9]{6}\b/)[0];return {ok:true};}
+  assert.equal(url,"https://api.privy.io/v1/wallets/wallet-fixture/raw_sign");signs++;
+  const headers=Object.fromEntries(["privy-app-id","privy-idempotency-key","privy-request-expiry"].map(k=>[k,opts.headers[k]]));
+  assert(verify("sha256",Buffer.from(JSON.stringify({body,headers,method:"POST",url,version:1})),auth.publicKey,Buffer.from(opts.headers["privy-authorization-signature"],"base64")));
+  return {ok:true,json:async()=>({method:"raw_sign",data:{encoding:"hex",signature:"0x"+Buffer.from(escrow.sign(Buffer.from(body.params.hash.slice(2),"hex"))).toString("hex")}})};
+}});
+const authority=async body=>{const response=await worker.fetch(new Request("https://qa.invalid/action",{method:"POST",headers:{authorization:"Bearer "+env.AUTHORITY_API_TOKEN,"content-type":"application/json"},body:JSON.stringify(body)}),env);if(!response.ok)throw Error("Worker rejected "+body.action);return response.json();};
 try{
  for(const [i,a,coin] of [[1,S.Asset.native(),"XLM"],[2,asset,"USDC"]]){
    const id="live-testnet-qa-"+i,expiresAt=new Date(Math.floor(Date.now()/1000)*1000+3600000).toISOString(),amount="1.25";
@@ -50,3 +59,4 @@ try{
  }
  assert.equal(signs,2);
 }finally{await db.close();}
+

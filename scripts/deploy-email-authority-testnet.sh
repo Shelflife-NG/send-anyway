@@ -39,7 +39,7 @@ trap cleanup EXIT
 # private Git metadata, user data, or the main app.
 mkdir -p "$work/services/email-authority" "$work/experiments/managed-signer" "$work/scripts"
 cp package.json package-lock.json "$work/"
-cp services/email-authority/{server,validation}.mjs "$work/services/email-authority/"
+cp services/email-authority/{server,validation,authority}.mjs "$work/services/email-authority/"
 cp services/email-authority/schema.sql "$work/services/email-authority/"
 cp experiments/managed-signer/{sign,authorize}.mjs "$work/experiments/managed-signer/"
 cp scripts/setup-email-authority-testnet.mjs "$work/scripts/"
@@ -123,3 +123,4 @@ curl --fail --silent --show-error "$url/health"; echo
 printf '\nAdd this URL to Vercel PREVIEW only:\nANYWAY_MANAGED_ESCROW_URL=%s\n' "$url"
 printf 'Retrieve ANYWAY_MANAGED_ESCROW_TOKEN directly in Secret Manager (secret anyway-testnet-api-token, version 1). Do not share it in chat.\n'
 printf 'Health proves liveness only. Perform an actual Testnet XLM and USDC email claim with your own inbox.\n'
+

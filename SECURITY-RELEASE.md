@@ -74,3 +74,16 @@ The pilot installs a one-of-N threshold policy and synchronizes the signer set a
 - Independent authority actual Testnet settlement: XLM deposit `09a0113d09aba78c5dbfdaab26a8e8f5e65af1ad6bb546e0bd6974a446eab93e`, payout `a0faad531387b087a52a10c04f149282056616432701586bbd455496bcc0756b`; USDC deposit `2bf8ffec1aba4c21c166be6ab02e901fc55b87b7554df8248768e1f2c9472b69`, payout `3be1be8163c22487a29c8c5d915114d65f7ee49b44d25c09aa6a267b32555e91`. Local KMS and mail substitutes were used; the on-chain transactions are genuine Testnet transactions. Actual cloud deployment and real inbox verification remain outstanding.
 - The production app health endpoint reported HTTP 200 and database connected on 28 December 2026 after the operator ran the app schema/verification. Do not rerun production schema solely for this release. The authority needs a separate database as described in its README.
 - A second browser recovery/rotation run timed out at the recovery step. The earlier complete recovery and payment test is valid, but repeatability and revoked-signer rejection have not yet been established by that run. Keep the smart-wallet feature preview-only.
+
+
+## Zero-budget Privy + Cloudflare alternative (29 December)
+The independent authority core is shared by the optional Google Node service
+and the new Cloudflare Worker. The latter uses a dedicated Privy Stellar
+wallet with P-256 request authorization, exact approved transaction hash,
+and local Ed25519 signature verification. Both remain Testnet-only, and
+no user wallet or historic escrow is migrated. Provider, email, and
+Cloudflare Free CPU-quota verification with actual credentials remains a
+release gate. See services/email-authority/FREE-TIER-DEPLOYMENT.md.
+- Five targeted tests passed (existing KMS settlement, Privy Worker settlement, recovery encryption, invalid destination/amount/network/expiry, invalid returned signature).
+- Wrangler 4.177.0 dry-run bundle passed: 310.41 KiB compressed. A local workerd launch was blocked by the execution environment's network-interface restriction; actual Cloudflare CPU quota has not been measured.
+- Actual Testnet XLM deposit `54d2cf08294312f06fff0acfdff79283421b89e74e1d026f04de577843e66a34`, payout `2c453affad925b60aa762c897620968c36b9824fc4f492630a6356407643834f`; USDC deposit `ac802de2e2109b9431035d72067cb5bc30aa82777498f090f9d3d44575ef5376`, payout `08d55bcdec334e87af22bebee232d337943bdafb844e3cc7ba240c874e7296bd`. The Worker handler and request signatures were exercised with mocked Privy and Resend, actual Stellar Testnet settlement. No live service credentials or real funds were used.
