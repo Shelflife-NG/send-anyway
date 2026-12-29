@@ -4,6 +4,7 @@ import {createServer} from "node:http";
 import {neon} from "@neondatabase/serverless";
 import * as S from "@stellar/stellar-sdk";
 import {equal} from "./validation.mjs";
+import {sendAuthorityCode} from "./mail.mjs";
 import {signTestnetClaim} from "../../experiments/managed-signer/sign.mjs";
 const env=process.env;
 export {createAuthority} from "./authority.mjs";
@@ -18,11 +19,7 @@ export function start(){
   if(required.some(k=>!env[k])||env.AUTHORITY_API_TOKEN.length<43||env.AUTHORITY_OTP_KEY.length<43||!S.StrKey.isValidEd25519PublicKey(env.AUTHORITY_ESCROW_PUBLIC_KEY))throw Error("Authority environment configuration is incomplete.");
   const chain=new S.Horizon.Server("https://horizon-testnet.stellar.org");
   const action=createAuthority({sql:neon(env.AUTHORITY_DATABASE_URL),chain,escrow:env.AUTHORITY_ESCROW_PUBLIC_KEY,issuer:env.AUTHORITY_USDC_ISSUER,secret:env.AUTHORITY_OTP_KEY,
-    sendCode:async(email,code)=>{
-      const response=await fetch("https://api.resend.com/emails",{method:"POST",headers:{authorization:"Bearer "+env.AUTHORITY_RESEND_KEY,"content-type":"application/json"},
-        body:JSON.stringify({from:env.AUTHORITY_EMAIL_FROM,to:[email],subject:"Your Anyway claim code",text:"Your Anyway claim code is "+code+". It expires in 10 minutes. Never share this code."}),signal:AbortSignal.timeout(10000)});
-      if(!response.ok)throw Error("Email delivery failed.");
-    },
+    sendCode:(email,code)=>sendAuthorityCode(env,email,code),
     sign:async input=>signTestnetClaim(input,{keyVersion:env.AUTHORITY_KMS_KEY_VERSION,publicKey:env.AUTHORITY_ESCROW_PUBLIC_KEY,accessToken:await metadataToken()})
   });
   const server=createServer(async(req,res)=>{

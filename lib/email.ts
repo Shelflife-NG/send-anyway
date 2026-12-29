@@ -1,7 +1,7 @@
 import type { Send } from "./stellar";
 import { baseUrl } from "./site-url";
 // @ts-ignore
-import { isEmail, escapeHtml, reminderTime, claimEmailText, claimEmailKeys, sendPulsePayload, plainEmailError, codeEmail } from "./email-core.mjs";
+import { isEmail, reminderTime, claimEmailText, claimEmailHtml, claimEmailKeys, sendPulsePayload, plainEmailError, codeEmail } from "./email-core.mjs";
 
 // Resend is the main sender. SendPulse is the fallback for Anyway product
 // email only, used when Resend hits its daily/monthly limit or is down.
@@ -42,25 +42,6 @@ export function emailConfigured(creds?: EmailCreds | null) {
 export function sendpulseConfigured(creds?: EmailCreds | null) {
   const c = creds === undefined ? productEmailCreds() : creds;
   return Boolean(hasSendPulseAuth(c) && c?.sendpulseFrom);
-}
-
-function claimHtml(send: Send, claimUrl: string, reminder: boolean) {
-  const logoUrl = `${new URL(claimUrl).origin}/anyway-logo.png?v=bceef7cc`;
-  const asset = String(send.asset || "").replace(/ \(.*\)$/, "");
-  const note = send.note ? `<p style="color:#454745">Note: ${escapeHtml(send.note)}</p>` : "";
-  return `<!doctype html><html><body style="margin:0;background:#fdda24;font-family:Arial,sans-serif;color:#171400">
-  <div style="max-width:560px;margin:0 auto;padding:36px 20px">
-    <div style="background:#fff;border-radius:24px;padding:36px">
-      <p style="margin:0 0 22px"><img src="${escapeHtml(logoUrl)}" width="54" height="54" alt="Anyway" style="display:block;border-radius:13px" /></p>
-      <p style="margin:0 0 14px;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase">${reminder ? "Anyway reminder" : "Anyway"}</p>
-      <h1 style="margin:0 0 14px;font-size:34px;line-height:1.05">${reminder ? "Money is still waiting." : "Money is waiting for you."}</h1>
-      <p style="font-size:20px;margin:0 0 8px"><b>${escapeHtml(send.amount)} ${escapeHtml(asset)}</b> is waiting behind a private claim link.</p>
-      ${note}
-      <p style="color:#454745">Claim before ${escapeHtml(new Date(send.expiresAt).toUTCString())}. After that, the sender can reclaim it.</p>
-      <p style="margin:28px 0"><a href="${escapeHtml(claimUrl)}" style="display:inline-block;background:#171400;color:#fff;text-decoration:none;font-weight:700;border-radius:999px;padding:15px 28px">Claim money</a></p>
-      <p style="color:#6a6c6a;font-size:14px;line-height:1.6">Keep this link private. The recipient must also verify their email before claiming. If you already claimed it, ignore this email.</p>
-    </div>
-  </div></body></html>`;
 }
 
 type Mail = {
@@ -257,7 +238,7 @@ export async function sendClaimEmails(send: Send, claimUrl: string, creds: Email
     const sent = await sendMail(creds, {
       to: send.contact,
       subject: `${send.amount} ${asset} is waiting for you on Anyway`,
-      html: claimHtml(send, claimUrl, false),
+      html: claimEmailHtml(send, claimUrl, false),
       text: claimEmailText(send, claimUrl, false),
       tags: [`send_id-${send.id}`, "kind-claim"],
       idempotencyKey: keys.claim,
@@ -274,7 +255,7 @@ export async function sendClaimEmails(send: Send, claimUrl: string, creds: Email
         reminderId = (await sendMail(creds, {
           to: send.contact,
           subject: `Reminder: ${send.amount} ${asset} is still waiting on Anyway`,
-          html: claimHtml(send, claimUrl, true),
+          html: claimEmailHtml(send, claimUrl, true),
           text: claimEmailText(send, claimUrl, true),
           scheduledAt: when,
           tags: [`send_id-${send.id}`, "kind-reminder"],
