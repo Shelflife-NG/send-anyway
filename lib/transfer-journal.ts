@@ -1,5 +1,7 @@
+import { managedEmail, managedTicket, managedEmailConfigured, managedMainnetEnabled } from "./managed-email";
 // Pre-broadcast journal. Only encrypted metadata is retained; never store a
 // signed transaction envelope or wallet seed in local storage.
+import { resolveEmailEscrow } from "./email-escrow";
 import { database } from "./database";
 import { encryptSecret, decryptSecret, hashValue, safeEqual } from "./vault";
 import { walletSigned } from "./sponsor-policy";
@@ -11,7 +13,10 @@ type Entry={id:string; network:string; sender:string; inner_hash:string; tx_hash
 const local = new Map<string,Entry>();
 const hash=(tx:Stellar.Transaction)=>Buffer.from(tx.hash()).toString("hex");
 export async function prepareJournal(body:any){
-  const {record:input,claimToken,escrowSecret}=body.payload||{};
+  const {record:input,claimToken,escrowTicket}=body.payload||{};
+  let escrowSecret: string | undefined;
+  let managedEscrowTicket: string | undefined;
+  if(body.payload?.escrowSecret)throw Error("New email transfers require a server escrow reservation.");
   const r=input&&Object.fromEntries(["id","amount","asset","issuer","destination","contact","note","route","status","createdAt","expiresAt","network","sender"].map(k=>[k,input[k]]));
   const capability=String(body.capability||"");
   if(!r||!/^[a-zA-Z0-9_-]{6,40}$/.test(r.id)||!/^[A-Za-z0-9_-]{43}$/.test(capability)||!["testnet","mainnet"].includes(r.network)||!["USDC","XLM"].includes(r.asset)||!validTransferAmount(r.amount)||!Number.isFinite(Date.parse(r.createdAt))||!Number.isFinite(Date.parse(r.expiresAt))||!Stellar.StrKey.isValidEd25519PublicKey(r.destination)||!Stellar.StrKey.isValidEd25519PublicKey(r.sender)||String(r.note||"").length>300||String(r.contact||"").length>160)throw Error("Invalid transfer intent.");
@@ -25,19 +30,28 @@ export async function prepareJournal(body:any){
   const activation=op?.type==="createAccount" && r.route==="direct" && r.asset==="XLM";
   if(!op||op.source&&op.source!==r.sender||Number(activation?op.startingBalance:op.amount)!==Number(r.amount)||(!activation&&(op.asset?.getCode()!==r.asset||(!op.asset.isNative()&&op.asset.getIssuer()!==issuer))))throw Error("Signed transfer does not match details.");
   if(r.route==="direct"){
-    if(covered||(!activation&&op.type!=="payment")||op.destination!==r.destination||r.status!=="landed"||r.contact!==r.destination)throw Error("Invalid direct transfer.");
+    if(escrowTicket||claimToken||covered||(!activation&&op.type!=="payment")||op.destination!==r.destination||r.status!=="landed"||r.contact!==r.destination)throw Error("Invalid direct transfer.");
   }else if(r.route==="claimable"){
     const expiry=Date.parse(r.expiresAt);if(!Number.isFinite(expiry)||expiry<=Date.now()||expiry>Date.now()+31*86400000||r.status!=="waiting"||op.type!=="createClaimableBalance"||op.claimants?.length!==2)throw Error("Invalid claimable transfer.");
     const before=Stellar.Claimant.predicateBeforeAbsoluteTime(String(Math.floor(expiry/1000)));
     const not=Stellar.Claimant.predicateNot(before);
     if(!op.claimants.some((c:any)=>c.destination===r.destination&&c.predicate.toXDR("base64")===before.toXDR("base64"))||!op.claimants.some((c:any)=>c.destination===r.sender&&c.predicate.toXDR("base64")===not.toXDR("base64")))throw Error("Claimants do not match signed transfer.");
     if(String(r.contact).includes("@")){
-      if(!/^\S+@[^\s@]+\.[^\s@]+$/.test(r.contact)||!/^[A-Za-z0-9_-]{43,128}$/.test(claimToken||"")||Stellar.Keypair.fromSecret(escrowSecret).publicKey()!==r.destination)throw Error("Invalid claim wallet.");
-    }else if(r.contact!==r.destination||claimToken||escrowSecret)throw Error("Invalid address transfer.");
+      if(!/^\S+@[^\s@]+\.[^\s@]+$/.test(r.contact)||!/^[A-Za-z0-9_-]{43,128}$/.test(claimToken||""))throw Error("Invalid claim wallet.");
+      if(managedTicket(escrowTicket)){
+        if(covered||r.network==="mainnet"&&!managedMainnetEnabled())throw Error("Managed claim must use a self-funded deposit on an enabled network.");
+        const binding=await managedEmail("bind",{id:r.id,record:r,ticket:escrowTicket,xdr:body.signedXdr},r.network);
+        if(binding.hash!==hash(tx))throw Error("Independent deposit approval mismatch.");
+        managedEscrowTicket=escrowTicket;
+      }else{
+        if(r.network==="mainnet"||managedEmailConfigured())throw Error("An independent escrow reservation is required.");
+        escrowSecret=resolveEmailEscrow(r,escrowTicket);
+      }
+    }else if(r.contact!==r.destination||claimToken||escrowTicket)throw Error("Invalid address transfer.");
   }else throw Error("Invalid route.");
   const innerHash=hash(tx);
   r.createTx=innerHash;r.balanceId=undefined;
-  const encrypted=encryptSecret(JSON.stringify({record:r,claimToken,escrowSecret}));
+  const encrypted=encryptSecret(JSON.stringify({record:r,claimToken,escrowSecret,managedEscrowTicket}));
   const entry:Entry={id:r.id,network:r.network,sender:r.sender,inner_hash:innerHash,tx_hash:innerHash,capability_hash:hashValue(capability),payload_enc:encrypted,expires_at:new Date(Number(tx.timeBounds.maxTime)*1000).toISOString(),completed:false};
   const sql=database();
   if(sql){
@@ -51,10 +65,20 @@ export async function prepareJournal(body:any){
 }
 // Fee-bump envelope hash differs from the signed inner hash. Register the
 // exact outer hash before broadcasting, using the already validated inner hash.
-export async function bindSponsoredHash(network:string,innerHash:string,outerHash:string){
-  const sql=database();
-  if(sql)await sql`update transfer_intents set tx_hash=${outerHash} where network=${network} and inner_hash=${innerHash} and not completed`;
-  else for(const e of local.values())if(e.network===network&&e.inner_hash===innerHash&&!e.completed)e.tx_hash=outerHash;
+// A sponsor may bind only a capability-authorized, still-pending intent.
+// Do not let retries overwrite an outer hash whose submission is uncertain.
+export async function bindSponsoredHash(id:string,capability:string,network:string,innerHash:string,outerHash:string){
+  const sql=database(),capabilityHash=hashValue(capability);
+  if(sql){
+    const rows=await sql`update transfer_intents set tx_hash=${outerHash}
+      where id=${id} and capability_hash=${capabilityHash} and network=${network}
+        and inner_hash=${innerHash} and tx_hash=inner_hash and not completed and expires_at>now()
+      returning id`;
+    return rows.length===1;
+  }
+  const e=local.get(id);
+  if(!e||!safeEqual(e.capability_hash,capabilityHash)||e.network!==network||e.inner_hash!==innerHash||e.tx_hash!==innerHash||e.completed||Date.parse(e.expires_at)<=Date.now())return false;
+  e.tx_hash=outerHash;return true;
 }
 export async function journalEntry(id:string,capability:string){
   const sql=database(),entry:Entry|undefined=sql?(await sql`select * from transfer_intents where id=${id} limit 1`)[0] as any:local.get(id);
@@ -88,3 +112,5 @@ export async function confirmedNotSubmitted(entry:Entry){
     catch(e:any){return e?.response?.status===404;}
   }catch{return false;}
 }
+
+

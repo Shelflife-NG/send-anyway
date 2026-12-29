@@ -68,6 +68,7 @@ export async function createBrowserWallet(contact: string) {
     publicKey: keys.publicKey(),
     email: contact.includes("@") ? contact.trim().toLowerCase() : "",
     passkeyId,
+    emailBackupRequired: true,
     deviceKey,
     iv: b64(iv),
     cipher: b64(cipher),
@@ -82,13 +83,28 @@ export async function createBrowserWallet(contact: string) {
 export async function savedBrowserWallet(strict = false) {
   try {
     const saved = await idbGet("current");
-    return saved?.publicKey ? { publicKey: saved.publicKey as string, passkey: Boolean(saved.passkeyId), pinSet: Boolean(saved.pinHash), email: (saved.email as string) || localStorage.getItem("sa-wallet-email") || "" } : null;
+    return saved?.publicKey ? { publicKey: saved.publicKey as string, passkey: Boolean(saved.passkeyId), pinSet: Boolean(saved.pinHash), emailBackupRequired: Boolean(saved.emailBackupRequired), email: (saved.email as string) || localStorage.getItem("sa-wallet-email") || "" } : null;
   } catch (error) {
     if (strict) throw error;
     return null;
   }
 }
 
+// Product onboarding gate: only new built-in wallets must complete verified
+// email recovery before using Anyway's send/swap flows. Never block claim,
+// restore, export, external wallets or pre-existing browser wallets.
+export async function requireEmailBackup(wallet: string, kind: string) {
+  if (kind !== "browser") return;
+  const saved = await idbGet("current");
+  if (saved?.publicKey !== wallet || !saved.emailBackupRequired) return;
+  const result = await fetch("/api/wallet-link", {
+    method: "POST", cache: "no-store", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ action: "backup-status", publicKey: wallet }),
+    signal: AbortSignal.timeout(10000),
+  }).then(r => r.ok ? r.json() : null).catch(() => null);
+  if (result?.hasBackup !== true || result.version !== 2)
+    throw new Error("Complete your email backup in Settings > Security before sending or swapping.");
+}
 async function pinDigest(pin: string, saltB64: string) {
   const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
   const bits = await crypto.subtle.deriveBits(

@@ -1,8 +1,9 @@
-import { bindSponsoredHash } from "@/lib/transfer-journal";
+import { bindSponsoredHash, journalEntry, journalPayload } from "@/lib/transfer-journal";
 import { NextRequest, NextResponse } from "next/server";
 import * as StellarSdk from "@stellar/stellar-sdk";
-import { testIssuer, testAssetIssuer, findSend } from "@/lib/stellar";
+import { testIssuer, testAssetIssuer, findSend, horizonFor } from "@/lib/stellar";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
+import { xlmFunding, fundingMessage } from "@/lib/stellar-funding.mjs";
 import { setupGrant, verifySetupGrant, walletSigned } from "@/lib/sponsor-policy";
 import { recordActivity } from "@/lib/activity";
 
@@ -31,7 +32,7 @@ async function sponsorSpendableXlm(server: StellarSdk.Horizon.Server, sponsorKey
 }
 
 function horizon(mainnet: boolean) {
-  return new StellarSdk.Horizon.Server(mainnet ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
+  return horizonFor(mainnet ? "mainnet" : "testnet");
 }
 
 export async function POST(req: NextRequest) {
@@ -42,15 +43,21 @@ export async function POST(req: NextRequest) {
   const passphrase = mainnet ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
   const server = horizon(mainnet);
   const statusOnly=body.action === "status";
-  const sponsorKeys = (!mainnet && statusOnly) ? null : await sponsor(mainnet).catch(() => null);
+  if(body.action==="submit-direct-fee")return NextResponse.json({error:"Normal payments use your own XLM for network fees. No payment was submitted."},{status:403});
+  // No public fee subsidy for normal payments. The Testnet issuer may
+  // sponsor disposable test setup/escrow; existing Live claims retain their
+  // explicitly configured legacy recovery path.
+  const sponsorKeys = (mainnet && body.action!=="feebump" || !mainnet && statusOnly) ? null : await sponsor(mainnet).catch(() => null);
 
   try {
     if (body.action === "status") {
       const key = mainnet ? sponsorKeys?.publicKey() : (()=>{try{return testAssetIssuer();}catch{return undefined;}})();
-      if (!key) return NextResponse.json({ available: false, reason: "not-funded" });
+      const directFeeAvailable=false;
+      if (!key) return NextResponse.json({ available: false, directFeeAvailable, reason: "not-funded" });
       const spendable = await sponsorSpendableXlm(server, StellarSdk.Keypair.fromPublicKey(key));
       return NextResponse.json({
         available: spendable >= 1.01,
+        directFeeAvailable,
         sponsor: key,
         reason: spendable < 0 ? "sponsor-missing" : spendable >= 1.01 ? "ready" : "sponsor-low",
       });
@@ -58,7 +65,7 @@ export async function POST(req: NextRequest) {
 
     if (body.action === "submit-sponsored") {
       if(mainnet)return NextResponse.json({error:"New live claimable transfers are disabled. No payment was submitted."},{status:403});
-      if(await rateLimited("sponsor-budget:"+network,20))return NextResponse.json({error:"Setup cover is temporarily busy."},{status:429});
+      if(await rateLimited("sponsor-budget:"+network,20,86400000))return NextResponse.json({error:"Setup cover is temporarily busy."},{status:429});
       // Sender signed a send whose waiting-money reserve is sponsored in
       // XLM. Verify the exact shape before the sponsor signs anything, so
       // the sponsor can never be used to pay for other operations.
@@ -87,10 +94,18 @@ export async function POST(req: NextRequest) {
       if (spendable < 1.01) {
         return NextResponse.json({ error: "Setup cover is low right now, so this send cannot be covered. Nothing was sent. Try again later." }, { status: 501 });
       }
+      const innerHash=Buffer.from(inner.hash()).toString("hex");
+      const id=String(body.id||""),capability=String(body.capability||"");
+      const entry=await journalEntry(id,capability);
+      if(!entry||entry.completed||entry.network!==network||entry.inner_hash!==innerHash||entry.tx_hash!==innerHash||
+         journalPayload(entry).record.route!=="claimable"||Number(inner.fee)>3000)
+        return NextResponse.json({error:"No eligible pending transfer approval."},{status:403});
+      if(await rateLimited("sponsor-claimable-wallet:"+inner.source,2,86400000))
+        return NextResponse.json({error:"Reserve cover limit reached."},{status:429});
       inner.sign(sponsorKeys);
-      const bump = StellarSdk.TransactionBuilder.buildFeeBumpTransaction(sponsorKeys, "100000", inner, passphrase);
+      const bump = StellarSdk.TransactionBuilder.buildFeeBumpTransaction(sponsorKeys, "1000", inner, passphrase);
       bump.sign(sponsorKeys);
-      await bindSponsoredHash(network,Buffer.from(inner.hash()).toString("hex"),Buffer.from(bump.hash()).toString("hex"));
+      if(!await bindSponsoredHash(id,capability,network,innerHash,Buffer.from(bump.hash()).toString("hex")))return NextResponse.json({error:"This approval is already being processed."},{status:409});
       const result: any = await server.submitTransaction(bump);
       return NextResponse.json({ hash: result.hash, result_xdr: result.result_xdr });
     }
@@ -99,14 +114,17 @@ export async function POST(req: NextRequest) {
       const tx = StellarSdk.TransactionBuilder.fromXDR(String(body.xdr || ""), passphrase) as StellarSdk.Transaction;
       const approved=verifySetupGrant(tx,String(body.setupGrant||""),network);
       if(!approved)return NextResponse.json({error:"Setup approval is invalid or expired. Request a fresh setup."},{status:403});
-      if(await rateLimited("sponsor-setup:"+approved,5,600000)||await rateLimited("sponsor-budget:"+network,20))return NextResponse.json({error:"Setup limit reached. Try again later."},{status:429});
-      if (sponsorKeys && (tx.source===sponsorKeys.publicKey() || tx.operations.some(op=>op.source===sponsorKeys.publicKey()))) tx.sign(sponsorKeys);
+      const subsidized=Boolean(sponsorKeys && (tx.source===sponsorKeys.publicKey() || tx.operations.some(op=>op.source===sponsorKeys.publicKey())));
+      if(subsidized){
+        if(await rateLimited("sponsor-setup:"+approved,2,86400000)||await rateLimited("sponsor-budget:"+network,20,86400000))return NextResponse.json({error:"Testnet setup temporarily unavailable. Try again later."},{status:429});
+        tx.sign(sponsorKeys!);
+      }
       const result: any = await server.submitTransaction(tx);
       const trustOp: any = (tx.operations || []).find((op: any) => op.type === "changeTrust");
       const readyWallet = trustOp?.source || tx.source;
       if (/^G[A-Z2-7]{55}$/.test(String(readyWallet || ""))) {
         await recordActivity({
-          wallet: readyWallet, kind: "ready", title: "Made ready to receive dollars",
+          wallet: readyWallet, kind: "ready", title: "USDC enabled",
           detail: "USDC trustline added", network: mainnet ? "mainnet" : "testnet",
           txHash: result.hash,
         });
@@ -124,7 +142,7 @@ export async function POST(req: NextRequest) {
       const send=await findSend(String(body.sendId||""));
       const eligible=send&&send.network===network&&send.status==="waiting"&&send.destination===inner.source&&inner.source!==sponsorKeys.publicKey()&&walletSigned(inner,inner.source)&&inner.operations.length===1&&op?.type==="claimClaimableBalance"&&op.balanceId===send.balanceId&&(!op.source||op.source===inner.source);
       if(!eligible)return NextResponse.json({error:"This transaction is not eligible for fee cover. Use your wallet to submit it."},{status:501});
-      if(await rateLimited("sponsor-claim:"+send.id,3,600000)||await rateLimited("sponsor-budget:"+network,20))return NextResponse.json({error:"Fee cover limit reached."},{status:429});
+      if(await rateLimited("sponsor-claim:"+send.id,3,600000)||await rateLimited("sponsor-budget:"+network,20,86400000))return NextResponse.json({error:"Fee cover limit reached."},{status:429});
       const bump = StellarSdk.TransactionBuilder.buildFeeBumpTransaction(sponsorKeys, "100000", inner, passphrase);
       bump.sign(sponsorKeys);
       const result: any = await server.submitTransaction(bump);
@@ -139,22 +157,25 @@ export async function POST(req: NextRequest) {
     const asset = new StellarSdk.Asset("USDC", issuer);
 
     let account: any = null;
-    try { account = await server.loadAccount(destination); } catch {}
+    try { account = await server.loadAccount(destination); } catch (error:any) { if(error?.response?.status!==404)throw error; }
     const hasTrust = Boolean(account?.balances?.some((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer));
     if (account && (body.asset === "XLM" || hasTrust)) {
       return NextResponse.json({ ready: true, stage: "ready" });
     }
     if (!sponsorKeys) {
       if (!account) {
-        return NextResponse.json({ error: "This live wallet does not exist on Stellar yet, and live setup cover is not funded. Fund the wallet with a little XLM first, then tap Make ready again." }, { status: 501 });
+        return NextResponse.json({ error: "Receive XLM on Stellar to activate this wallet, then enable USDC. See Get XLM for help." }, { status: 501 });
       }
-      const selfTx = new StellarSdk.TransactionBuilder(await server.loadAccount(destination), { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
+      const latest=await server.ledgers().order("desc").limit(1).call();
+      const funding=xlmFunding(account,{baseReserveStroops:Number(latest.records[0]?.base_reserve_in_stroops),feeStroops:Number(StellarSdk.BASE_FEE),additionalReserves:1});
+      if(!funding.ready)return NextResponse.json({error:fundingMessage(funding)},{status:400});
+      const selfTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
         .addOperation(StellarSdk.Operation.changeTrust({ asset, source: destination }))
         .setTimeout(180)
         .build();
       return NextResponse.json({ ready: false, stage: "trustline", selfPay: true, xdr: selfTx.toXDR(), setupGrant:setupGrant(selfTx,destination,network) });
     }
-    const neededXlm = !account && body.asset !== "XLM" ? 1.01 : 0.51;
+    const neededXlm = !account && body.asset !== "XLM" ? 1.51 : account ? 0.51 : 1.01;
     const spendableXlm = await sponsorSpendableXlm(server, sponsorKeys);
     if (spendableXlm < neededXlm) {
       return NextResponse.json({

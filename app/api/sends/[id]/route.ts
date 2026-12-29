@@ -1,3 +1,4 @@
+import { managedEscrowAddress, managedEmail } from "@/lib/managed-email";
 import { senderActionError } from "@/lib/fraud-policy.mjs";
 import { consumeProof } from "@/lib/proof-use";
 import { acquireSendLock } from "@/lib/send-lock";
@@ -101,6 +102,10 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if(await rateLimited("claim-resend:"+send.id,1,600000))return NextResponse.json({error:"A claim link was recently requested. Wait ten minutes."},{status:429});
     rows.push({ at: new Date().toISOString(), action: "claim-link-resent", by: send.sender });
     const token = crypto.randomBytes(32).toString("base64url");
+    if(managedEscrowAddress(send.escrowSecretEnc)){
+      try{await managedEmail("rotate",{id:send.id,newToken:token,proofXdr:body.proofXdr},send.network);}
+      catch{return NextResponse.json({error:"A verified claim may be in progress. The recipient and original claim window cannot be changed."},{status:409});}
+    }
     send.claimTokenHash = hashValue(token);
     send.otpHash=undefined;send.otpVerifiedAt=undefined;send.otpExpiresAt=undefined;
     send.audit = JSON.stringify(rows.slice(-50));
@@ -126,3 +131,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } finally { await unlock().catch(()=>{}); }
 }
+

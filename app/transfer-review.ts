@@ -1,6 +1,6 @@
-import { liveEmailBlocked } from "../lib/fraud-policy.mjs";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { CIRCLE_USDC_ISSUER, type Mode } from "./wallet";
+import { xlmFunding, fundingMessage } from "../lib/stellar-funding.mjs";
 import { validTransferAmount, validRecipient, expiryMinutesAllowed } from "../lib/transfer-rules.mjs";
 
 export type TransferInput = {
@@ -18,15 +18,25 @@ export async function prepareTransfer(input: TransferInput) {
   if (!validRecipient(contact, input.confirmation) || (!contact.includes("@") && !StellarSdk.StrKey.isValidEd25519PublicKey(contact))) throw new Error("Enter a valid wallet address or confirm the recipient email.");
   if (!expiryMinutesAllowed(expiry)) throw new Error("Choose a supported claim window.");
   const live = mode === "live";
-  if (liveEmailBlocked(live ? "mainnet" : "testnet",contact)) throw new Error("Live email transfers are temporarily unavailable. Send directly to a Stellar wallet address. No money was sent.");
   const passphrase = live ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
   const network = live ? "mainnet" : "testnet";
   const horizon = new StellarSdk.Horizon.Server(live ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
   const issuer = asset === "XLM" ? "native" : live ? CIRCLE_USDC_ISSUER : (await fetch("/api/sends?issuerOnly=1").then(r => r.json())).issuer;
   const assetObj = asset === "XLM" ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", issuer);
   const isAddress = !contact.includes("@");
-  const claimKeys = isAddress ? null : StellarSdk.Keypair.random();
-  const destination = isAddress ? contact : claimKeys!.publicKey();
+  const id = crypto.randomUUID().replace(/-/g,"").slice(0,24);
+  const expiresAt = new Date(Date.now() + Number(expiry) * 60000);
+  let escrowTicket: string | undefined;
+  let escrowMemo: string | undefined;
+  let destination = contact;
+  if (!isAddress) {
+    const response = await fetch("/api/transfer-intents", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"escrow-prepare",id,network,sender:wallet,contact,asset,amount,expiresAt:expiresAt.toISOString()})});
+    const reservation = await response.json().catch(()=>({}));
+    if (!response.ok || !StellarSdk.StrKey.isValidEd25519PublicKey(reservation.destination) || typeof reservation.ticket!=="string") throw new Error(reservation.error || "Could not prepare the payment. No money was sent.");
+    destination = reservation.destination;
+    escrowTicket = reservation.ticket;
+    if(reservation.ticket.startsWith("managed-v1:")){if(!/^[a-f0-9]{64}$/.test(reservation.memoHash||""))throw Error("Invalid managed reservation.");escrowMemo=reservation.memoHash;}
+  }
   const ready = isAddress;
   let activatesAccount = false;
   if (isAddress) {
@@ -48,27 +58,27 @@ export async function prepareTransfer(input: TransferInput) {
       if (trust.limit && Number(trust.limit) - Number(trust.balance) - Number(trust.buying_liabilities || 0) < Number(amount)) throw new Error("This wallet cannot receive that much USDC. Ask the recipient to increase their receiving limit. No money was sent.");
     }
   }
-  const source: any = await horizon.loadAccount(wallet);
+  let source:any;
+  try{source=await horizon.loadAccount(wallet);}
+  catch(error:any){if(error?.response?.status===404)throw new Error("Receive XLM on Stellar to activate your wallet before sending. No money was sent.");throw error;}
   const held = asset === "XLM" ? source.balances.find((b: any) => b.asset_type === "native") : source.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
   if (!held) throw new Error("Enable this asset in your wallet before sending.");
   if (Number(held.balance) - Number(held.selling_liabilities || 0) < Number(amount)) throw new Error("Not enough " + asset + " in this wallet.");
-  const reserve = (2 + (source.subentry_count || 0) + (source.num_sponsoring || 0) - (source.num_sponsored || 0)) * 0.5;
-  const native = source.balances.find((b: any) => b.asset_type === "native");
-  const nativeBalance = Number(native?.balance || 0) - Number(native?.selling_liabilities || 0);
+  // Only disposable Testnet email escrow may use test reserve sponsorship.
+  // Ordinary payments, including USDC, pay their own XLM fees.
   let sponsorCover: string | null = null;
-  if (!ready) {
+  if (!ready && !live && !escrowMemo) {
     const sponsor = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "status", network }) }).then(r => r.json()).catch(() => null);
     if (sponsor?.available && sponsor.sponsor) sponsorCover = sponsor.sponsor;
-    if (live && !sponsorCover) throw new Error("Sending by email is temporarily unavailable in Live. Send to an active Stellar address instead. No money was sent.");
   }
-  // A claimable balance with two claimants locks two base reserves. Keep the
-  // existing XLM fee buffer; sponsorship is validated again on submission.
-  const lockedReserve = !ready && !sponsorCover ? 1 : 0;
-  const xlmNeeded = (asset === "XLM" ? Number(amount) : 0) + lockedReserve + (sponsorCover ? 0 : 0.01);
-  if (nativeBalance - reserve + 1e-9 < xlmNeeded) throw new Error("Not enough spendable XLM for the amount, network fee or waiting-transfer reserve.");
-  const expiresAt = new Date(Date.now() + Number(expiry) * 60000);
+  const latest = await horizon.ledgers().order("desc").limit(1).call();
+  const baseReserveStroops=Number(latest.records[0]?.base_reserve_in_stroops);
+  const lockedReserve = !ready && !sponsorCover ? baseReserveStroops * 2 / 1e7 : 0;
+  const funding=xlmFunding(source,{baseReserveStroops,feeStroops:sponsorCover?0:Number(StellarSdk.BASE_FEE),additionalReserves:!ready&&!sponsorCover?2:0,xlmAmount:asset==="XLM"?Number(amount):0});
+  if(!funding.ready)throw new Error(fundingMessage(funding));
   const expirySeconds = String(Math.floor(expiresAt.getTime() / 1000));
   const builder = new StellarSdk.TransactionBuilder(source, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase });
+  if(escrowMemo)builder.addMemo(StellarSdk.Memo.hash(escrowMemo));
   if (activatesAccount) builder.addOperation(StellarSdk.Operation.createAccount({destination,startingBalance:amount}));
   else if (ready) builder.addOperation(StellarSdk.Operation.payment({ destination, asset: assetObj, amount }));
   else {
@@ -83,6 +93,7 @@ export async function prepareTransfer(input: TransferInput) {
     if (sponsorCover) builder.addOperation(StellarSdk.Operation.endSponsoringFutureReserves({ source: wallet }));
   }
   const tx = builder.setTimeout(900).build();
-  return { key: transferKey(input), amount, contact, asset, wallet, mode, live, network, passphrase, horizon, issuer, destination, claimKeys, ready, activatesAccount, sponsorCover, expiresAt, lockedReserve, tx, preparedAt: Date.now() };
+  return { key: transferKey(input), amount, contact, asset, wallet, mode, live, network, passphrase, horizon, issuer, destination, id, escrowTicket, ready, activatesAccount, sponsorCover, expiresAt, lockedReserve, tx, preparedAt: Date.now() };
 }
 export type PreparedTransfer = Awaited<ReturnType<typeof prepareTransfer>>;
+

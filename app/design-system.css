@@ -675,7 +675,11 @@ html[data-theme="dark"] .btn-ghost,html[data-theme="dark"] .auth-alt button{bord
 @media(min-width:1600px){
   .wallet-app:not(.wallet-auth-only) .wallet-main{max-width:1400px}
 }
-html[data-theme="dark"] .wallet-home .wallet-section{background:var(--surface-raised,#1e1e19)}
+/* Home lists are part of the page at every breakpoint, not unpadded dark cards. */
+html[data-theme="dark"] .wallet-home .wallet-section{background:transparent;border-color:transparent}
+@media(min-width:1024px){html[data-theme="dark"] .wallet-home .wallet-section{padding:8px 0}}
+.wallet-home .wallet-section-head{padding-inline:4px}
+.wallet-home .wallet-empty{padding-inline:4px}
 
 /* Sign-in page: one centred fintech card, clear sign in / create / connect.
    No sidebar, no dashboard chrome, buttons full width and one line. */
@@ -1235,3 +1239,48 @@ html[data-theme="dark"] .claim-top .testnet-tag{background:#3a3000;color:#ffd95e
 .page-status-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:12px}
 @keyframes page-status-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.page-status-spinner{animation:none;border-top-color:var(--text-muted)}}
+
+
+/* Reader-friendly education hub with the same theme tokens as the wallet. */
+.learn-page{padding-block:56px 80px;min-width:0;}
+.learn-header{max-width:760px;margin-bottom:40px}
+.learn-header h1{font-size:clamp(32px,5vw,54px);line-height:1.12;letter-spacing:-.045em;margin:0 0 14px;overflow-wrap:break-word}
+.learn-header p{font-size:17px;line-height:1.6;color:var(--text-muted);margin:0}
+.learn-category{margin:32px 0}
+.learn-category h2,.learn-related h2{font-size:23px;margin:0 0 16px}
+.learn-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.learn-card{display:flex;flex-direction:column;gap:12px;min-width:0;padding:22px;border:1px solid var(--line);border-radius:16px;background:var(--surface);color:var(--text);text-decoration:none}
+.learn-card:hover{background:var(--surface-soft)}
+.learn-card h3{font-size:20px;line-height:1.25;margin:0}
+.learn-card p{font-size:15px;line-height:1.55;color:var(--text-muted);margin:0}
+.learn-card>span{margin-top:auto;font-size:14px;font-weight:750}
+.learn-article{max-width:780px}
+.learn-back{display:inline-block;margin-bottom:24px;color:var(--text);font-weight:650}
+.learn-header .learn-category-label{font-size:14px;font-weight:700;margin-bottom:12px}
+.learn-prose{margin:30px 0;overflow-wrap:break-word}
+.learn-prose h2{font-size:23px;line-height:1.3;margin:0 0 12px}
+.learn-prose p,.learn-prose li,.learn-related li{font-size:16px;line-height:1.75;color:var(--text-muted);margin:0 0 12px}
+.learn-prose a,.learn-related a{color:var(--text);font-weight:650;text-decoration:underline;text-underline-offset:3px}
+.learn-related{margin:36px 0 28px;padding-top:24px;border-top:1px solid var(--line)}
+.learn-related ul,.learn-prose ul{padding-left:20px}
+.wallet-funding-links{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0 0;color:var(--text-muted);font-size:14px}
+.wallet-funding-links a{color:var(--text);text-decoration:underline;text-underline-offset:3px;font-weight:650}
+.wallet-cashout{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 4px;text-decoration:none;color:var(--text);border-top:1px solid var(--line);margin-top:12px}
+.wallet-cashout div{min-width:0;display:grid;gap:4px}
+.wallet-cashout small{color:var(--text-muted);font-size:13px}
+.wallet-cashout svg{flex-shrink:0}
+@media(max-width:900px){.learn-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.learn-page{padding-block:36px 56px}.learn-grid{grid-template-columns:1fr}.learn-card{padding:18px}.learn-header{margin-bottom:28px}}
+
+/* Integrated passkey wallet uses the existing Anyway theme and controls. */
+.smart-wallet-page{width:min(100% - 32px,720px);margin:0 auto;padding:24px 0 64px}
+.smart-wallet-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:24px;flex-wrap:wrap}
+.smart-wallet-panel{padding:clamp(20px,4vw,36px);min-width:0}
+.smart-wallet-panel h1{margin:0 0 8px}.smart-wallet-panel h2{font-size:1.2rem;margin:0}
+.smart-wallet-stack{display:grid;gap:12px;min-width:0;margin-top:20px}
+.smart-wallet-stack section{border-top:1px solid var(--line);padding-top:22px;margin-top:12px}
+.smart-wallet-stack .btn,.smart-wallet-stack .btn-ghost{width:100%;min-height:44px;white-space:normal}
+.smart-wallet-stack .input{width:100%;min-width:0}
+.smart-wallet-address{overflow-wrap:anywhere;word-break:break-word}
+.smart-wallet-balance{font-size:2rem;font-weight:650;margin:0}
+.smart-wallet-message{margin-top:20px;overflow-wrap:anywhere}

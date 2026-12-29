@@ -1,4 +1,6 @@
-import { liveEmailBlocked } from "@/lib/fraud-policy.mjs";
+import { managedEmail, managedEmailConfigured, managedMainnetEnabled, managedTicket } from "@/lib/managed-email";
+import { reserveEmailEscrow } from "@/lib/email-escrow";
+import { emailConfigured } from "@/lib/email";
 import { NextRequest, NextResponse } from "next/server";
 import { prepareJournal, journalEntry, journalPayload, markJournal, confirmedNotSubmitted } from "@/lib/transfer-journal";
 import { database } from "@/lib/database";
@@ -12,9 +14,15 @@ export async function POST(req:NextRequest){
   const body=await req.json().catch(()=>({}));
   try{
     if(await rateLimited(clientKey(req,"transfer-intents"),60))return NextResponse.json({error:"Too many requests. Try again shortly."},{status:429});
+    if(body.action==="escrow-prepare"){
+      if(!["testnet","mainnet"].includes(body.network))return NextResponse.json({error:"Invalid network."},{status:400});
+      if(body.network==="mainnet"&&(!managedMainnetEnabled()||!emailConfigured()))return NextResponse.json({error:"Live email transfers are temporarily unavailable. No money was sent."},{status:403});
+      try{return NextResponse.json(managedEmailConfigured(body.network)?await managedEmail("reserve",body,body.network):reserveEmailEscrow(body));}
+      catch{return NextResponse.json({error:"Could not reserve a claim wallet. No payment was sent."},{status:400});}
+    }
     if(body.action==="prepare"){
       const record=body.payload?.record;
-      if(liveEmailBlocked(record?.network,record?.contact)||record?.network==="mainnet"&&record?.route==="claimable")return NextResponse.json({error:"Live claimable transfers are disabled for new sends. Send directly to a wallet address."},{status:403});
+      if(record?.network==="mainnet"&&record?.route==="claimable"&&(!managedMainnetEnabled()||!String(record?.contact||"").includes("@")||!managedTicket(body.payload?.escrowTicket)||!emailConfigured()))return NextResponse.json({error:"Live claimable transfers are disabled for new sends. Send directly to a wallet address."},{status:403});
       // Prove schema is writable before allowing any blockchain submission.
       const sql=database();
       if(sql){const rows=await sql`select exists(select 1 from pg_trigger where tgrelid=to_regclass('public.sends') and tgname='sends_webhook_outbox' and tgenabled<>'D') and to_regclass('public.send_locks') is not null and to_regclass('public.transfer_intents') is not null as ready`;if(!rows[0]?.ready)return NextResponse.json({error:"Transfer recording is under maintenance. No payment was sent."},{status:503});}
@@ -31,3 +39,4 @@ export async function POST(req:NextRequest){
     return NextResponse.json({pending:true,hash:entry.tx_hash,error:"Payment status is being reconciled. Do not send again."},{status:202});
   }catch{return NextResponse.json({error:"Transfer recording is temporarily unavailable. No new payment will be sent by recovery."},{status:503});}
 }
+

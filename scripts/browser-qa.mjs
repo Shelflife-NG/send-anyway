@@ -1,7 +1,7 @@
 // Runs against a local production build ONLY. All API/Horizon requests are
 // intercepted; generated keys and OTP are test fixtures, never real money.
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
 import * as Stellar from "@stellar/stellar-sdk";
 const base = process.env.QA_BASE_URL || "http://127.0.0.1:3211";
@@ -39,7 +39,8 @@ async function routeFixture(route) {
     if(path==="/api/health")return fulfill(route,{status:databaseReady?"ok":"migration-required"},databaseReady?200:503);
     if(path==="/api/address-claims")return fulfill(route,{claims:[]});
     if(path==="/api/transfer-intents"){
-      if(body.action==="prepare"){journals.set(body.payload.record.id,body.payload);return fulfill(route,{id:body.payload.record.id,hash});}
+      if(body.action==="escrow-prepare"){assert.equal(body.network,"testnet");return fulfill(route,{destination:dest,ticket:"opaque-test-ticket"});}
+      if(body.action==="prepare"){if(body.payload.record.route==="claimable"){assert.equal(body.payload.escrowTicket,"opaque-test-ticket");assert(!body.payload.escrowSecret);}journals.set(body.payload.record.id,body.payload);return fulfill(route,{id:body.payload.record.id,hash});}
       if(recordingBlocked)return fulfill(route,{pending:true},202);
       const payload=journals.get(body.id);if(!payload)return fulfill(route,{error:"not found"},404);
       const send={...payload.record,createTx:hash,emailStatus:omitEmail?"failed":"sent"};submissions.push(send);
@@ -93,10 +94,49 @@ page.on("pageerror",e=>errors.push(e.message));
 page.setDefaultTimeout(7000);
 async function open(path) { const r=await page.goto(base+path,{waitUntil:"domcontentloaded"}); assert(r?.ok(),path); await page.waitForTimeout(350); }
 async function check(label,fn){try{await fn();console.log("PASS",label)}catch(e){failures.push(label+": "+e.message);console.log("FAIL",label,e.message, "\nPAGE:",(await page.locator("body").innerText().catch(()=>"")).slice(-1600))}}
-const routes=["/","/pricing","/docs","/privacy","/terms","/wallet","/wallet/send","/wallet/receive","/wallet/swap","/wallet/activity","/wallet/settings","/wallet/claim","/wallet?tab=more","/send","/claim/sample01#fixture-token","/claim/expired01#fixture-token","/receipt/sample01","/receipt/missing1","/developers","/developers/keys","/developers/transactions","/developers/receivers","/developers/webhooks","/developers/settings","/developers/api-test"];
+const routes=["/","/pricing","/docs","/blog","/blog/cash-out","/blog/network-fees","/blog/get-xlm","/blog/wallet-keys","/blog/back-up-wallet","/blog/wallet-security","/blog/email-payments","/blog/send-money","/blog/receive-money","/blog/swap-assets","/privacy","/terms","/wallet","/wallet/smart","/wallet/send","/wallet/receive","/wallet/swap","/wallet/activity","/wallet/settings","/wallet/claim","/wallet?tab=more","/send","/claim/sample01#fixture-token","/claim/expired01#fixture-token","/receipt/sample01","/receipt/missing1","/developers","/developers/keys","/developers/transactions","/developers/receivers","/developers/webhooks","/developers/settings","/developers/api-test"];
 let examined=0;
 try {
   if (!process.env.QA_AUTH_ONLY) {
+  await check("production CSP enforces nonce-based script execution",async()=>{
+    const first=await page.goto(base+"/wallet",{waitUntil:"domcontentloaded"});
+    const csp=first?.headers()["content-security-policy"]||"";
+    const scripts=csp.split("; ").find(x=>x.startsWith("script-src "))||"";
+    assert.match(scripts,/'nonce-[A-Za-z0-9+/]{32}'/);assert(!scripts.includes("unsafe-inline"));assert(!scripts.includes("unsafe-eval"));
+    // DevTools evaluate itself is privileged and can bypass CSP; inject into
+    // the network-delivered HTML instead, exercising normal parser execution.
+    await page.route(base+"/wallet?csp-injection-qa=1",async route=>{
+      const response=await route.fetch();
+      const html=await response.text();
+      assert(html.includes("</head>"));
+      await route.fulfill({response,body:html.replace("</head>","<script>window.__qaInjectedScript=true</script></head>")});
+    },{times:1});
+    const attack=await page.goto(base+"/wallet?csp-injection-qa=1",{waitUntil:"domcontentloaded"});
+    assert.match(attack?.headers()["content-security-policy"]||"",/'nonce-[A-Za-z0-9+/]{32}'/);
+    assert.equal(await page.evaluate(()=>Boolean(window.__qaInjectedScript)),false,"unnonced parser-injected script must not execute");
+    const second=await page.goto(base+"/wallet",{waitUntil:"domcontentloaded"});
+    assert.notEqual(second?.headers()["content-security-policy"],csp,"nonce must change with each full render");
+    await page.getByRole("heading",{name:"Assets",exact:true}).waitFor();
+  });
+  await check("blog navigation and contextual cash-out links",async()=>{
+    await open("/blog");await page.getByRole("heading",{name:"Blog",exact:true}).waitFor();
+    await page.getByRole("link",{name:/How to turn USDC or XLM into cash/}).click();
+    await page.getByRole("heading",{name:"How to turn USDC or XLM into cash"}).waitFor();
+    await page.getByRole("link",{name:"network fee and any required account reserve"}).click();
+    await page.getByRole("heading",{name:"Why do I need XLM to send or swap?"}).waitFor();
+    await page.getByRole("link",{name:/Get a small amount of XLM on Stellar/}).click();
+    await page.getByRole("heading",{name:"How to get XLM and fund your wallet"}).waitFor();
+  });
+  await check("dark home sections use transparent backgrounds",async()=>{
+    await open("/wallet");await page.getByRole("heading",{name:"Assets",exact:true}).waitFor();
+    await page.evaluate(()=>{localStorage.setItem("anyway-theme","dark");document.documentElement.dataset.theme="dark";window.dispatchEvent(new Event("anyway-theme"));});
+    for(const width of [390,768,1024,1440]){
+      await page.setViewportSize({width,height:844});
+      const backgrounds=await page.locator(".wallet-home .wallet-section").evaluateAll(nodes=>nodes.map(n=>getComputedStyle(n).backgroundColor));
+      assert(backgrounds.length>=2);assert(backgrounds.every(color=>color==="rgba(0, 0, 0, 0)"));
+    }
+    await page.evaluate(()=>{localStorage.setItem("anyway-theme","light");document.documentElement.dataset.theme="light";window.dispatchEvent(new Event("anyway-theme"));});
+  });
   await check("branded missing route",async()=>{
     const response=await page.goto(base+"/qa-page-not-found");
     assert.equal(response.status(),404);
@@ -477,17 +517,12 @@ try {
       await ap.getByRole("heading",{name:"Import your wallet"}).waitFor();
       await ap.getByRole("button",{name:"Back to sign in"}).click();
       await ap.getByRole("tab",{name:"Create wallet"}).click();
-      const emailField=ap.getByLabel("Email address (optional)");
-      await emailField.waitFor();assert(await emailField.isVisible());
-      assert.equal(await ap.locator("details").count(),0,"backup email must not be collapsed");
+      assert.equal(await ap.getByLabel("Email address (optional)").count(),0);
       for(const theme of ["dark","light"]){
         await ap.evaluate(t=>{localStorage.setItem("anyway-theme",t);document.documentElement.dataset.theme=t;window.dispatchEvent(new Event("anyway-theme"));},theme);
         const black=ap.locator(".wallet-header-brand .logo-light"),white=ap.locator(".wallet-header-brand .logo-dark");
         assert.equal(await black.isVisible(),theme==="light");assert.equal(await white.isVisible(),theme==="dark");
       }
-      await emailField.fill("invalid");await ap.getByRole("button",{name:"Create my wallet"}).click();
-      assert.equal(await ap.evaluate(()=>localStorage.getItem("sa-wallet")),null,"invalid email must not create wallet");
-      await emailField.clear();
       await ap.getByRole("button",{name:"Create my wallet"}).click();
       await ap.setViewportSize({width:390,height:450});
       await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
@@ -540,9 +575,16 @@ try {
       await ap.getByText("Recent activity").waitFor();
       assert.equal(await ap.evaluate(()=>!!window.__qaSawSignIn),false,"stored session must not flash sign in");
 
+      // New wallets can browse and receive before backup but cannot initiate a send.
+      await ap.locator(".wallet-bottom-nav").getByRole("button",{name:"Send",exact:true}).click();
+      await ap.getByPlaceholder("0.00").fill("1");
+      await ap.getByPlaceholder("Email or wallet address").fill(dest);
+      await ap.getByRole("button",{name:"Review transfer",exact:true}).click();
+      await ap.getByText("Complete your email backup in Settings > Security before sending or swapping.").waitFor();
+      await ap.locator(".wallet-bottom-nav").getByRole("button",{name:"Home",exact:true}).click();
       await ap.getByRole("button",{name:"Set up backup"}).waitFor();
       await ap.getByRole("button",{name:"Set up backup"}).click();
-      await ap.getByText("1. Confirm your email").waitFor();
+      await ap.getByText("Confirm your email",{exact:true}).waitFor();
       await ap.getByPlaceholder("you@example.com").fill("recovery@example.test");
       await ap.getByRole("button",{name:"Email me a code",exact:true}).click();
       await ap.getByPlaceholder("6-digit code").fill("135790");
@@ -560,6 +602,33 @@ try {
       await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
       await ap.getByRole("button",{name:"Approve",exact:true}).click();
       await ap.getByText(/Saved for recovery@example.test/).waitFor();
+      await ap.getByRole("button",{name:"Download encrypted backup",exact:true}).click();
+      await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
+      await ap.getByRole("button",{name:"Approve",exact:true}).click();
+      const fileDialog=ap.getByRole("dialog",{name:"Save your recovery code"});
+      const fileCode=await fileDialog.locator(".recovery-code").innerText();
+      await fileDialog.getByRole("checkbox").check();
+      const download=ap.waitForEvent("download");
+      await fileDialog.getByRole("button",{name:"Save backup",exact:true}).click();
+      const backupDownload=await download;
+      const backupPath=await backupDownload.path();
+      const file=JSON.parse(await readFile(backupPath,"utf8"));
+      assert.equal(file.format,"anyway-encrypted-wallet-v2");assert.equal(file.publicKey,previousAddress);
+      assert(file.backup.ciphertext.startsWith("v2:"));assert(!JSON.stringify(file).includes(fileCode));
+      const offline=await browser.newContext({viewport:{width:390,height:844}});
+      try {
+        await offline.addInitScript(()=>Object.defineProperty(window,"PublicKeyCredential",{value:undefined,configurable:true}));
+        await offline.route("**/*",routeFixture);
+        const op=await offline.newPage();op.setDefaultTimeout(15000);
+        await op.goto(base+"/wallet");await op.getByRole("button",{name:"Use backup key"}).click();
+        await op.getByLabel("Encrypted backup file").setInputFiles(backupPath);
+        await op.getByRole("button",{name:"Import wallet"}).click();
+        const restoreDialog=op.getByRole("dialog",{name:"Restore wallet"});
+        await restoreDialog.locator("input").fill(fileCode);
+        await restoreDialog.getByRole("button",{name:"Restore wallet"}).click();
+        await op.getByText("Recent activity").waitFor();
+        assert.equal(await op.evaluate(()=>localStorage.getItem("sa-wallet")),previousAddress);
+      }finally{await offline.close();}
       assert(backupRecord);const original=await ap.evaluate(()=>localStorage.getItem("sa-wallet"));assert.equal(original,linkedWallet);
       const restore=await browser.newContext({viewport:{width:390,height:844}});
       try{

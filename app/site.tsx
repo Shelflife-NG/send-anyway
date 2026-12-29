@@ -22,6 +22,7 @@ export function SiteNav() {
           <Link href="/developers">Anyway Send</Link>
           <Link href="/pricing">Pricing</Link>
           <Link href="/docs">Docs</Link>
+          <Link href="/blog">Blog</Link>
         </nav>
         <div className="site-actions">
           <Link href="/wallet" className="sign-in">Sign in</Link>
@@ -37,6 +38,7 @@ export function SiteNav() {
           <Link href="/developers" onClick={() => setOpen(false)}><b>Anyway Send</b><span>For developers: API keys and webhooks</span></Link>
           <Link href="/docs" onClick={() => setOpen(false)}><b>Anyway Send docs</b><span>API, SDK and webhooks</span></Link>
           <Link href="/pricing" onClick={() => setOpen(false)}><b>Pricing</b></Link>
+          <Link href="/blog" onClick={() => setOpen(false)}><b>Blog</b><span>Wallet guides and security</span></Link>
           <Link href="/wallet" onClick={() => setOpen(false)}><b>Sign in</b><span>Open your account</span></Link>
         </nav>
       )}
@@ -53,7 +55,7 @@ export function SiteFooter() {
           <p>Crypto payments on Stellar.</p>
         </div>
         <nav>
-          <div><b>Product</b><Link href="/wallet">Anyway Wallet</Link><Link href="/developers">Anyway Send</Link><Link href="/pricing">Pricing</Link></div>
+          <div><b>Product</b><Link href="/wallet">Anyway Wallet</Link><Link href="/developers">Anyway Send</Link><Link href="/pricing">Pricing</Link><Link href="/blog">Blog</Link></div>
           <div><b>Anyway Send</b><Link href="/docs">Docs</Link><Link href="/docs#webhooks">Webhooks</Link><Link href="/docs#quickstart">Quickstart</Link></div>
           <div><b>Legal</b><Link href="/privacy">Privacy Policy</Link><Link href="/terms">Terms of Service</Link></div>
         </nav>

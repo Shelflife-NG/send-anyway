@@ -21,6 +21,7 @@ export async function recordSendWithRetry(payload: unknown) {
 export function plainSendError(error: any, asset: string) {
   const codes = JSON.stringify(error?.response?.data?.extras?.result_codes || "");
   const message = String(error?.message || "");
+  if (/tx_insufficient_fee|tx_insufficient_balance|op_low_reserve/i.test(codes)) return "Not enough spendable XLM for network fees or reserves. Add XLM and review the transfer again.";
   if (/op_underfunded|insufficient/i.test(codes + message)) return `Not enough ${asset} in this wallet for that amount. Nothing was sent.`;
   if (/op_no_trust/i.test(codes)) return "This wallet cannot hold dollars yet. Tap Make ready to receive dollars first. Nothing was sent.";
   if (/tx_too_late/i.test(codes)) return "The approval took too long and expired. Nothing was sent. Review the transfer again and approve promptly.";

@@ -1,3 +1,4 @@
+import { managedEmail, managedEscrowAddress } from "@/lib/managed-email";
 import { requiresEmailGrant } from "@/lib/fraud-policy.mjs";
 import { acquireSendLock } from "@/lib/send-lock";
 import { NextRequest, NextResponse } from "next/server";
@@ -42,6 +43,30 @@ export async function POST(req: NextRequest) {
   if (send.status !== "waiting") return NextResponse.json({ error: `Already ${send.status}.` }, { status: 400 });
   if(!Number.isFinite(Date.parse(send.expiresAt))||Date.now()>=Date.parse(send.expiresAt)&&!(body.action==="execute"&&send.claimTx))return NextResponse.json({error:"The claim window expired."},{status:400});
   const creds = await emailCredsFor(send);
+  // Independently controlled service owns OTP, immutable reservation and
+  // signing; app OTP state is only a compatibility mirror for wallet linking.
+  if(managedEscrowAddress(send.escrowSecretEnc)){
+    try{
+      if(!["otp-send","otp-verify","execute"].includes(body.action))return NextResponse.json({error:"Unknown action."},{status:400});
+      if(body.action==="otp-send"&&await rateLimited("claim-otp-send:"+send.id,3,600000))return NextResponse.json({error:"Too many code requests."},{status:429});
+      const response=await managedEmail(body.action,{id:send.id,token:body.token,code:body.code,grant:body.grant,destination:body.destination},send.network);
+      if(body.action==="otp-verify"){
+        if(typeof response.grant!=="string")throw Error("Verification failed.");
+        send.otpVerifiedAt=new Date().toISOString();send.otpHash=hashValue("claim-grant:"+response.grant);send.otpExpiresAt=new Date(Date.now()+10*60000).toISOString();
+        await saveStore(store);
+      }
+      if(body.action==="execute"){
+        if(!response.hash||response.destination!==body.destination||!await verifyTxOnChain(send,response.hash,"claimed",body.destination))throw Error("Payout not confirmed.");
+        send.claimTx=response.hash;send.status="claimed";send.destination=body.destination;send.claimTokenHash=undefined;send.otpHash=undefined;send.otpExpiresAt=undefined;
+        audit(send,"claimed",body.destination);
+        await saveStore(store);
+        await recordActivity({wallet:body.destination,kind:"claim",title:"Claimed",detail:"Payment confirmed on Stellar",amount:String(send.amount),asset:String(send.asset),status:"claimed",network:send.network,txHash:response.hash,sendId:send.id}).catch(()=>{});
+        await cancelReminder(send,creds).catch(()=>{});await fireWebhook("send.claimed",send).catch(()=>{});
+      }
+      return NextResponse.json(response);
+    }catch{return NextResponse.json({error:"Independent claim could not be confirmed. Check your original payment before retrying."},{status:409});}
+  }
+
 
   if (body.action === "otp-send") {
     if(await rateLimited("claim-otp-send:"+send.id,3,600000))return NextResponse.json({error:"Too many code requests. Wait ten minutes."},{status:429});
@@ -160,3 +185,4 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } finally { await unlock().catch(()=>{}); }
 }
+
