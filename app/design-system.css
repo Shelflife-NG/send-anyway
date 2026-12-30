@@ -1168,11 +1168,11 @@ html[data-theme="dark"] .wallet-side nav button.on,html[data-theme="dark"] .dev-
 .wc-backdrop{z-index:var(--layer-wallet-picker)}
 .approval-scrim{z-index:var(--layer-approval);overflow-y:auto;overscroll-behavior:contain;padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
 .approval-sheet{max-height:calc(100dvh - 28px - env(safe-area-inset-bottom));overflow-y:auto;overscroll-behavior:contain;min-width:0}
-.toast-stack{z-index:var(--layer-toast)}
+.toast-stack{z-index:var(--layer-toast);height:max-content;align-content:start}
 body:has([aria-modal="true"]) .toast-stack,body:has(dialog[open]) .toast-stack{top:calc(12px + env(safe-area-inset-top));bottom:auto}
 @media(max-width:767px){
-  body:has(.wallet-bottom-nav) .toast-stack,body:has(.dev-bottom-nav) .toast-stack{bottom:calc(82px + env(safe-area-inset-bottom))}
-  body:has([aria-modal="true"]) .toast-stack,body:has(dialog[open]) .toast-stack{bottom:auto}
+  body:has(.wallet-bottom-nav) .toast-stack,body:has(.dev-bottom-nav) .toast-stack{top:auto;bottom:calc(82px + env(safe-area-inset-bottom))}
+  body:has([aria-modal="true"]) .toast-stack,body:has(dialog[open]) .toast-stack{top:calc(12px + env(safe-area-inset-top));bottom:auto}
   .dev-main :is(input,select,textarea,button,a){scroll-margin-bottom:calc(84px + env(safe-area-inset-bottom))}
   .wallet-main :is(input,select,textarea,button,a){scroll-margin-bottom:calc(84px + env(safe-area-inset-bottom))}
 }
