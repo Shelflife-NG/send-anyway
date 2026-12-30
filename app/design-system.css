@@ -1319,3 +1319,22 @@ html[data-theme="dark"] .wallet-nav-pending-dot{background:var(--brand);box-shad
 /* Shared email verification action, below the code input on all screens. */
 .email-code-resend,.settings-group-body .private-key-box .email-code-resend{grid-column:1;grid-row:auto;justify-self:start;min-height:44px;max-width:100%;padding:0 2px;text-align:left;white-space:normal;color:var(--text);font-size:14px;font-weight:650;text-decoration:underline;text-underline-offset:3px}
 .email-code-resend:disabled,.settings-group-body .private-key-box .email-code-resend:disabled{color:var(--text-muted);text-decoration:none;cursor:default;opacity:.8}
+
+/* Standalone transaction outcome: no wallet navigation or editable transfer form. */
+.transaction-complete-shell{width:min(100% - 32px,480px);margin:0 auto;min-height:100svh;padding:clamp(20px,5vh,52px) 0;display:flex;flex-direction:column;gap:24px;justify-content:center;box-sizing:border-box}
+.transaction-complete-brand{display:flex;align-items:center;gap:10px;justify-content:center;font-weight:750;font-size:18px;color:var(--text)}
+.transaction-complete-card{display:grid;gap:22px;min-width:0;padding:clamp(20px,5vw,32px);border-radius:24px;background:var(--surface);border:1px solid var(--line)}
+.transaction-complete-summary{display:flex;flex-direction:column;align-items:center;text-align:center;gap:12px;min-width:0}
+.transaction-complete-summary h1{font-size:clamp(24px,5vw,30px);line-height:1.2;margin:0}
+.transaction-complete-summary p,.transaction-complete-claim p{margin:0;color:var(--text-muted);line-height:1.5}
+.transaction-complete-symbol{display:grid;place-items:center;width:76px;height:76px;border-radius:50%;color:var(--body);background:var(--grey-bg)}
+.transaction-complete-symbol.success{color:var(--green);background:var(--green-bg)}
+.transaction-complete-symbol.waiting{color:var(--amber);background:var(--amber-bg)}
+.transaction-complete-amount{display:flex;justify-content:center;align-items:baseline;flex-wrap:wrap;gap:8px;font-size:clamp(32px,8vw,48px);font-weight:750;line-height:1.15;overflow-wrap:anywhere;max-width:100%;font-variant-numeric:tabular-nums}
+.transaction-complete-amount .asset-label{font-size:17px;align-items:center;display:inline-flex;gap:5px}
+.transaction-complete-claim{display:grid;gap:8px;padding-top:18px;border-top:1px solid var(--line)}
+.transaction-complete-card .success-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,132px),1fr));gap:8px;margin:0;min-width:0}
+.transaction-complete-card .success-actions>*{width:100%;min-width:0;min-height:44px;white-space:normal;overflow-wrap:normal;word-break:normal;text-align:center}
+.transaction-complete-done,.claim-done .claim-wallet-cta{width:100%;min-height:48px}
+.claim-done .claim-wallet-cta{margin-top:12px}
+@media(max-width:480px){.transaction-complete-shell{width:calc(100% - 24px);justify-content:flex-start;padding:24px 0 max(24px,env(safe-area-inset-bottom))}.transaction-complete-card{gap:18px;padding:20px}.transaction-complete-card .success-actions{grid-template-columns:1fr}}

@@ -5,6 +5,7 @@ import { siteUrl, siteName, siteDescription } from "./seo";
 import "./globals.css";
 import "./design-system.css";
 import { ToastProvider } from "./toast";
+import { WalletCompletionProvider } from "./wallet/completion-context";
 
 const body = Archivo({ subsets: ["latin"], variable: "--font-body" });
 const display = Bricolage_Grotesque({ subsets: ["latin"], variable: "--font-display" });
@@ -91,7 +92,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body>
         <script nonce={nonce} dangerouslySetInnerHTML={{ __html: `(function(){try{var c=localStorage.getItem("anyway-theme")||"system";var d=c==="dark"||(c==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.dataset.theme=d?"dark":"light";document.documentElement.dataset.themeChoice=c;document.documentElement.style.colorScheme=d?"dark":"light";document.addEventListener("pointerdown",function(){document.documentElement.dataset.input="pointer";},true);document.addEventListener("keydown",function(e){if(e.key==="Tab"||e.key.startsWith("Arrow"))document.documentElement.dataset.input="keyboard";},true);}catch(e){}})();` }} />
         <script nonce={nonce} type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(structuredData) }} />
-        <ToastProvider>{children}</ToastProvider>
+        <ToastProvider><WalletCompletionProvider>{children}</WalletCompletionProvider></ToastProvider>
       </body>
     </html>
   );

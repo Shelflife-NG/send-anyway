@@ -21,8 +21,9 @@ import { downloadTextFile } from "../download";
 import { useSends, SendsTable, useActivity, ActivityIcon } from "../dashboard/data";
 import { recordActivity } from "../activity-client";
 import { AmountHint } from "../amount-hint";
-import { ClaimShareActions } from "../claim-share";
-import { ReceiptActions } from "../receipt-actions";
+import { useRouter } from "next/navigation";
+import { useWalletCompletion, type CompletionData } from "./completion-context";
+import { sendCompletion, completionPath } from "../../lib/transaction-completion.mjs";
 import { HowTo } from "../how-to";
 import { prepareTransfer, transferKey, type PreparedTransfer } from "../transfer-review";
 import { useDialogFocus } from "../dialog-focus";
@@ -37,6 +38,14 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const { wallet, kind, displayName, connect, disconnect, ready: walletReady, sessionError } = useWallet();
   const { mode, ready: modeReady } = useMode();
   const live = mode === "live";
+  const router = useRouter();
+  const { setCompletion } = useWalletCompletion();
+  const [openingCompletion, setOpeningCompletion] = useState(false);
+  function openCompletion(data: CompletionData) {
+    setOpeningCompletion(true);
+    setCompletion(data);
+    router.replace(completionPath(data.id, data.network));
+  }
   const [tab, setTab] = useState(initialTab);
   const [settingsSection, setSettingsSection] = useState("general");
   const [activityFilter, setActivityFilter] = useState("all");
@@ -102,10 +111,6 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const [claimLink, setClaimLink] = useState("");
   const [stage, setStage] = useState<FlowStage>("idle");
   const [stageMessage, setStageMessage] = useState("");
-  const [lastClaimLink, setLastClaimLink] = useState("");
-  const [lastClaim, setLastClaim] = useState<any>(null);
-  const [lastReceipt, setLastReceipt] = useState("");
-  const [swapReceipt, setSwapReceipt] = useState("");
   const [sentKey, setSentKey] = useState("");
   const [pendingRecord,setPendingRecord]=useState<any>(null);
   useEffect(()=>{const entry=wallet?loadPendingTransfer(wallet,live?"mainnet":"testnet"):null;setPendingRecord(entry);if(entry){setStage("pending");setStageMessage("A transfer is awaiting confirmation. We will keep checking it.");}},[wallet,live]);
@@ -388,7 +393,6 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   async function reviewMoney() {
     if (busy || !wallet || !modeReady || currentMode() !== mode) return;
     setBusy(true); setStage("checking"); setStageMessage("Checking recipient, balance and fees.");
-    setLastClaimLink(""); setLastReceipt("");
     try {
       await requireEmailBackup(wallet,kind);
       await assertRecordingReady();
@@ -406,9 +410,10 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       if(!recorded){setStage("pending");setStageMessage("Still checking the transfer. You can leave this page and return later.");return;}
       setPendingRecord(null);
       if(recorded.notSubmitted){setStage("failed");setSentKey("");setStageMessage("No submitted transfer was found. Review a new transfer when ready.");return;}
-      setStage("done");setLastReceipt(recorded.send.id);
-      if(recorded.send.route==="claimable"&&recorded.claimLink){setLastClaimLink(window.location.origin+recorded.claimLink);setLastClaim({email:recorded.send.contact,amount:recorded.send.amount,asset:recorded.send.asset});}
-      setStageMessage("Transfer record confirmed.");refreshSends();refreshActivity();refreshWaiting();
+      const completion = sendCompletion(recorded, wallet, live ? "mainnet" : "testnet") as CompletionData | null;
+      if (!completion) { setStage("pending"); setStageMessage("Check Activity for this transfer before sending again."); return; }
+      refreshSends();refreshActivity();refreshWaiting();
+      openCompletion(completion);
     }finally{setBusy(false);}
   }
   useEffect(()=>{if(tab!=="send"||!pendingRecord||busy)return;const timer=setTimeout(()=>{void retryRecord();},15000);return()=>clearTimeout(timer);},[tab,pendingRecord,busy,stage]);
@@ -446,18 +451,15 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       const recorded=await recoverTransfer(journal,5);
       if(recorded?.send||recorded?.notSubmitted)setPendingRecord(null);
       setSentKey(draftKey); setReview(null);
-      setStage(recorded?.send?"done":"pending");
-      setLastReceipt(recorded?.send?send.id:"");
-      if (!ready && recorded?.send) { setLastClaimLink(`${window.location.origin}${recorded.claimLink}`); setLastClaim({ email: contact, amount: sendAmount, asset }); } else { setLastClaimLink(""); setLastClaim(null); }
-      setStageMessage(!recorded ? "Transfer submitted. We are checking the record automatically. Do not send again; you can return to this page later." : ready
-        ? "Sent. Money landed in their wallet."
-        : recorded?.send?.emailStatus === "sent"
-          ? `Sent. Claim email sent to ${contact}.`
-          : contact.includes("@")
-            ? `Sent. We could not email ${contact}. Copy the claim link below and send it to them yourself. Do not send the money again.`
-            : "Sent. Copy the claim link below and send it to them yourself. Do not send the money again.");
-      if (ready) { setContact(""); setConfirmContact(""); }
-      await refresh(); refreshSends(); refreshActivity(); refreshWaiting();
+      const completion = sendCompletion(recorded, wallet, live ? "mainnet" : "testnet") as CompletionData | null;
+      if (completion) {
+        refreshSends(); refreshActivity(); refreshWaiting();
+        openCompletion(completion);
+      } else {
+        setStage("pending");
+        setStageMessage("Transfer submitted. Check Activity before sending again. We could not confirm the transfer record yet.");
+        await refresh(); refreshSends(); refreshActivity(); refreshWaiting();
+      }
     } catch (e: any) {
       setReview(null); const savedRecovery=loadPendingTransfer(wallet,live?"mainnet":"testnet");if(savedRecovery)setPendingRecord(savedRecovery);setStage(submitted||savedRecovery?"pending":"failed");
       if (submitted || savedRecovery) {
@@ -532,11 +534,9 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       } catch {}
       if (actual) recordActivity({ wallet, kind: "swap", title: "Swapped", detail: `${quote.amount} ${quote.from} to ${actual} ${quote.to}`, amount: actual, asset: quote.to, network: live ? "mainnet" : "testnet", txHash: swapResult.hash });
       setSwapQuote(null);
-      setSwapReceipt(`tx-${swapResult.hash}${live ? "?n=mainnet" : ""}`);
-      setStage("done"); setStageMessage(`Swapped ${quote.amount} ${quote.from} for ${quote.to}.`);
-      setMessage(`Swap done. ${quote.to} is in your wallet.`);
-      toast("Swap done.", "ok");
-      await refresh(); refreshActivity();
+      openCompletion({ id: `tx-${swapResult.hash}`, wallet, network: live ? "mainnet" : "testnet",
+        kind: "swap", status: "done", amount: actual || "", asset: quote.to });
+      refreshActivity();
     } catch (e: any) {
       setStage("failed"); setSwapQuote(null);
       if (submitted && !e?.response?.data?.extras?.result_codes) {
@@ -739,6 +739,8 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
                 </div>
   );
 
+  if (openingCompletion) return <main className="transaction-complete-shell"><PageStatus title="Opening confirmation" /></main>;
+
   return (
     <div className={wallet ? "wallet-app" : "wallet-app wallet-auth-only"}>
       {wallet && <aside className="wallet-side">
@@ -900,8 +902,6 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             <FlowStatus stage={stage} message={stageMessage} />
             <FundingHelp live={live} low={stage==="failed"&&/XLM|network fee|reserve/i.test(stageMessage)}/>
             {pendingRecord&&pendingRecord.record.sender===wallet&&<div className="note-box"><p>We are checking your transfer automatically. You can leave and return here. Checking never sends another payment.</p><button type="button" className="btn-ghost" disabled={busy} onClick={retryRecord}>Check transfer status</button></div>}
-            {stage === "done" && lastReceipt && <ReceiptActions id={lastReceipt} />}
-            {lastClaimLink && <ClaimShareActions link={lastClaimLink} email={lastClaim?.email} amount={lastClaim?.amount} asset={lastClaim?.asset} onCopied={() => toast("Claim link copied.", "ok")} />}
             {!live && asset === "USDC" && balances && Number(balances.usdc) < (Number(amount) || 0) && (
               <button type="button" className="btn-ghost" onClick={getTestUsdc} disabled={busy}>
                 {balances.otherUsdc && !balances.trustline ? "Set up test USDC" : "Get 100 test USDC"}
@@ -954,7 +954,6 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             <button className="btn wallet-big-btn" onClick={swapQuote ? doSwap : getSwapQuote} disabled={busy || !validTransferAmount(swapAmount)}>{busy ? stage === "waiting" ? `Approve in ${displayName}` : "Checking price..." : swapQuote ? `Swap ${swapFrom} to ${swapTo}` : "Get quote"}</button>
             <FlowStatus stage={stage} message={stageMessage} label={stage === "sending" ? "Swapping on Stellar" : undefined} />
             <FundingHelp live={live} low={stage==="failed"&&/XLM|network fee|reserve/i.test(stageMessage)}/>
-            {stage === "done" && swapReceipt && <ReceiptActions id={swapReceipt} />}
             {swapQuote && <button type="button" className="btn-ghost" onClick={getSwapQuote} disabled={busy}>Refresh quote</button>}
           </section>
         ) : tab === "receive" ? (
