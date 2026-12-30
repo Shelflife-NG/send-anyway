@@ -12,6 +12,7 @@ import {
 import { decryptSecret, hashValue, safeEqual } from "@/lib/vault";
 import { emailCredsFor, sendOtpEmail, cancelReminder } from "@/lib/email";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
+import { codeSendRetryAfter, CLAIM_CODE_LIMIT } from "@/lib/email-code-policy.mjs";
 import { recordActivity } from "@/lib/activity";
 
 async function findSend(id: string, token: string) {
@@ -42,13 +43,19 @@ export async function POST(req: NextRequest) {
   if (!send) return NextResponse.json({ error }, { status: 400 });
   if (send.status !== "waiting") return NextResponse.json({ error: `Already ${send.status}.` }, { status: 400 });
   if(!Number.isFinite(Date.parse(send.expiresAt))||Date.now()>=Date.parse(send.expiresAt)&&!(body.action==="execute"&&send.claimTx))return NextResponse.json({error:"The claim window expired."},{status:400});
+  if (body.action === "otp-send") {
+    const retryAfter = await codeSendRetryAfter(rateLimited, "claim-otp-send:" + send.id, CLAIM_CODE_LIMIT);
+    if (retryAfter) return NextResponse.json({ error: retryAfter === 60 ? "Wait a minute before requesting another code." : "Too many codes. Wait ten minutes." }, { status: 429, headers: { "Retry-After": String(retryAfter) } });
+  }
+  if (body.action === "otp-verify" && await rateLimited(`claim-otp:${send.id}`, 10)) {
+    return NextResponse.json({ error: "Too many code tries. Wait a minute." }, { status: 429, headers: { "Retry-After": "60" } });
+  }
   const creds = await emailCredsFor(send);
   // Independently controlled service owns OTP, immutable reservation and
   // signing; app OTP state is only a compatibility mirror for wallet linking.
   if(managedEscrowAddress(send.escrowSecretEnc)){
     try{
       if(!["otp-send","otp-verify","execute"].includes(body.action))return NextResponse.json({error:"Unknown action."},{status:400});
-      if(body.action==="otp-send"&&await rateLimited("claim-otp-send:"+send.id,3,600000))return NextResponse.json({error:"Too many code requests."},{status:429});
       const response=await managedEmail(body.action,{id:send.id,token:body.token,code:body.code,grant:body.grant,destination:body.destination},send.network);
       if(body.action==="otp-verify"){
         if(typeof response.grant!=="string")throw Error("Verification failed.");
@@ -64,12 +71,14 @@ export async function POST(req: NextRequest) {
         await cancelReminder(send,creds).catch(()=>{});await fireWebhook("send.claimed",send).catch(()=>{});
       }
       return NextResponse.json(response);
-    }catch{return NextResponse.json({error:"Independent claim could not be confirmed. Check your original payment before retrying."},{status:409});}
+    }catch{
+      if (body.action === "otp-send") return NextResponse.json({error:"Could not send a code yet. Wait a minute and try again."},{status:409,headers:{"Retry-After":"60"}});
+      return NextResponse.json({error:"Independent claim could not be confirmed. Check your original payment before retrying."},{status:409});
+    }
   }
 
 
   if (body.action === "otp-send") {
-    if(await rateLimited("claim-otp-send:"+send.id,3,600000))return NextResponse.json({error:"Too many code requests. Wait ten minutes."},{status:429});
     if (!creds) {
       return NextResponse.json({
         error: send.viaApi
@@ -100,9 +109,6 @@ export async function POST(req: NextRequest) {
   }
 
   if (body.action === "otp-verify") {
-    if (await rateLimited(`claim-otp:${send.id}`, 10)) {
-      return NextResponse.json({ error: "Too many code tries. Ask for a new code." }, { status: 429 });
-    }
     if (send.otpVerifiedAt || !send.otpHash || !send.otpExpiresAt || Date.now() > new Date(send.otpExpiresAt).getTime()) {
       return NextResponse.json({ error: "Code expired. Ask for a new code." }, { status: 400 });
     }

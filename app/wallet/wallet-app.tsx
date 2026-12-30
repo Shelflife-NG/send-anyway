@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useToast } from "../toast";
+import { EmailCodeResend, useEmailCodeCooldown } from "../email-code-resend";
+import { CODE_RESEND_SECONDS, codeRetryDelay } from "../../lib/email-code-policy.mjs";
 import { FlowStatus, type FlowStage } from "../feedback";
 import { plainSendError, assertRecordingReady, journalTransfer, recoverTransfer, loadPendingTransfer } from "../send-record";
 import { ThemeToggle } from "../theme";
@@ -42,7 +44,19 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const needsBalance = ["home","send","swap","receive"].includes(tab);
   const historyEnabled = tab === "home" || tab === "activity";
   const { sends, state: sendsState, refresh: refreshSends, loadMore: moreSends, hasMore: hasMoreSends } = useSends({ enabled: historyEnabled, pageSize: 15 });
-  const { activity, accountActivity, activityState, refreshActivity, loadMore: moreActivity, hasMore: hasMoreActivity } = useActivity(sends, historyEnabled);
+  // Keep the pending indicator independent of recent-history pagination and the current tab.
+  const { sends: waitingSends, state: waitingState, refresh: refreshWaiting, loadMore: moreWaiting, hasMore: hasMoreWaiting } = useSends({ enabled: Boolean(wallet) && modeReady, pageSize: 15, status: "waiting" });
+  const hasWaitingTransfers = waitingSends.some((send: any) => send.sender === wallet && send.status === "waiting");
+  const activitySends = tab === "activity" && activityFilter === "waiting"
+    ? Array.from(new Map([...waitingSends, ...sends].map((send: any) => [send.id, send])).values())
+    : sends;
+  const { activity, accountActivity, activityState, refreshActivity, loadMore: moreActivity, hasMore: hasMoreActivity } = useActivity(activitySends, historyEnabled);
+  useEffect(() => {
+    if (!wallet || !modeReady) return;
+    const onVisible = () => { if (document.visibilityState === "visible") refreshWaiting(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [wallet, live, modeReady]);
   const allActivity = [...activity, ...accountActivity].sort((a,b)=>String(b.at).localeCompare(String(a.at)));
   const filteredActivity = allActivity.filter(item => activityFilter==="all" || (activityFilter==="waiting" ? item.status==="waiting"||item.status==="expired" : activityFilter==="account" ? ["wallet","security","developer","ready"].includes(item.kind) : activityFilter==="receive" ? ["receive","claim","test-funds"].includes(item.kind) : activityFilter==="send" ? ["send","return","cancel"].includes(item.kind) : item.kind===activityFilter));
   const [balances, setBalances] = useState<any>(null);
@@ -101,6 +115,9 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const [signinEmail, setSigninEmail] = useState("");
   const [signinCode, setSigninCode] = useState("");
   const [signinState, setSigninState] = useState("idle");
+  const signinCooldown = useEmailCodeCooldown();
+  const signinHasCode = ["sent", "verifying", "resending"].includes(signinState);
+  const signinWorking = ["sending", "resending", "verifying"].includes(signinState);
   const [signinNote, setSigninNote] = useState("");
   const [linkedEmail, setLinkedEmail] = useState("");
   const [backupDone, setBackupDone] = useState(false);
@@ -169,8 +186,14 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const go = (next: string) => {
     if (busy) return; setReview(null); setSelection(null); setStage("idle"); setStageMessage(""); setRevealedSecret(""); setRevealUnderstood(false); setPinCurrent(""); setPinNext(""); setPinAgain("");
     if (tab === next) return; setTab(next);
+    if (next === "home" || next === "activity") refreshWaiting();
     window.history.pushState(null, "", next === "home" ? "/wallet" : `/wallet/${next}`);
     window.scrollTo({ top: 0 });
+  };
+  const goWalletTab = (next: string) => {
+    if (busy) return;
+    if (next === "activity" && tab !== "activity") setActivityFilter(hasWaitingTransfers ? "waiting" : "all");
+    go(next);
   };
   const rememberEntry = (choice: "create" | "connect" | "developer") => {
     localStorage.setItem("anyway-entry-choice", choice);
@@ -385,7 +408,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       if(recorded.notSubmitted){setStage("failed");setSentKey("");setStageMessage("No submitted transfer was found. Review a new transfer when ready.");return;}
       setStage("done");setLastReceipt(recorded.send.id);
       if(recorded.send.route==="claimable"&&recorded.claimLink){setLastClaimLink(window.location.origin+recorded.claimLink);setLastClaim({email:recorded.send.contact,amount:recorded.send.amount,asset:recorded.send.asset});}
-      setStageMessage("Transfer record confirmed.");refreshSends();refreshActivity();
+      setStageMessage("Transfer record confirmed.");refreshSends();refreshActivity();refreshWaiting();
     }finally{setBusy(false);}
   }
   useEffect(()=>{if(tab!=="send"||!pendingRecord||busy)return;const timer=setTimeout(()=>{void retryRecord();},15000);return()=>clearTimeout(timer);},[tab,pendingRecord,busy,stage]);
@@ -434,7 +457,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             ? `Sent. We could not email ${contact}. Copy the claim link below and send it to them yourself. Do not send the money again.`
             : "Sent. Copy the claim link below and send it to them yourself. Do not send the money again.");
       if (ready) { setContact(""); setConfirmContact(""); }
-      await refresh(); refreshSends(); refreshActivity();
+      await refresh(); refreshSends(); refreshActivity(); refreshWaiting();
     } catch (e: any) {
       setReview(null); const savedRecovery=loadPendingTransfer(wallet,live?"mainnet":"testnet");if(savedRecovery)setPendingRecord(savedRecovery);setStage(submitted||savedRecovery?"pending":"failed");
       if (submitted || savedRecovery) {
@@ -552,28 +575,48 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
     setBusy(false);
   }
 
+  function changeSigninEmail(value: string) {
+    if (signinWorking) return;
+    if (value.trim().toLowerCase() !== signinEmail.trim().toLowerCase()) {
+      setSigninState("idle"); setSigninCode(""); setSigninNote("");
+    }
+    setSigninEmail(value);
+  }
   async function sendSigninCode() {
     const email = signinEmail.trim().toLowerCase();
     if (!email.includes("@")) { setSigninNote("Enter a valid email address."); return; }
-    setSigninState("sending"); setSigninNote("");
-    const res = await fetch("/api/wallet-link", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "code-send", email, publicKey: kind === "browser" && saved?.publicKey === wallet ? wallet : "" }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) { setSigninState("idle"); setSigninNote(data.error || "Code could not send."); return; }
-    setSigninState("sent");
-    setSigninNote(data.note || `Code sent to ${email}. It expires in 10 minutes.`);
+    if (signinWorking || !signinCooldown.begin()) return;
+    const hadCode = signinHasCode;
+    setSigninState(hadCode ? "resending" : "sending"); setSigninNote("");
+    let delay = CODE_RESEND_SECONDS;
+    try {
+      const res = await fetch("/api/wallet-link", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "code-send", email, publicKey: kind === "browser" && saved?.publicKey === wallet ? wallet : "" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      delay = codeRetryDelay(res.headers.get("Retry-After"));
+      if (!res.ok) { setSigninState(hadCode ? "sent" : "idle"); setSigninNote(data.error || "Code could not send."); return; }
+      setSigninCode(""); setSigninState("sent");
+      setSigninNote(data.note || `Code sent to ${email}. It expires in 10 minutes.`);
+    } catch {
+      setSigninState(hadCode ? "sent" : "idle");
+      setSigninNote("Could not reach the verification service. Try again.");
+    } finally { signinCooldown.finish(delay); }
   }
 
   async function verifySigninCode() {
+    if (signinState !== "sent" || signinCode.trim().length !== 6) return;
     const email = signinEmail.trim().toLowerCase();
     setSigninState("verifying");
     let profile:any;try{profile=JSON.parse(localStorage.getItem("anyway-pending-profile")||"null");}catch{}
-    const res = await fetch("/api/wallet-link", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "code-verify", email, code: signinCode, profile }),
-    });
+    let res: Response;
+    try {
+      res = await fetch("/api/wallet-link", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "code-verify", email, code: signinCode, profile }),
+      });
+    } catch { setSigninState("sent"); setSigninNote("Could not verify the code. Try again."); return; }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { setSigninState("sent"); setSigninNote(data.error || "Code not right."); return; }
     setSigninState("verified"); setSigninCode("");
@@ -657,7 +700,6 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   }
 
   const history = sends.filter((send: any) => wallet && (send.sender === wallet || send.destination === wallet));
-  const waiting = history.filter((send: any) => send.status === "waiting" && new Date(send.expiresAt).getTime()>Date.now());
   const tabs = [
     { id: "home", name: "Home", icon: House },
     { id: "activity", name: "Activity", icon: ClockCounterClockwise },
@@ -681,17 +723,19 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const emailSigninCard = (
                 <div className="auth-card">
                   {!saved?.publicKey && <span className="auth-card-label">Email address</span>}
-                  <input className="input" type="email" value={signinEmail} onChange={(e) => setSigninEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
+                  <input className="input" type="email" value={signinEmail} onChange={(e) => changeSigninEmail(e.target.value)} disabled={signinWorking} placeholder="you@example.com" autoComplete="email" />
                   <small>We email you a code. Use your saved recovery code (or old backup PIN) to restore your wallet.</small>
-                  {signinState === "sent" || signinState === "verifying" ? (
-                    <div className="row">
-                      <input className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
-                      <button type="button" className="btn" onClick={verifySigninCode} disabled={signinState === "verifying" || signinCode.trim().length < 6}>{signinState === "verifying" ? "Checking..." : "Sign in"}</button>
+                  {signinHasCode ? (
+                    <><div className="row">
+                      <input aria-label="Email verification code" className="input" disabled={signinWorking} value={signinCode} onChange={(e) => setSigninCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
+                      <button type="button" className="btn" onClick={verifySigninCode} disabled={signinWorking || signinCode.trim().length < 6}>{signinState === "verifying" ? "Checking..." : "Sign in"}</button>
                     </div>
+                    <EmailCodeResend seconds={signinCooldown.seconds} disabled={signinState === "verifying"} sending={signinState === "resending"} onClick={sendSigninCode}/>
+                    </>
                   ) : (
-                    <button type="button" className="btn wallet-big-btn" onClick={sendSigninCode} disabled={signinState === "sending" || !signinEmail.includes("@")}>{signinState === "sending" ? "Sending code..." : "Email me a code"}</button>
+                    <button type="button" className="btn wallet-big-btn" onClick={sendSigninCode} disabled={signinWorking || signinCooldown.seconds > 0 || !signinEmail.includes("@")}>{signinState === "sending" ? "Sending code..." : signinCooldown.seconds > 0 ? `Try again in ${signinCooldown.seconds}s` : "Email me a code"}</button>
                   )}
-                  {signinNote && <p className="muted small">{signinNote}</p>}
+                  {signinNote && <p className="muted small" role="status">{signinNote}</p>}
                 </div>
   );
 
@@ -700,7 +744,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       {wallet && <aside className="wallet-side">
         <Link href="/" className="wallet-brand"><LogoMark /><span>Anyway Wallet</span></Link>
         <nav aria-label="Wallet">
-          {tabs.map((item) => { const Icon = item.icon; return <button key={item.id} type="button" aria-current={tab === item.id ? "page" : undefined} className={tab === item.id ? "on" : ""} onClick={() => go(item.id)}><Icon size={21} weight="duotone" /><span>{item.name}</span></button>; })}
+          {tabs.map((item) => { const Icon = item.icon; return <button key={item.id} type="button" aria-current={tab === item.id ? "page" : undefined} className={tab === item.id ? "on" : ""} onClick={() => goWalletTab(item.id)} aria-description={item.id === "activity" && hasWaitingTransfers ? "Unclaimed transfers" : undefined}><span className="wallet-nav-icon"><Icon size={21} weight="duotone" />{item.id === "activity" && hasWaitingTransfers && <i className="wallet-nav-pending-dot" aria-hidden="true"/>}</span><span>{item.name}</span></button>; })}
         </nav>
         <div className="wallet-side-foot">
           <Link href="/developers" onClick={() => rememberEntry("developer")}><Code size={19} weight="duotone" /><span>Developers</span></Link>
@@ -808,7 +852,6 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             {pendingRecord&&<section className="wallet-backup-prompt"><ClockCounterClockwise size={25}/><div><h2>Transfer pending confirmation</h2><p>Check its status without sending again.</p></div><button className="btn-ghost" onClick={()=>go("send")}>View transfer</button></section>}
             {incomingClaims.length>0&&<button type="button" className="wallet-waiting" onClick={()=>go("receive")}><span><ArrowDownLeft size={21}/></span><b>{incomingClaims.length===1?"A payment is waiting for you":incomingClaims.length+" payments waiting for you"}</b><CaretRight size={18}/></button>}
             {kind==="browser"&&saved?.publicKey===wallet&&(backupStatus?.hasBackup!==true||backupStatus?.version!==2)&&<section className="wallet-backup-prompt"><ShieldCheck size={27} weight="duotone"/><div><h2>{backupStatus?.version===1?"Upgrade your wallet backup":"Back up your wallet"}</h2><p>Set up recovery so you can open your wallet on another device.</p></div><button className="btn" disabled={busy} onClick={()=>{setSettingsSection("security");go("settings");}}>Set up backup</button></section>}
-            {waiting.length > 0 && <button type="button" className="wallet-waiting" onClick={() => {setActivityFilter("waiting");go("activity");}}><span><ClockCounterClockwise size={21} weight="duotone" /></span><b>Transfers waiting to be claimed</b><CaretRight size={18} aria-hidden="true"/></button>}
 
             <section className="wallet-section">
               <div className="wallet-section-head"><h2>Assets</h2></div>
@@ -940,8 +983,8 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
           <section className="wallet-panel wallet-activity-panel">
             <h1>Activity</h1>
             <div className="activity-filter"><label htmlFor="activity-filter">Filter</label><select id="activity-filter" className="input" value={activityFilter} onChange={e=>setActivityFilter(e.target.value)}>{[["all","All activity"],["waiting","Waiting"],["send","Sent"],["receive","Received & claimed"],["swap","Swaps"],["account","Wallet & security"]].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></div>
-            <SendsTable rows={history} activity={filteredActivity} initialSelection={selection} state={activityState === "loading" || sendsState === "loading" ? "loading" : activityState === "error" || sendsState === "error" ? "error" : "ready"} onRefresh={() => { refreshSends(); refreshActivity(); }} />
-            {(hasMoreActivity||hasMoreSends)&&<button type="button" className="btn-ghost" disabled={activityState==="loading"||sendsState==="loading"} onClick={()=>{moreSends();moreActivity();}}>Load more</button>}
+            <SendsTable rows={history} activity={filteredActivity} initialSelection={selection} state={activityState === "loading" || sendsState === "loading" || (activityFilter === "waiting" && waitingState === "loading") ? "loading" : activityState === "error" || sendsState === "error" || (activityFilter === "waiting" && waitingState === "error") ? "error" : "ready"} onRefresh={() => { refreshSends(); refreshActivity(); refreshWaiting(); }} />
+            {(hasMoreActivity||hasMoreSends||(activityFilter==="waiting"&&hasMoreWaiting))&&<button type="button" className="btn-ghost" disabled={activityState==="loading"||sendsState==="loading"||(activityFilter==="waiting"&&waitingState==="loading")} onClick={()=>{if(hasMoreSends)moreSends();if(hasMoreActivity)moreActivity();if(activityFilter==="waiting"&&hasMoreWaiting)moreWaiting();}}>Load more</button>}
           </section>
         ) : (
           <section className="wallet-panel wallet-settings">
@@ -959,17 +1002,19 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
               <div className="private-key-box">
                 <b>Confirm your email</b>
                 <span>{linkedEmail || saved?.email ? `Email: ${linkedEmail || saved.email}` : "Required for recovery on a new device."}</span>
-                <input aria-label="Recovery email address" className="input" type="email" value={signinEmail} onChange={(e) => setSigninEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
-                {signinState !== "sent" && signinState !== "verifying" && (
-                  <button type="button" className="btn-ghost reveal-btn" onClick={sendSigninCode} disabled={busy || signinState === "sending" || !signinEmail.includes("@")}>{signinState === "sending" ? "Sending code..." : linkedEmail ? "Confirm email again" : "Email me a code"}</button>
+                <input aria-label="Recovery email address" className="input" type="email" value={signinEmail} onChange={(e) => changeSigninEmail(e.target.value)} disabled={signinWorking} placeholder="you@example.com" autoComplete="email" />
+                {!signinHasCode && (
+                  <button type="button" className="btn-ghost reveal-btn" onClick={sendSigninCode} disabled={busy || signinWorking || signinCooldown.seconds > 0 || !signinEmail.includes("@")}>{signinState === "sending" ? "Sending code..." : signinCooldown.seconds > 0 ? `Try again in ${signinCooldown.seconds}s` : linkedEmail ? "Confirm email again" : "Email me a code"}</button>
                 )}
-                {(signinState === "sent" || signinState === "verifying") && (
-                  <div className="row">
-                    <input aria-label="Email verification code" className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
-                    <button type="button" className="btn" onClick={verifySigninCode} disabled={signinState === "verifying" || signinCode.trim().length < 6}>Confirm</button>
+                {signinHasCode && (
+                  <><div className="row">
+                    <input aria-label="Email verification code" className="input" disabled={signinWorking} value={signinCode} onChange={(e) => setSigninCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
+                    <button type="button" className="btn" onClick={verifySigninCode} disabled={signinWorking || signinCode.trim().length < 6}>Confirm</button>
                   </div>
+                  <EmailCodeResend seconds={signinCooldown.seconds} disabled={busy || signinState === "verifying"} sending={signinState === "resending"} onClick={sendSigninCode}/>
+                  </>
                 )}
-                {signinNote && <span>{signinNote}</span>}
+                {signinNote && <span role="status">{signinNote}</span>}
               </div>
               {wallet && kind === "browser" && saved?.publicKey === wallet && (
                 <div className="private-key-box">
@@ -1022,7 +1067,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
 
       {backupReminder && !busy && !(backupStatus?.hasBackup && backupStatus?.version===2) && <div ref={backupReminderRef as React.RefObject<HTMLDivElement>} className="approval-scrim" role="dialog" aria-modal="true" aria-label="Back up your wallet" tabIndex={-1}><section className="approval-sheet"><h2>Back up your wallet</h2><p>Confirm your email and save your encrypted backup so you can recover your wallet if you lose this device.</p><div className="row"><button className="btn-ghost" onClick={()=>setBackupReminder(false)}>Not now</button><button className="btn" onClick={()=>{setBackupReminder(false);setSettingsSection("security");go("settings");}}>Set up backup</button></div></section></div>}
       {wallet && <nav className="wallet-bottom-nav" aria-label="Wallet">
-        {["home","activity","send","receive","settings"].map(id=>{const item=tabs.find(t=>t.id===id)!;const Icon=item.icon;return <button key={id} type="button" aria-current={tab===id?"page":undefined} className={tab===id?"on":""} onClick={()=>go(id)}><Icon size={22} weight={tab===id?"fill":"duotone"}/><span>{item.name}</span></button>;})}
+        {["home","activity","send","receive","settings"].map(id=>{const item=tabs.find(t=>t.id===id)!;const Icon=item.icon;return <button key={id} type="button" aria-current={tab===id?"page":undefined} className={tab===id?"on":""} onClick={()=>goWalletTab(id)} aria-description={id==="activity"&&hasWaitingTransfers?"Unclaimed transfers":undefined}><span className="wallet-nav-icon"><Icon size={22} weight={tab===id?"fill":"duotone"}/>{id==="activity"&&hasWaitingTransfers&&<i className="wallet-nav-pending-dot" aria-hidden="true"/>}</span><span>{item.name}</span></button>;})}
       </nav>}
     </div>
   );

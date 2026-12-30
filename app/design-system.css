@@ -1168,11 +1168,11 @@ html[data-theme="dark"] .wallet-side nav button.on,html[data-theme="dark"] .dev-
 .wc-backdrop{z-index:var(--layer-wallet-picker)}
 .approval-scrim{z-index:var(--layer-approval);overflow-y:auto;overscroll-behavior:contain;padding:14px 14px calc(14px + env(safe-area-inset-bottom))}
 .approval-sheet{max-height:calc(100dvh - 28px - env(safe-area-inset-bottom));overflow-y:auto;overscroll-behavior:contain;min-width:0}
-.toast-stack{z-index:var(--layer-toast)}
+.toast-stack{z-index:var(--layer-toast);height:max-content;align-content:start}
 body:has([aria-modal="true"]) .toast-stack,body:has(dialog[open]) .toast-stack{top:calc(12px + env(safe-area-inset-top));bottom:auto}
 @media(max-width:767px){
-  body:has(.wallet-bottom-nav) .toast-stack,body:has(.dev-bottom-nav) .toast-stack{bottom:calc(82px + env(safe-area-inset-bottom))}
-  body:has([aria-modal="true"]) .toast-stack,body:has(dialog[open]) .toast-stack{bottom:auto}
+  body:has(.wallet-bottom-nav) .toast-stack,body:has(.dev-bottom-nav) .toast-stack{top:auto;bottom:calc(82px + env(safe-area-inset-bottom))}
+  body:has([aria-modal="true"]) .toast-stack,body:has(dialog[open]) .toast-stack{top:calc(12px + env(safe-area-inset-top));bottom:auto}
   .dev-main :is(input,select,textarea,button,a){scroll-margin-bottom:calc(84px + env(safe-area-inset-bottom))}
   .wallet-main :is(input,select,textarea,button,a){scroll-margin-bottom:calc(84px + env(safe-area-inset-bottom))}
 }
@@ -1310,3 +1310,12 @@ html[data-theme="dark"] .claim-top .testnet-tag{background:#3a3000;color:#ffd95e
   .receipt-wrap .logo-dark,.receipt-tools,.receipt-card .copy-btn,.receipt-hash-short{display:none!important}
   .receipt-hash-print{display:inline;overflow-wrap:anywhere}
 }
+
+/* Pending transfers: a compact dot on the Activity icon, in both navigation layouts. */
+.wallet-nav-icon{position:relative;display:inline-grid;place-items:center;flex:none}
+.wallet-nav-pending-dot{position:absolute;top:-3px;right:-4px;width:9px;height:9px;border-radius:50%;background:#a76100;box-shadow:0 0 0 2px var(--surface);pointer-events:none}
+html[data-theme="dark"] .wallet-nav-pending-dot{background:var(--brand);box-shadow:0 0 0 2px var(--surface)}
+
+/* Shared email verification action, below the code input on all screens. */
+.email-code-resend,.settings-group-body .private-key-box .email-code-resend{grid-column:1;grid-row:auto;justify-self:start;min-height:44px;max-width:100%;padding:0 2px;text-align:left;white-space:normal;color:var(--text);font-size:14px;font-weight:650;text-decoration:underline;text-underline-offset:3px}
+.email-code-resend:disabled,.settings-group-body .private-key-box .email-code-resend:disabled{color:var(--text-muted);text-decoration:none;cursor:default;opacity:.8}

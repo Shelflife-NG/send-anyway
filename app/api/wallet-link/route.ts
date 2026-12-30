@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { findSend } from "@/lib/stellar";
 import { hashValue, maskContact, safeEqual } from "@/lib/vault";
 import { rateLimited, clientKey } from "@/lib/rate-limit";
+import { codeSendRetryAfter, SIGNIN_CODE_LIMIT } from "@/lib/email-code-policy.mjs";
 import { sendSigninCodeEmail } from "@/lib/email";
 import {
   normalizeEmail, isEmailAddress, isWalletAddress,
@@ -70,8 +71,9 @@ export async function POST(req: NextRequest) {
     if (!isEmailAddress(email)) {
       return NextResponse.json({ error: "Enter a valid email address." }, { status: 400 });
     }
-    if (await rateLimited(`signin-email:${email}`, 5)) {
-      return NextResponse.json({ error: "Too many codes for this email. Wait a minute." }, { status: 429 });
+    const retryAfter = await codeSendRetryAfter(rateLimited, `signin-email:${email}`, SIGNIN_CODE_LIMIT);
+    if (retryAfter) {
+      return NextResponse.json({ error: retryAfter === 60 ? "Wait a minute before requesting another code." : "Too many codes. Wait ten minutes." }, { status: 429, headers: { "Retry-After": String(retryAfter) } });
     }
     const pendingPublicKey = isWalletAddress(body.publicKey) ? String(body.publicKey) : "";
     const existing = await walletLinkForEmail(email);

@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
 import { useToast } from "../../toast";
+import { EmailCodeResend, useEmailCodeCooldown } from "../../email-code-resend";
+import { CODE_RESEND_SECONDS, codeRetryDelay } from "../../../lib/email-code-policy.mjs";
 import { useParams } from "next/navigation";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { Logo } from "../../site";
@@ -44,6 +46,9 @@ export default function ClaimPage() {
   const [claimedTo, setClaimedTo] = useState("");
   const [otp, setOtp] = useState("");
   const [otpState, setOtpState] = useState("idle");
+  const otpCooldown = useEmailCodeCooldown();
+  const otpHasCode = ["sent", "verifying", "resending"].includes(otpState);
+  const otpWorking = ["sending", "verifying", "resending"].includes(otpState);
   const [claimGrant,setClaimGrant]=useState("");
   const [otpNote, setOtpNote] = useState("");
   const [promo, setPromo] = useState(false);
@@ -268,17 +273,23 @@ export default function ClaimPage() {
   }
 
   async function sendOtp() {
-    setOtpState("sending"); setOtpNote("");
+    if (otpWorking || otpState === "verified" || !otpCooldown.begin()) return;
+    const hadCode = otpHasCode;
+    setOtpState(hadCode ? "resending" : "sending"); setOtpNote("");
     const fragment = window.location.hash.slice(1).split(".")[0];
+    let delay = CODE_RESEND_SECONDS;
     try {
-    const res = await fetch("/api/claim", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "otp-send", id, token: fragment }) });
-    const data = await res.json();
-    if (!res.ok) { setOtpState("unavailable"); setOtpNote(data.error || "Code could not send."); return; }
-    setOtpState("sent");
-    setOtpNote(`Code sent to ${send.contact}. It expires in 10 minutes.`);
-    } catch { setOtpState("unavailable"); setOtpNote("Could not reach the verification service. Try again."); }
+      const res = await fetch("/api/claim", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "otp-send", id, token: fragment }) });
+      const data = await res.json().catch(() => ({}));
+      delay = codeRetryDelay(res.headers.get("Retry-After"));
+      if (!res.ok) { setOtpState(hadCode ? "sent" : "unavailable"); setOtpNote(data.error || "Code could not send."); return; }
+      setOtp(""); setOtpState("sent");
+      setOtpNote(`Code sent to ${send.contact}. It expires in 10 minutes.`);
+    } catch { setOtpState(hadCode ? "sent" : "unavailable"); setOtpNote("Could not reach the verification service. Try again."); }
+    finally { otpCooldown.finish(delay); }
   }
   async function verifyOtp() {
+    if (otpState !== "sent" || otp.trim().length !== 6) return;
     setOtpState("verifying");
     const fragment = window.location.hash.slice(1).split(".")[0];
     try {
@@ -339,18 +350,20 @@ export default function ClaimPage() {
                   <div className="claim-panel otp-panel">
                     <b>Confirm this email is yours</b>
                     <p>We send a code to {send.contact}.</p>
-                    {otpState !== "sent" && otpState !== "verifying" && (
-                      <button type="button" className="btn-ghost" onClick={sendOtp} disabled={otpState === "sending"}>
-                        {otpState === "sending" ? "Sending code..." : "Email me a code"}
+                    {!otpHasCode && (
+                      <button type="button" className="btn-ghost" onClick={sendOtp} disabled={otpWorking || otpCooldown.seconds > 0}>
+                        {otpState === "sending" ? "Sending code..." : otpCooldown.seconds > 0 ? `Try again in ${otpCooldown.seconds}s` : "Email me a code"}
                       </button>
                     )}
-                    {(otpState === "sent" || otpState === "verifying") && (
-                      <div className="row">
-                        <input aria-label="Email verification code" className="input" value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
-                        <button type="button" className="btn" onClick={verifyOtp} disabled={otpState === "verifying" || otp.trim().length < 6}>Confirm</button>
+                    {otpHasCode && (
+                      <><div className="row">
+                        <input aria-label="Email verification code" className="input" disabled={otpWorking} value={otp} onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
+                        <button type="button" className="btn" onClick={verifyOtp} disabled={otpWorking || otp.trim().length < 6}>Confirm</button>
                       </div>
+                      <EmailCodeResend seconds={otpCooldown.seconds} disabled={otpState === "verifying"} sending={otpState === "resending"} onClick={sendOtp}/>
+                      </>
                     )}
-                    {otpNote && <p className="muted small">{otpNote}</p>}
+                    {otpNote && <p className="muted small" role="status">{otpNote}</p>}
                   </div>
                 )}
                 {!emailStep && (<>
