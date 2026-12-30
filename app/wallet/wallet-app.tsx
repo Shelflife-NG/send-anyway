@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useCurrencyValuation } from "./use-currency-valuation";
-import { formatFiat, currencyName } from "../../lib/wallet-valuation.mjs";
+import { formatFiat, currencyName, walletValuation } from "../../lib/wallet-valuation.mjs";
 import { useToast } from "../toast";
 import { EmailCodeResend, useEmailCodeCooldown } from "../email-code-resend";
 import { CODE_RESEND_SECONDS, codeRetryDelay } from "../../lib/email-code-policy.mjs";
@@ -22,6 +22,10 @@ import { askWalletPin } from "../approval-gate";
 import { downloadTextFile } from "../download";
 import { useSends, SendsTable, useActivity, ActivityIcon } from "../dashboard/data";
 import { recordActivity } from "../activity-client";
+import { activityMatches, activityCsv, usableRecipient } from "../../lib/wallet-tools.mjs";
+import { ReceiveTools } from "../receive-tools";
+import { PaymentMemo } from "../payment-memo";
+import { RecipientPicker, rememberRecipient } from "../recipient-picker";
 import { AmountHint } from "../amount-hint";
 import { useRouter } from "next/navigation";
 import { useWalletCompletion, type CompletionData } from "./completion-context";
@@ -51,6 +55,8 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const [tab, setTab] = useState(initialTab);
   const [settingsSection, setSettingsSection] = useState("general");
   const [activityFilter, setActivityFilter] = useState("all");
+  const [activityQuery,setActivityQuery]=useState("");
+  useEffect(()=>setActivityQuery(""),[wallet,mode]);
   const [showBalance, setShowBalance] = useState(true);
   const needsBalance = ["home","send","swap","receive"].includes(tab);
   const historyEnabled = tab === "home" || tab === "activity";
@@ -69,9 +75,9 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [wallet, live, modeReady]);
   const allActivity = [...activity, ...accountActivity].sort((a,b)=>String(b.at).localeCompare(String(a.at)));
-  const filteredActivity = allActivity.filter(item => activityFilter==="all" || (activityFilter==="waiting" ? item.status==="waiting"||item.status==="expired" : activityFilter==="account" ? ["wallet","security","developer","ready"].includes(item.kind) : activityFilter==="receive" ? ["receive","claim","test-funds"].includes(item.kind) : activityFilter==="send" ? ["send","return","cancel"].includes(item.kind) : item.kind===activityFilter));
+  const filteredActivity = allActivity.filter(item => activityMatches(item,activityQuery) && (activityFilter==="all" || (activityFilter==="waiting" ? item.status==="waiting"||item.status==="expired" : activityFilter==="account" ? ["wallet","security","developer","ready"].includes(item.kind) : activityFilter==="receive" ? ["receive","claim","test-funds"].includes(item.kind) : activityFilter==="send" ? ["send","return","cancel"].includes(item.kind) : item.kind===activityFilter)));
   const [balances, setBalances] = useState<any>(null);
-  const { currency, selectCurrency, ready: currencyReady, rateLoading, options: currencies, valuation } = useCurrencyValuation(Boolean(wallet && (tab === "home" || tab === "settings")), balances);
+  const { rates, currency, selectCurrency, ready: currencyReady, rateLoading, options: currencies, valuation } = useCurrencyValuation(Boolean(wallet && (tab === "home" || tab === "settings" || tab === "send" || tab === "swap")), balances);
   const [balanceError, setBalanceError] = useState(false);
   const [qr, setQr] = useState("");
   const [incomingClaims,setIncomingClaims]=useState<any[]>([]);
@@ -107,6 +113,8 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const [asset, setAsset] = useState("USDC");
   const [contact, setContact] = useState("");
   const [confirmContact, setConfirmContact] = useState("");
+  const [memoType,setMemoType]=useState("none");const [memo,setMemo]=useState("");
+  useEffect(()=>{setMemoType("none");setMemo("");},[contact,wallet,mode]);
   const [expiry, setExpiry] = useState("10080");
   const [review, setReview] = useState<PreparedTransfer | null>(null);
   const [selection, setSelection] = useState<string | null>(null);
@@ -138,7 +146,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const [restoreAttempt, setRestoreAttempt] = useState(0);
   const [fileBackup, setFileBackup] = useState(false);
   const [backupReminder, setBackupReminder] = useState(false);
-  const backupReminderRef = useDialogFocus(backupReminder && !busy, () => setBackupReminder(false));
+  const backupReminderRef = useDialogFocus(kind==="browser" && saved?.publicKey===wallet && backupReminder && !busy, () => setBackupReminder(false));
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [backupStatus, setBackupStatus] = useState<any>(null);
   const [swapFrom, setSwapFrom] = useState("USDC");
@@ -382,7 +390,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
     setBusy(false);
   }
 
-  const transferInput = {wallet, mode, asset, amount, contact, confirmation: confirmContact, expiry};
+  const transferInput = {wallet, mode, asset, amount, contact, confirmation: confirmContact, memoType, memo, expiry};
   const draftKey = transferKey(transferInput);
   useEffect(() => { setReview(null); }, [draftKey]);
 
@@ -426,7 +434,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       setStage("sending"); setStageMessage("Your approval is in. Sending on Stellar.");
       const send = {
         id, amount: sendAmount, asset, issuer: asset === "XLM" ? "native" : issuer,
-        destination, contact:review.contact, note: "", route: ready ? "direct" : "claimable", status: ready ? "landed" : "waiting",
+        destination, contact:review.contact, memoType:review.memoType, memo:review.memo, note: "", route: ready ? "direct" : "claimable", status: ready ? "landed" : "waiting",
         createdAt: new Date().toISOString(), expiresAt: expiresAt.toISOString(), createTx: "",
         network: live ? "mainnet" : "testnet", sender: wallet,
       };
@@ -449,6 +457,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       setSentKey(draftKey); setReview(null);
       const completion = sendCompletion(recorded, wallet, live ? "mainnet" : "testnet") as CompletionData | null;
       if (completion) {
+        if(review.memoType==="none")rememberRecipient(wallet,live?"mainnet":"testnet",review.contact.trim());
         refreshSends(); refreshActivity(); refreshWaiting();
         openCompletion(completion);
       } else {
@@ -883,8 +892,12 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             </div>
             <input id="send-amount" className="input amount-input num" placeholder="0.00" value={amount} disabled={busy} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
             <AmountHint balance={balances ? Number(asset === "USDC" ? balances.usdc : balances.xlm) : null} maxValue={busy || !balances ? null : asset === "USDC" ? balances.usdcSpendable ?? Number(balances.usdc) : balances.xlmSpendable ?? 0} asset={asset} value={amount} onMax={setAmount} />
+            {live&&currencyReady&&validTransferAmount(amount)&&walletValuation({xlm:asset==="XLM"?amount:0,usdc:asset==="USDC"?amount:0},rates,currency).total!==null&&<span className="muted small">≈ {formatFiat(walletValuation({xlm:asset==="XLM"?amount:0,usdc:asset==="USDC"?amount:0},rates,currency).total,currency)}</span>}
             <label htmlFor="send-recipient">Recipient</label>
             <input id="send-recipient" className="input" value={contact} disabled={busy} onChange={(e) => setContact(e.target.value)} placeholder="Email or wallet address" autoComplete="off" />
+<RecipientPicker onRequest={r=>{setContact(r.receiver);setConfirmContact("");setMemoType("none");setMemo("");if(r.asset)setAsset(r.asset);if(r.amount)setAmount(r.amount);}} wallet={wallet} network={live?"mainnet":"testnet"} disabled={Boolean(busy || review)} onSelect={value=>{setContact(value);setConfirmContact("");}}/>
+{!contact.includes("@")&&contact.trim()&&<PaymentMemo type={memoType} value={memo} setType={setMemoType} setValue={setMemo} disabled={Boolean(busy||review)}/>}
+
             {contact.includes("@") && <>
               <label htmlFor="send-confirm">Confirm recipient email</label>
               <input id="send-confirm" className="input" type="email" value={confirmContact} disabled={busy} onChange={(e) => setConfirmContact(e.target.value)} placeholder="Re-enter email" autoComplete="off" />
@@ -960,6 +973,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             <div className="receive-qr">{qr?<img src={qr} alt="Wallet address QR code" width={220} height={220}/>:<span className="skeleton qr-skeleton" aria-label="Loading QR code"/>}</div>
             <div className="field-heading"><label>Wallet address</label><HelpTip label="About your wallet address">This public address is safe to share. Never share your private key. Use Stellar only.</HelpTip></div>
             <div className="receive-address"><p className="mono wallet-address">{wallet}</p><button type="button" className="icon-action" aria-label="Copy wallet address" onClick={async()=>{try{await navigator.clipboard.writeText(wallet);toast("Wallet address copied.","ok");}catch{toast("Could not copy the address.","err");}}}><Copy size={22}/></button></div>
+            <ReceiveTools wallet={wallet} network={live?"mainnet":"testnet"}/>
             <div className="receive-detail"><span>Network</span><b>{live?"Stellar mainnet":"Stellar testnet"}</b></div>
             <div className="receive-detail"><span>USDC status</span><b>{balances?balances.trustline?"Ready to receive":"Setup required":balanceError?"Unavailable":"Checking…"}</b></div>
             {balances && live && !balances.exists && <p className="muted small">Receive XLM first to activate this address. Then enable USDC.</p>}
@@ -978,7 +992,8 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
           <section className="wallet-panel wallet-activity-panel">
             <h1>Activity</h1>
             <div className="activity-filter"><label htmlFor="activity-filter">Filter</label><select id="activity-filter" className="input" value={activityFilter} onChange={e=>setActivityFilter(e.target.value)}>{[["all","All activity"],["waiting","Waiting"],["send","Sent"],["receive","Received & claimed"],["swap","Swaps"],["account","Wallet & security"]].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></div>
-            <SendsTable rows={history} activity={filteredActivity} initialSelection={selection} state={activityState === "loading" || sendsState === "loading" || (activityFilter === "waiting" && waitingState === "loading") ? "loading" : activityState === "error" || sendsState === "error" || (activityFilter === "waiting" && waitingState === "error") ? "error" : "ready"} onRefresh={() => { refreshSends(); refreshActivity(); refreshWaiting(); }} />
+            <div className="activity-tools"><input className="input" aria-label="Search loaded activity" placeholder="Search activity" value={activityQuery} onChange={e=>setActivityQuery(e.target.value)}/><button className="btn-ghost" type="button" title="Export loaded, filtered activity" disabled={!filteredActivity.length} onClick={()=>{const url=URL.createObjectURL(new Blob([activityCsv(filteredActivity)],{type:"text/csv;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download="anyway-activity.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Export CSV</button></div>
+            <SendsTable onRepeat={s=>{if(busy||pendingRecord||!usableRecipient(s.contact))return;setContact(s.contact);setConfirmContact("");setAsset(s.asset==="XLM"?"XLM":"USDC");setAmount(String(s.amount));setSentKey("");go("send");}} rows={history} activity={filteredActivity} initialSelection={selection} state={activityState === "loading" || sendsState === "loading" || (activityFilter === "waiting" && waitingState === "loading") ? "loading" : activityState === "error" || sendsState === "error" || (activityFilter === "waiting" && waitingState === "error") ? "error" : "ready"} onRefresh={() => { refreshSends(); refreshActivity(); refreshWaiting(); }} />
             {(hasMoreActivity||hasMoreSends||(activityFilter==="waiting"&&hasMoreWaiting))&&<button type="button" className="btn-ghost" disabled={activityState==="loading"||sendsState==="loading"||(activityFilter==="waiting"&&waitingState==="loading")} onClick={()=>{if(hasMoreSends)moreSends();if(hasMoreActivity)moreActivity();if(activityFilter==="waiting"&&hasMoreWaiting)moreWaiting();}}>Load more</button>}
           </section>
         ) : (
@@ -994,8 +1009,8 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
               <div><b>Help and privacy</b><span>Learn how payments and recovery work, or find our privacy and service terms.</span><div className="settings-help-links"><Link href="/blog">Wallet guides</Link><Link href="/privacy">Privacy policy</Link><Link href="/terms">Terms of service</Link></div></div>
               <div><b>Developer tools</b><span>API keys, webhooks and integration settings.</span><Link href="/developers" className="settings-action">Open developer workspace <CaretRight size={17}/></Link></div>
               </div></section>}
-              {settingsSection==="security"&&<section className="settings-section"><h2>Security and backup</h2><div className="wallet-funding-links"><Link href="/blog/back-up-wallet">How recovery works</Link><Link href="/blog/wallet-keys">About wallet keys</Link></div><div className="settings-group-body">
-              <div className="private-key-box">
+              {settingsSection==="security"&&<section className="settings-section"><h2>{kind==="browser"?"Security and backup":"Security"}</h2>{kind==="browser"&&<div className="wallet-funding-links"><Link href="/blog/back-up-wallet">How recovery works</Link><Link href="/blog/wallet-keys">About wallet keys</Link></div>}<div className="settings-group-body">
+              {kind==="browser"&&saved?.publicKey===wallet&&<div className="private-key-box">
                 <b>Confirm your email</b>
                 <span>{linkedEmail || saved?.email ? `Email: ${linkedEmail || saved.email}` : "Required for recovery on a new device."}</span>
                 <input aria-label="Recovery email address" className="input" type="email" value={signinEmail} onChange={(e) => changeSigninEmail(e.target.value)} disabled={signinWorking} placeholder="you@example.com" autoComplete="email" />
@@ -1011,7 +1026,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
                   </>
                 )}
                 {signinNote && <span role="status">{signinNote}</span>}
-              </div>
+              </div>}
               {wallet && kind === "browser" && saved?.publicKey === wallet && (
                 <div className="private-key-box">
                   <b>Create recovery code</b>
@@ -1053,15 +1068,15 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
                   </>}
                 </div>
               ) : wallet ? (
-                <div><b>Private key</b><span>It stays in {displayName}.</span></div>
+                <div><b>Transaction approval</b><span>Managed by {displayName}.</span><HelpTip label="About connected wallet security">Your connected wallet manages approvals and recovery. Anyway does not need your private key or recovery phrase.</HelpTip></div>
               ) : null}
-              <p className="muted small">Email and your recovery code can restore a saved encrypted backup. Keep your private key offline. An on-device wallet is not a hardware wallet.</p></div></section>}
+              {kind==="browser"&&<p className="muted small">Keep your recovery code and private key secure.</p>}</div></section>}
             </div></div>
           </section>
         )}
       </main>
 
-      {backupReminder && !busy && !(backupStatus?.hasBackup && backupStatus?.version===2) && <div ref={backupReminderRef as React.RefObject<HTMLDivElement>} className="approval-scrim" role="dialog" aria-modal="true" aria-label="Back up your wallet" tabIndex={-1}><section className="approval-sheet"><h2>Back up your wallet</h2><p>Confirm your email and save your encrypted backup so you can recover your wallet if you lose this device.</p><div className="row"><button className="btn-ghost" onClick={()=>setBackupReminder(false)}>Not now</button><button className="btn" onClick={()=>{setBackupReminder(false);setSettingsSection("security");go("settings");}}>Set up backup</button></div></section></div>}
+      {kind==="browser" && saved?.publicKey===wallet && backupReminder && !busy && !(backupStatus?.hasBackup && backupStatus?.version===2) && <div ref={backupReminderRef as React.RefObject<HTMLDivElement>} className="approval-scrim" role="dialog" aria-modal="true" aria-label="Back up your wallet" tabIndex={-1}><section className="approval-sheet"><h2>Back up your wallet</h2><p>Confirm your email and save your encrypted backup so you can recover your wallet if you lose this device.</p><div className="row"><button className="btn-ghost" onClick={()=>setBackupReminder(false)}>Not now</button><button className="btn" onClick={()=>{setBackupReminder(false);setSettingsSection("security");go("settings");}}>Set up backup</button></div></section></div>}
       {wallet && <nav className="wallet-bottom-nav" aria-label="Wallet">
         {["home","activity","send","receive","settings"].map(id=>{const item=tabs.find(t=>t.id===id)!;const Icon=item.icon;return <button key={id} type="button" aria-current={tab===id?"page":undefined} className={tab===id?"on":""} onClick={()=>goWalletTab(id)} aria-description={id==="activity"&&hasWaitingTransfers?"Unclaimed transfers":undefined}><span className="wallet-nav-icon"><Icon size={22} weight={tab===id?"fill":"duotone"}/>{id==="activity"&&hasWaitingTransfers&&<i className="wallet-nav-pending-dot" aria-hidden="true"/>}</span><span>{item.name}</span></button>;})}
       </nav>}

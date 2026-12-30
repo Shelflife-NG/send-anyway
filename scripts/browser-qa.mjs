@@ -298,6 +298,14 @@ try {
     await page.keyboard.press("Escape");await menu.waitFor({state:"detached"});
     await page.setViewportSize({width:390,height:844});
   });
+  await check("connected wallet settings do not request recovery backup",async()=>{
+    await open("/wallet/settings");await page.getByRole("button",{name:"Security",exact:true}).click();
+    await page.getByText(/Managed by /).waitFor();
+    assert.equal(await page.getByLabel("Recovery email address").count(),0);
+    assert.equal(await page.getByRole("button",{name:"Save encrypted backup",exact:true}).count(),0);
+    assert.equal(await page.getByRole("button",{name:"Set PIN",exact:true}).count(),0);
+    assert.equal(await page.getByRole("button",{name:"Set up backup",exact:true}).count(),0);
+  });
   await check("unready address blocked before approval; no claim or broadcast",async()=>{
     const count=broadcasts;
     await open("/wallet/send");

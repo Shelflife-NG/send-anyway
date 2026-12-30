@@ -20,14 +20,14 @@ try{
   assert.equal(await page.getByRole("button",{name:/Print/}).count(),0);
   assert(await page.getByRole("link",{name:"View funding transaction on Stellar"}).isVisible());
   const downloadPromise=page.waitForEvent("download");
-  await page.getByRole("button",{name:"Download receipt"}).click();
+  await page.getByRole("button",{name:"Download image"}).click();
   const download=await downloadPromise;
-  assert.equal(download.suggestedFilename(),"anyway-receipt.png");
+  assert.equal(download.suggestedFilename(),"anyway-payment-status.png");
   const image=await readFile(await download.path());
   assert.equal(image.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
   assert.equal(image.readUInt32BE(16),1440);
   assert(image.readUInt32BE(20)>800);
-  await page.getByRole("button",{name:"Share receipt"}).click();
+  await page.getByRole("button",{name:"Share link"}).click();
   assert.equal(await page.evaluate(()=>window.__sharedReceipt.url),base+"/receipt/receipt-fixture");
   for(const width of [320,390,768,1280]){
     await page.setViewportSize({width,height:844});
@@ -44,6 +44,7 @@ try{
   assert.equal(await page.locator(".receipt-status-success").count(),0);
   status="claimed";await page.reload();await page.getByText("Claimed",{exact:true}).waitFor();
   assert(await page.getByText("Claim transaction",{exact:true}).isVisible());
+  const completedDownload=page.waitForEvent("download");await page.getByRole("button",{name:"Download receipt"}).click();assert.equal((await completedDownload).suggestedFilename(),"anyway-receipt.png");
   await page.setViewportSize({width:1280,height:844});
   await page.screenshot({path:"screenshots/competitive/receipt-claimed-desktop.png",fullPage:true});
   status="unverified";await page.reload();await page.getByText("Not verified",{exact:true}).waitFor();

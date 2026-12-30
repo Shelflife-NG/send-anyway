@@ -7,6 +7,7 @@ import { cachedOwnerToken } from "../owner-session";
 import { useToast } from "../toast";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { ClaimShareActions } from "../claim-share";
+import { usableRecipient } from "../../lib/wallet-tools.mjs";
 import { ReceiptActions } from "../receipt-actions";
 import { useDialogFocus } from "../dialog-focus";
 import { claimableDirection } from "../../lib/claimable-activity.mjs";
@@ -185,7 +186,7 @@ export function ActivityIcon({kind}:{kind:string}) {
   const Icon=icons[kind]||ClockCounterClockwise;
   return <Icon size={20} weight="bold" aria-hidden="true"/>;
 }
-export function SendsTable({ rows, activity, initialSelection, state = "ready", onRefresh }: { rows: any[]; activity?: ActivityItem[]; initialSelection?: string | null; state?: string; onRefresh?: () => void }) {
+export function SendsTable({ rows, activity, initialSelection, state = "ready", onRefresh, onRepeat }: { rows: any[]; activity?: ActivityItem[]; initialSelection?: string | null; state?: string; onRefresh?: () => void; onRepeat?: (send:any)=>void }) {
   const toast = useToast();
   const { wallet, kind, displayName } = useWallet();
   const { mode } = useMode();
@@ -375,6 +376,7 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
             )}
             {sel.status==="waiting"&&sel.sender!==wallet&&sel.destination===wallet&&<a className="btn wide" href="/wallet/receive">View incoming payment</a>}
             <ReceiptActions id={sel.id} />
+            {onRepeat&&sel.sender===wallet&&usableRecipient(sel.contact)&&sel.contact.includes("@")&&["XLM","USDC"].includes(sel.asset)&&["landed","claimed","returned","cancelled"].includes(sel.status)&&<button type="button" className="btn-ghost wide" disabled={Boolean(acting||returning)} onClick={()=>{onRepeat(sel);closeDetails();}}>Send again</button>}
           </aside>
         </>
       )}

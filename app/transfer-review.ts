@@ -1,3 +1,4 @@
+import { paymentMemo } from "../lib/payment-memo.mjs";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { CIRCLE_USDC_ISSUER, type Mode } from "./wallet";
 import { xlmFunding, fundingMessage } from "../lib/stellar-funding.mjs";
@@ -5,10 +6,10 @@ import { validTransferAmount, validRecipient, expiryMinutesAllowed } from "../li
 
 export type TransferInput = {
   wallet: string; mode: Mode; asset: string; amount: string;
-  contact: string; confirmation: string; expiry: string; note?: string;
+  contact: string; confirmation: string; expiry: string; note?: string; memoType?: string; memo?: string;
 };
 export const transferKey = (input: TransferInput) =>
-  JSON.stringify([input.wallet, input.mode, input.asset, input.amount, input.contact.trim(), input.confirmation.trim(), input.expiry, input.note || ""]);
+  JSON.stringify([input.wallet, input.mode, input.asset, input.amount, input.contact.trim(), input.confirmation.trim(), input.expiry, input.note || "", input.memoType || "none", input.memo || ""]);
 
 export async function prepareTransfer(input: TransferInput) {
   const { wallet, mode, asset, expiry } = input;
@@ -24,6 +25,7 @@ export async function prepareTransfer(input: TransferInput) {
   const issuer = asset === "XLM" ? "native" : live ? CIRCLE_USDC_ISSUER : (await fetch("/api/sends?issuerOnly=1").then(r => r.json())).issuer;
   const assetObj = asset === "XLM" ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", issuer);
   const isAddress = !contact.includes("@");
+  const memo=paymentMemo(isAddress?input.memoType:"none",input.memo);
   const id = crypto.randomUUID().replace(/-/g,"").slice(0,24);
   const expiresAt = new Date(Date.now() + Number(expiry) * 60000);
   let escrowTicket: string | undefined;
@@ -51,7 +53,7 @@ export async function prepareTransfer(input: TransferInput) {
       if (Number(amount) < minimum) throw new Error(`A new Stellar account needs at least ${minimum} XLM to activate. No money was sent.`);
       activatesAccount = true;
     }
-    if (account && (account.data_attr?.["config.memo_required"] === "MQ==" || account.data?.["config.memo_required"] === "MQ==")) throw new Error("This recipient requires a transaction memo. Ask them for an address that can receive without a memo.");
+    if (memo.type==="none" && account && (account.data_attr?.["config.memo_required"] === "MQ==" || account.data?.["config.memo_required"] === "MQ==")) throw new Error("This recipient requires a memo. Enter the memo provided by their exchange.");
     if (asset !== "XLM" && destination !== issuer) {
       const trust = account.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
       if (!trust || trust.is_authorized === false) throw new Error("This wallet cannot receive USDC yet. Ask the recipient to enable USDC in Receive. No money was sent.");
@@ -79,6 +81,8 @@ export async function prepareTransfer(input: TransferInput) {
   const expirySeconds = String(Math.floor(expiresAt.getTime() / 1000));
   const builder = new StellarSdk.TransactionBuilder(source, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase });
   if(escrowMemo)builder.addMemo(StellarSdk.Memo.hash(escrowMemo));
+  else if(memo.type==="text")builder.addMemo(StellarSdk.Memo.text(memo.value));
+  else if(memo.type==="id")builder.addMemo(StellarSdk.Memo.id(memo.value));
   if (activatesAccount) builder.addOperation(StellarSdk.Operation.createAccount({destination,startingBalance:amount}));
   else if (ready) builder.addOperation(StellarSdk.Operation.payment({ destination, asset: assetObj, amount }));
   else {
@@ -93,7 +97,7 @@ export async function prepareTransfer(input: TransferInput) {
     if (sponsorCover) builder.addOperation(StellarSdk.Operation.endSponsoringFutureReserves({ source: wallet }));
   }
   const tx = builder.setTimeout(900).build();
-  return { key: transferKey(input), amount, contact, asset, wallet, mode, live, network, passphrase, horizon, issuer, destination, id, escrowTicket, ready, activatesAccount, sponsorCover, expiresAt, lockedReserve, tx, preparedAt: Date.now() };
+  return { key: transferKey(input), amount, contact, asset, wallet, mode, live, network, passphrase, horizon, issuer, destination, id, escrowTicket, memoType:memo.type, memo:memo.value, ready, activatesAccount, sponsorCover, expiresAt, lockedReserve, tx, preparedAt: Date.now() };
 }
 export type PreparedTransfer = Awaited<ReturnType<typeof prepareTransfer>>;
 

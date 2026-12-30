@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { findSend, horizonFor, verifyReceiptStatus } from "@/lib/stellar";
 import { rateLimited,clientKey } from "@/lib/rate-limit";
 import { maskContact } from "@/lib/vault";
-import { getActivityByTx } from "@/lib/activity";
+import { classifyChainReceipt } from "@/lib/chain-receipt.mjs";
 
 // Public receipt. Safe to share: amount, status, date, masked sender and
 // receiver, transaction hashes. Never the claim token, full email or note.
@@ -21,24 +21,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     const horizon=horizonFor(network);
     const found:any=await horizon.transactions().transaction(hash).call().catch(()=>null);
     const operations:any=found?await horizon.operations().forTransaction(hash).limit(50).call().catch(()=>null):null;
-    const swap=(operations?.records||[]).find((o:any)=>["path_payment_strict_send","path_payment_strict_receive"].includes(o.type));
     if (!found) return NextResponse.json({ error: "Receipt not found" }, { status: 404 });
-    return NextResponse.json({
-      receipt: {
-        kind: "swap",
-        title: swap?"Swap":"Transaction",
-        detail: "",
-        amount: swap?String(swap.amount||""):"",
-        asset: swap?(swap.asset_type==="native"?"XLM":swap.asset_code||""):"",
-        status: found.successful ? "done" : "failed",
-        network,
-        from: maskContact(found.source_account || ""),
-        to: "",
-        createdAt: found.created_at || "",
-        txHash: hash,
-        sendId: "",
-      },
-    });
+    const model=classifyChainReceipt(found,operations);
+    return NextResponse.json({receipt:{...model,network,from:maskContact(model.from),to:maskContact(model.to),createdAt:found.created_at||"",checkedAt:new Date().toISOString(),txHash:hash,sendId:""}});
+
   }
 
   const send = await findSend(id);

@@ -12,6 +12,8 @@ import { useToast } from "../toast";
 import { recordActivity } from "../activity-client";
 import { AssetIcon } from "../asset-icon";
 import { HelpTip } from "../help-tip";
+import { PaymentMemo } from "../payment-memo";
+import { RecipientPicker, rememberRecipient } from "../recipient-picker";
 import { AmountHint } from "../amount-hint";
 import { useWalletCompletion, type CompletionData } from "../wallet/completion-context";
 import { sendCompletion, completionPath } from "../../lib/transaction-completion.mjs";
@@ -28,6 +30,8 @@ function SendInner() {
   const toast = useToast();
   const { mode, ready: modeReady } = useMode();
   const live = mode === "live";
+  const requestedNetwork=params.get("network");
+  const wrongNetwork=Boolean(requestedNetwork&&requestedNetwork!==(live?"mainnet":"testnet"));
   const router = useRouter();
   const { setCompletion } = useWalletCompletion();
   const [openingCompletion, setOpeningCompletion] = useState(false);
@@ -40,6 +44,8 @@ function SendInner() {
   const [asset, setAsset] = useState("USDC");
   const [contact, setContact] = useState("");
   const [confirmContact, setConfirmContact] = useState("");
+  const [memoType,setMemoType]=useState("none");const [memo,setMemo]=useState("");
+  useEffect(()=>{setMemoType("none");setMemo("");},[contact,wallet,mode]);
   const [note, setNote] = useState("");
   const [expiry, setExpiry] = useState("10080");
   const [check, setCheck] = useState<any>(null);
@@ -53,7 +59,7 @@ function SendInner() {
   const [pendingRecord,setPendingRecord]=useState<any>(null);
   useEffect(()=>{const entry=wallet?loadPendingTransfer(wallet,live?"mainnet":"testnet"):null;setPendingRecord(entry);if(entry){setStage("pending");setStageMessage("A transfer is awaiting confirmation. We will keep checking it.");}},[wallet,live]);
   const [review, setReview] = useState<PreparedTransfer | null>(null);
-  const transferInput = {wallet, mode, asset, amount, contact, confirmation: confirmContact, expiry, note};
+  const transferInput = {wallet, mode, asset, amount, contact, confirmation: confirmContact, memoType, memo, expiry, note};
   const draftKey = transferKey(transferInput);
   useEffect(() => setReview(null), [draftKey]);
 
@@ -81,6 +87,7 @@ function SendInner() {
   useEffect(() => {
     const receiver = params.get("receiver") || "";
     const nextAsset = params.get("asset");
+    const requestAmount=params.get("amount")||"";if(validTransferAmount(requestAmount))setAmount(requestAmount);
     if (/^G[A-Z2-7]{55}$/.test(receiver)) setContact(receiver);
     if (nextAsset === "USDC" || nextAsset === "XLM") setAsset(nextAsset);
   }, [params]);
@@ -95,6 +102,7 @@ function SendInner() {
 
   async function reviewSend() {
     if (!wallet || busy || !modeReady || currentMode() !== mode) return;
+    if(wrongNetwork){setError("Switch to the requested Stellar network before sending.");return;}
     setBusy("send"); setError(""); setStage("checking"); setStageMessage("Checking recipient, balance and fees.");
     try { await requireEmailBackup(wallet,kind); await assertRecordingReady(); setReview(await prepareTransfer(transferInput)); setStage("idle"); setStageMessage(""); }
     catch (e: any) { setStage("failed"); setStageMessage(e?.message || "Could not prepare transfer."); }
@@ -116,7 +124,7 @@ function SendInner() {
   useEffect(()=>{if(!pendingRecord||busy)return;const timer=setTimeout(()=>{void retryRecord();},15000);return()=>clearTimeout(timer);},[pendingRecord,busy,stage]);
 
   async function walletSend() {
-    if (!review || review.key !== draftKey || busy || pendingRecord || !modeReady || currentMode() !== mode) return;
+    if (wrongNetwork || !review || review.key !== draftKey || busy || pendingRecord || !modeReady || currentMode() !== mode) return;
     if (Date.now() - review.preparedAt > 120000) { setReview(null); setStage("failed"); setStageMessage("Review expired. Review the transfer again."); return; }
     const { passphrase, horizon, issuer, destination, id, escrowTicket, ready, sponsorCover, expiresAt, tx, amount: sendAmount } = review;
     let submitted = false;
@@ -127,7 +135,7 @@ function SendInner() {
       setStage("sending"); setStageMessage("Your approval is in. Sending on Stellar.");
       const send = {
         id, amount: sendAmount, asset: asset === "XLM" ? "XLM" : "USDC",
-        issuer: asset === "XLM" ? "native" : issuer, destination, contact:review.contact, note,
+        issuer: asset === "XLM" ? "native" : issuer, destination, contact:review.contact, memoType:review.memoType, memo:review.memo, note,
         route: ready ? "direct" : "claimable", status: ready ? "landed" : "waiting",
         createdAt: new Date().toISOString(), expiresAt: expiresAt.toISOString(), createTx: "",
         network: live ? "mainnet" : "testnet", sender: wallet,
@@ -151,6 +159,7 @@ function SendInner() {
       setSentKey(draftKey); setReview(null);
       const completion = sendCompletion(recorded, wallet, live ? "mainnet" : "testnet") as CompletionData | null;
       if (completion) {
+        if(review.memoType==="none")rememberRecipient(wallet,live?"mainnet":"testnet",review.contact.trim());
         openCompletion(completion);
       } else {
         setStage("pending");
@@ -259,6 +268,9 @@ function SendInner() {
                   />
                   <label htmlFor="standalone-recipient">Recipient</label>
                   <input id="standalone-recipient" className="input" value={contact} disabled={Boolean(busy || review)} onChange={(e) => { setContact(e.target.value); setCheck(null); }} placeholder="Email or wallet address" />
+<RecipientPicker onRequest={r=>{setContact(r.receiver);setConfirmContact("");setMemoType("none");setMemo("");if(r.asset)setAsset(r.asset);if(r.amount)setAmount(r.amount);setCheck(null);}} wallet={wallet} network={live?"mainnet":"testnet"} disabled={Boolean(busy || review)} onSelect={value=>{setContact(value);setConfirmContact("");setCheck(null);}}/>
+{!contact.includes("@")&&contact.trim()&&<PaymentMemo type={memoType} value={memo} setType={setMemoType} setValue={setMemo} disabled={Boolean(busy||review)}/>}
+
                   {contact.includes("@") && (
                     <>
                       <p className="muted small">Confirm the recipient email to avoid sending to the wrong inbox.</p>
@@ -279,7 +291,8 @@ function SendInner() {
                   {check && <div className="note-box"><b>{check.route === "direct" ? "Ready." : "Not ready."}</b> {check.reason}</div>}
                   {error && <p className="err">{error}</p>}
                   <div className="row">
-                    <button className="btn grow" onClick={reviewSend} disabled={Boolean(busy || review) || !validTransferAmount(amount) || !validRecipient(contact, confirmContact) || (sentKey === draftKey || Boolean(pendingRecord))}>{busy === "send" ? "Checking transfer…" : sentKey === draftKey ? "Transfer submitted" : "Review transfer"}</button>
+                    {wrongNetwork&&<p role="alert" className="muted small">Switch to {requestedNetwork==="mainnet"?"Mainnet":"Testnet"} for this request.</p>}
+                    <button className="btn grow" onClick={reviewSend} disabled={wrongNetwork || Boolean(busy || review) || !validTransferAmount(amount) || !validRecipient(contact, confirmContact) || (sentKey === draftKey || Boolean(pendingRecord))}>{busy === "send" ? "Checking transfer…" : sentKey === draftKey ? "Transfer submitted" : "Review transfer"}</button>
                     <button className="btn-ghost" onClick={doCheck} disabled={Boolean(busy || review) || !contact.startsWith("G")}>{busy === "check" ? "Checking…" : "Check receiver"}</button>
 
                   </div>

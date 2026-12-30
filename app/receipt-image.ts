@@ -48,7 +48,7 @@ export async function downloadReceiptImage(receipt: any, url: string) {
   if (logo.complete && logo.naturalWidth) ctx.drawImage(logo, margin + 8, 51, 30, 32);
   else line("A", margin + 12, 78, 29, 700);
   line("Anyway", margin + 60, 77, 26, 700);
-  line("TRANSACTION RECEIPT", margin, 130, 14, 700, muted);
+  line(model.documentTitle.toUpperCase(), margin, 130, 14, 700, muted);
   let y = 166;
   for (const text of amountLines) { line(text, margin, y + 34, amountFont, 700); y += 58; }
   const color = model.tone === "success" ? "#21603b" : model.tone === "warning" ? "#825309" : muted;
@@ -67,7 +67,7 @@ export async function downloadReceiptImage(receipt: any, url: string) {
   const blob = await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error("Image export failed.")),"image/png"));
   const objectUrl = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = objectUrl; a.download = "anyway-receipt.png";
+  a.href = objectUrl; a.download = model.filename;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(objectUrl),30000);
 }

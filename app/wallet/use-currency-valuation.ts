@@ -40,5 +40,5 @@ export function useCurrencyValuation(enabled: boolean, balances: any) {
     setCurrency(value);
     try{localStorage.setItem(key,value);}catch{}
   };
-  return { currency, selectCurrency, ready, rateLoading, options:currencyOptions(rates,currency), valuation:walletValuation(balances,rates,currency) };
+  return { rates, currency, selectCurrency, ready, rateLoading, options:currencyOptions(rates,currency), valuation:walletValuation(balances,rates,currency) };
 }

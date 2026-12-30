@@ -8,7 +8,7 @@ import { AssetIcon } from "../../asset-icon";
 import { ArrowSquareOut, DownloadSimple, ShareNetwork } from "@phosphor-icons/react";
 import { downloadReceiptImage } from "../../receipt-image";
 import { receiptPath } from "../../receipt-actions";
-import { formatReceiptAmount, receiptPresentation, shouldPollReceipt } from "../../../lib/receipt-presentation.mjs";
+import { formatReceiptAmount, receiptPresentation, shouldPollReceipt, receiptDocumentTitle } from "../../../lib/receipt-presentation.mjs";
 
 // Minimal fintech receipt. One amount, one status, few rows, share link.
 // Works for send, claim and swap, signed in or not.
@@ -94,7 +94,7 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
         {state === "done" && receipt && (
           <>
             <div className="receipt-summary" aria-live="polite">
-              <h1 className="receipt-title">Transaction receipt</h1>
+              <h1 className="receipt-title">{receiptDocumentTitle(receipt.status,receipt.kind)}</h1>
             {receipt.amount
               ? <div className="claim-amount num">{formatReceiptAmount(receipt.amount)} <small className="asset-label"><AssetIcon asset={receipt.asset} size={22}/>{receipt.asset}</small></div>
               : null}
@@ -106,6 +106,7 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
               {receipt.from && <><dt>From</dt><dd className="mono">{receipt.from}</dd></>}
               {receipt.to && <><dt>To</dt><dd>{receipt.to}</dd></>}
               {receipt.receivingWallet && <><dt>Receiving wallet</dt><dd className="mono" style={{overflowWrap:"anywhere",minWidth:0}}>{receipt.receivingWallet}</dd></>}
+              {receipt.assetIssuer && <><dt>Asset issuer</dt><dd className="mono" style={{overflowWrap:"anywhere"}}>{receipt.assetIssuer}</dd></>}
               {receipt.checkedAt && <><dt>Status checked</dt><dd className="num">{new Date(receipt.checkedAt).toLocaleString(undefined,{day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}</dd></>}
               {when && <><dt>Date</dt><dd className="num">{when}</dd></>}
               {receipt.expiresAt && <><dt>Claim before</dt><dd className="num">{new Date(receipt.expiresAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</dd></>}
@@ -121,8 +122,8 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
               )}
             </dl>
             <div className="receipt-tools simplified-receipt-tools">
-              <button type="button" className="btn" onClick={download} disabled={downloading}><DownloadSimple size={19}/>{downloading ? "Saving image…" : "Download receipt"}</button>
-              <button type="button" className="btn-ghost" onClick={share} disabled={sharing}><ShareNetwork size={19}/>Share receipt</button>
+              <button type="button" className="btn" onClick={download} disabled={downloading}><DownloadSimple size={19}/>{downloading ? "Saving image…" : receiptDocumentTitle(receipt.status,receipt.kind)==="Transaction receipt"?"Download receipt":"Download image"}</button>
+              <button type="button" className="btn-ghost" onClick={share} disabled={sharing}><ShareNetwork size={19}/>Share link</button>
             </div>
             <Link className="receipt-inline-link receipt-wallet-link" href="/wallet">Open wallet</Link>
             <p className="muted small receipt-print-note">A saved receipt is a snapshot. Check the current status using the receipt link.</p>

@@ -1367,3 +1367,7 @@ html[data-theme="dark"] .wallet-nav-pending-dot{background:var(--brand);box-shad
 .wallet-asset .wallet-asset-values strong{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .wallet-asset .wallet-asset-values small{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .wallet-settings .settings-currency{width:min(100%,340px);min-height:44px}
+
+.recipient-tools{font-size:.875rem;min-width:0}.recipient-tools summary{cursor:pointer;padding:10px 0;font-weight:600}.recipient-list{list-style:none;padding:0;margin:0 0 8px}.recipient-list li{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}.recipient-list li>button:first-child{min-width:0;overflow-wrap:anywhere;white-space:normal;flex:1}.activity-tools{display:flex;gap:8px;align-items:center;margin:12px 0;flex-wrap:wrap}.activity-tools input{flex:1;min-width:140px}.activity-tools button{flex-shrink:0}
+
+.receive-tools{display:grid;gap:8px;width:100%}.receive-tools summary{cursor:pointer;padding:10px 0;font-weight:600;font-size:.875rem}
