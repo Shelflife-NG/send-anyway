@@ -5,7 +5,7 @@ import { formatFiat, currencyName, walletValuation } from "../../lib/wallet-valu
 import { useToast } from "../toast";
 import { EmailCodeResend, useEmailCodeCooldown } from "../email-code-resend";
 import { CODE_RESEND_SECONDS, codeRetryDelay } from "../../lib/email-code-policy.mjs";
-import { FlowStatus, type FlowStage } from "../feedback";
+import { FlowStatus, isFlowActive, type FlowStage } from "../feedback";
 import { plainSendError, assertRecordingReady, journalTransfer, recoverTransfer, loadPendingTransfer } from "../send-record";
 import { ThemeToggle } from "../theme";
 import Link from "next/link";
@@ -103,7 +103,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       const passphrase=live?StellarSdk.Networks.PUBLIC:StellarSdk.Networks.TESTNET;
       const value=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",new TextEncoder().encode(claim.balanceId)))).map(b=>b.toString(16).padStart(2,"0")).join("");
       const proof=new StellarSdk.TransactionBuilder(new StellarSdk.Account(wallet,"0"),{fee:StellarSdk.BASE_FEE,networkPassphrase:passphrase}).addOperation(StellarSdk.Operation.manageData({name:"sa-recover",value})).setTimeout(180).build();
-      const signed=await signWithWallet(kind,proof.toXDR(),passphrase,wallet,mode);
+      const signed=await signWithWallet(kind,proof.toXDR(),passphrase,wallet,mode,(next)=>{if(next==="waiting"){setStage("waiting");setStageMessage(`Approve in ${displayName}, then return here.`);}else if(next==="returned"){setStage("waiting");setStageMessage("Checking wallet approval…");}else if(next==="approved"){setStage("sending");setStageMessage("Opening payment…");}});
       const res=await fetch("/api/address-claims",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({network:live?"mainnet":"testnet",wallet,balanceId:claim.balanceId,proofXdr:signed})});
       const data=await res.json();if(!res.ok)throw Error(data.error);
       window.location.assign("/claim/"+data.id);
@@ -207,8 +207,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       if (document.visibilityState !== "visible") return;
       if (sessionStorage.getItem("anyway-pending-approval")) {
         setStage("waiting");
-        setStageMessage("Welcome back. Checking whether your wallet approved.");
-        toast("Welcome back. Checking wallet approval.", "info");
+        setStageMessage("Checking wallet approval…");
       }
     };
     document.addEventListener("visibilitychange", onReturn);
@@ -373,8 +372,8 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       if (!data.ready) {
         const signed = await signWithWallet(kind, data.xdr, live ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET, wallet, mode, (next) => {
           setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next);
-          setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve in ${displayName}, then come back here.` : next === "approved" ? "Approved. Finishing setup." : "Opening your wallet.");
-          if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info");
+          setStageMessage(next === "returned" ? "Checking wallet approval…" : next === "waiting" ? `Approve in ${displayName}, then come back here.` : next === "approved" ? "Approved. Finishing setup." : "Opening your wallet.");
+         
         });
         const sub = await fetch("/api/sponsor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "submit", xdr: signed, setupGrant:data.setupGrant, network: live ? "mainnet" : "testnet" }) });
         const submitted = await sub.json();
@@ -382,9 +381,9 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
         recordActivity({ wallet, kind: "ready", title: "Made ready to receive dollars", detail: "USDC trustline added", network: live ? "mainnet" : "testnet", txHash: submitted.hash });
       }
       setStage("done"); setStageMessage("This wallet can receive dollars now.");
-      setMessage(data.selfPay ? "Wallet is ready to receive dollars. A little XLM stays locked for the dollar setup." : "Wallet is ready to receive dollars. Setup was covered for you.");
+      setStageMessage(data.selfPay ? "USDC is ready to receive. A little XLM stays locked as reserve." : "USDC is ready to receive. Setup was covered for you.");
       await refresh();
-    } catch (e: any) { setStage("failed"); setStageMessage(e?.message || "Setup failed."); setMessage(e?.message || "Setup failed."); }
+    } catch (e: any) { setStage("failed"); setStageMessage(e?.message || "Setup failed."); }
     setBusy(false);
   }
 
@@ -446,8 +445,8 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
     setBusy(true); setStage("opening"); setStageMessage("Approve the reviewed transfer.");
     try {
       await requireEmailBackup(wallet,kind);
-      const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve ${sendAmount} ${asset} in ${displayName}.` : next === "approved" ? "Approved. Sending now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
-      setStage("sending"); setStageMessage("Your approval is in. Sending on Stellar.");
+      const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Checking wallet approval…" : next === "waiting" ? `Approve ${sendAmount} ${asset} in ${displayName}, then return here.` : next === "approved" ? "Sending transfer…" : ""); });
+      setStage("sending"); setStageMessage("Sending transfer…");
       const send = {
         id, amount: sendAmount, asset, issuer: asset === "XLM" ? "native" : issuer,
         destination, contact:review.contact, memoType:review.memoType, memo:review.memo, note: "", route: ready ? "direct" : "claimable", status: ready ? "landed" : "waiting",
@@ -517,7 +516,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       setSwapQuote(quote);
       setStage("idle"); setStageMessage("");
       return quote;
-    } catch (e: any) { setSwapQuote(null); setStage("failed"); setStageMessage(e?.message || "Could not get a quote."); setMessage(e?.message || "Could not get a quote."); return null; }
+    } catch (e: any) { setSwapQuote(null); setStage("failed"); setStageMessage(e?.message || "Could not get a quote."); return null; }
     finally { setBusy(false); }
   }
 
@@ -544,8 +543,8 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
           destAsset: make(quote.to), destMin: least, path,
         }))
         .setTimeout(180).build();
-      const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve the swap in ${displayName}.` : next === "approved" ? "Approved. Swapping now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
-      setStage("sending"); setStageMessage("Your approval is in. Swapping on Stellar.");
+      const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Checking wallet approval…" : next === "waiting" ? `Approve the swap in ${displayName}, then return here.` : next === "approved" ? "Swapping assets…" : ""); });
+      setStage("sending"); setStageMessage("Swapping assets…");
       submitted = true;
       const swapResult: any = await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signed, passphrase));
       let actual: string | undefined;
@@ -563,7 +562,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       if (submitted && !e?.response?.data?.extras?.result_codes) {
         setUncertainSwap(JSON.stringify([wallet, mode, swapFrom, swapAmount]));
         setStageMessage("Submission status is uncertain. Check Activity before swapping again.");
-      } else { setStageMessage(e?.message || "Swap failed."); setMessage(e?.message || "Swap failed."); }
+      } else { setStageMessage(e?.message || "Swap failed."); }
     }
     setBusy(false);
   }
@@ -861,6 +860,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
         ) : tab === "send" ? (
           <section className="wallet-panel">
             <h1>Send money</h1>{!live && <div className="transaction-context">Test mode · no real value</div>}
+            {busy && isFlowActive(stage) ? <FlowStatus stage={stage} message={stageMessage} exclusive /> : pendingRecord && pendingRecord.record.sender===wallet ? <div className="flow-pending-panel"><FlowStatus stage="pending" message="You can leave and return here. Checking never sends another payment."/><button type="button" className="btn-ghost" disabled={busy} onClick={retryRecord}>Check transfer status</button></div> : <>
             {review ? <TransferReviewCard review={review} busy={busy} onEdit={() => setReview(null)} onConfirm={sendMoney} /> : <>
             <label htmlFor="send-amount">Amount</label>
             <div className="seg wallet-seg" role="group" aria-label="Asset">
@@ -887,13 +887,12 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             </>}
             <FlowStatus stage={stage} message={stageMessage} />
             <FundingHelp live={live} low={stage==="failed"&&/XLM|network fee|reserve/i.test(stageMessage)}/>
-            {pendingRecord&&pendingRecord.record.sender===wallet&&<div className="note-box"><p>We are checking your transfer automatically. You can leave and return here. Checking never sends another payment.</p><button type="button" className="btn-ghost" disabled={busy} onClick={retryRecord}>Check transfer status</button></div>}
-            {!live && asset === "USDC" && balances && Number(balances.usdc) < (Number(amount) || 0) && (
+            {!review && !live && asset === "USDC" && balances && Number(balances.usdc) < (Number(amount) || 0) && (
               <button type="button" className="btn-ghost" onClick={getTestUsdc} disabled={busy}>
                 {balances.otherUsdc && !balances.trustline ? "Set up test USDC" : "Get 100 test USDC"}
               </button>
             )}
-            <button type="button" className="btn-link contextual-help" onClick={() => setSendHowToOpen(true)}><Info size={18}/> How to send</button>
+            {!review && <button type="button" className="btn-link contextual-help" onClick={() => setSendHowToOpen(true)}><Info size={18}/> How to send</button>}
             {tab === "send" && (
               <HowTo
                 id="send"
@@ -907,10 +906,12 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
                 ]}
               />
             )}
+            </>}
           </section>
         ) : tab === "swap" ? (
           <section className="wallet-panel wallet-swap">
             <h1>Swap</h1>{!live && <div className="transaction-context">Test mode · no real value</div>}
+            {busy && isFlowActive(stage) ? <FlowStatus stage={stage} message={stageMessage} exclusive /> : <>
             <div className="swap-box">
               <label>You pay</label>
               <div className="swap-row">
@@ -941,10 +942,11 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             <FlowStatus stage={stage} message={stageMessage} label={stage === "sending" ? "Swapping on Stellar" : undefined} />
             <FundingHelp live={live} low={stage==="failed"&&/XLM|network fee|reserve/i.test(stageMessage)}/>
             {swapQuote && <button type="button" className="btn-ghost" onClick={getSwapQuote} disabled={busy}>Refresh quote</button>}
+            </>}
           </section>
         ) : tab === "receive" ? (
           <section className="wallet-panel wallet-receive">
-            <h1>Receive</h1><p className="muted">Share your address to receive USDC or XLM on Stellar.</p>
+            <h1>Receive</h1>{busy && isFlowActive(stage) ? <FlowStatus stage={stage} message={stageMessage} exclusive /> : <><p className="muted">Share your address to receive USDC or XLM on Stellar.</p>
             {incomingClaims.length>0&&<section className="incoming-claims"><h2>Waiting to be claimed</h2>{incomingClaims.map(claim=><div key={claim.balanceId} className="incoming-claim"><div><b>{money(Number(claim.amount))} {claim.asset}</b><small>Claim before {new Date(claim.expiresAt).toLocaleDateString()}</small></div><button className="btn" disabled={busy} onClick={()=>openIncomingClaim(claim)}>Claim</button></div>)}</section>}
             {incomingError&&<p className="muted small">Could not check waiting payments. Refresh the page to try again.</p>}
             <div className="receive-qr">{qr?<img src={qr} alt="Wallet address QR code" width={220} height={220}/>:<span className="skeleton qr-skeleton" aria-label="Loading QR code"/>}</div>
@@ -958,6 +960,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             <FlowStatus stage={stage} message={stageMessage}/>
             <FundingHelp live={live} low={Boolean(balances&&!balances.trustline)}/>
             <button className="btn-ghost" onClick={()=>go("claim")}>Claim a payment link <CaretRight size={16}/></button>
+            </>}
           </section>
         ) : tab === "claim" ? (
           <section className="wallet-panel"><h1>Claim a payment</h1><p className="muted">Paste the private claim link you received from the sender.</p>
@@ -1053,3 +1056,4 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
     </div>
   );
 }
+

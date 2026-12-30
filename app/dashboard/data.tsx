@@ -4,6 +4,7 @@ import { ArrowUpRight, ArrowDownLeft, ArrowsLeftRight, CheckCircle, ShieldCheck,
 import { money, short, signWithWallet, useMode, useWallet } from "../wallet";
 import { localAccountActivity } from "../activity-client";
 import { cachedOwnerToken } from "../owner-session";
+import { FlowStatus } from "../feedback";
 import { useToast } from "../toast";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { ClaimShareActions } from "../claim-share";
@@ -194,6 +195,7 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
   const [selActivity, setSelActivity] = useState<ActivityItem | null>(null);
   const [copied, setCopied] = useState("");
   const [returning, setReturning] = useState(false);
+  const [approvalMessage, setApprovalMessage] = useState("");
   const [returnError, setReturnError] = useState("");
   const [editEmail, setEditEmail] = useState("");
   const [actionNote, setActionNote] = useState("");
@@ -218,7 +220,7 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
       setReturnError("Connect the wallet that sent this money to sign the return.");
       return;
     }
-    setReturning(true);
+    setReturning(true); setApprovalMessage("Preparing return…");
     setReturnError("");
     try {
       const live = sel.network === "mainnet";
@@ -229,7 +231,7 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
         .addOperation(StellarSdk.Operation.claimClaimableBalance({ balanceId: sel.balanceId }))
         .setTimeout(180)
         .build();
-      const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, live ? "live" : "test", (next) => { if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); if (next === "returned") toast("Welcome back. Checking wallet approval.", "info"); });
+      const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, live ? "live" : "test", (next) => { if (next === "waiting") setApprovalMessage(`Approve in ${displayName}, then return here.`); if (next === "returned") setApprovalMessage("Checking wallet approval…"); if (next === "approved") setApprovalMessage("Processing…"); });
       const result: any = await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signed, passphrase));
       const saved = await fetch(`/api/sends/${sel.id}`, {
         method: "POST",
@@ -245,7 +247,7 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
   }
   async function senderAction(action: string) {
     if (!wallet || sel.sender !== wallet) { setActionNote("Connect the wallet that sent this money first."); return; }
-    setActing(action); setActionNote(""); setFreshClaimLink("");
+    setActing(action); setApprovalMessage("Preparing claim link…"); setActionNote(""); setFreshClaimLink("");
     try {
       const live = sel.network === "mainnet";
       const passphrase = live ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
@@ -255,7 +257,7 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
       const proof = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
         .addOperation(StellarSdk.Operation.manageData({ name: "sa-action", value: actionValue }))
         .setTimeout(180).build();
-      const proofXdr = await signWithWallet(kind, proof.toXDR(), passphrase, wallet, live ? "live" : "test", (next) => { if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); if (next === "returned") toast("Welcome back. Checking wallet approval.", "info"); });
+      const proofXdr = await signWithWallet(kind, proof.toXDR(), passphrase, wallet, live ? "live" : "test", (next) => { if (next === "waiting") setApprovalMessage(`Approve in ${displayName}, then return here.`); if (next === "returned") setApprovalMessage("Checking wallet approval…"); if (next === "approved") setApprovalMessage("Processing…"); });
       const data = await fetch(`/api/sends/${sel.id}`, {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ action, email: editEmail, proofXdr }),
@@ -344,6 +346,7 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
             <h2>Transfer details</h2>
             <div className="drawer-amount num">{money(Number(sel.amount))} <small>{String(sel.asset).replace(/ \(.*\)$/, "")}</small></div>
             <span className={`badge b-${sel.status}`}>{label[sel.status] || sel.status}</span>
+            {acting || returning ? <FlowStatus stage="waiting" message={approvalMessage} exclusive /> : <>
             <dl className="kv">
               <dt>{sel.contact.includes("@") ? "Receiver email" : "Receiver"}</dt><dd>{sel.contact.startsWith("G") && sel.contact.length > 20 ? short(sel.contact) : sel.contact}</dd>
               {sel.sender && <><dt>Sender wallet</dt><dd className="mono">{short(sel.sender)}</dd></>}
@@ -377,9 +380,11 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
             {sel.status==="waiting"&&sel.sender!==wallet&&sel.destination===wallet&&<a className="btn wide" href="/wallet/receive">View incoming payment</a>}
             <ReceiptActions id={sel.id} />
             {onRepeat&&sel.sender===wallet&&usableRecipient(sel.contact)&&sel.contact.includes("@")&&["XLM","USDC"].includes(sel.asset)&&["landed","claimed","returned","cancelled"].includes(sel.status)&&<button type="button" className="btn-ghost wide" disabled={Boolean(acting||returning)} onClick={()=>{onRepeat(sel);closeDetails();}}>Send again</button>}
+            </>}
           </aside>
         </>
       )}
     </>
   );
 }
+

@@ -1377,3 +1377,9 @@ html[data-theme="dark"] .wallet-nav-pending-dot{background:var(--brand);box-shad
 .backup-help{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}.backup-sheet .form{margin:0}.backup-sheet .private-key-box .row{flex-wrap:wrap}.backup-sheet .private-key-box .row input{min-width:0;flex:1 1 145px}
 
 .auth-back{justify-self:start;text-align:left;min-height:40px}.auth-other{min-height:44px;justify-self:center}.auth-options button,.auth-options a{display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left}.auth-step{min-width:0}.auth-step p{overflow-wrap:anywhere}.auth-step .input{min-width:0;max-width:100%}
+
+
+/* An in-progress action replaces its controls rather than stacking notices. */
+.flow-status.flow-exclusive{min-height:160px;justify-content:center;align-items:center;text-align:center;flex-direction:column;border:0;background:transparent;box-shadow:none;margin:0;padding:24px 12px}
+.flow-status.flow-exclusive b{font-weight:600;line-height:1.5}
+.flow-pending-panel{display:grid;gap:12px}

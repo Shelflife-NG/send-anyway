@@ -17,7 +17,9 @@ let databaseReady=true, recordingBlocked=false,broadcasts=0,recipientState="read
 let keyCreated=false, revoked=false, deny=false, omitEmail=false, otpSent=false, verified=false;
 const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,args:["--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--no-zygote"]});
 const context = await browser.newContext({viewport:{width:390,height:844}});
-await context.exposeFunction("__qaSign", (xdr,passphrase) => {
+let approvalGate = null;
+await context.exposeFunction("__qaSign", async (xdr,passphrase) => {
+  if (approvalGate) await approvalGate;
   if (deny) throw Error("Approval cancelled. Nothing was sent.");
   const tx=Stellar.TransactionBuilder.fromXDR(xdr,passphrase); tx.sign(key); return tx.toXDR();
 });
@@ -352,8 +354,23 @@ try {
     await page.getByRole("button",{name:"Edit",exact:true}).click();
     await page.locator("#send-recipient").fill(dest); await review.click();
     await page.getByText("Direct to wallet",{exact:true}).waitFor();
-    deny=true; await page.getByRole("button",{name:"Confirm and send"}).click();
-    try { await page.getByText(/Approval (was )?cancelled/).first().waitFor(); assert.equal(submissions.length,0); } finally { deny=false; }
+    deny=true; let releaseApproval;
+    approvalGate=new Promise(resolve=>{releaseApproval=resolve;});
+    try {
+      await page.getByRole("button",{name:"Confirm and send"}).click();
+      await page.locator(".flow-exclusive.flow-waiting").waitFor();
+      for(const width of [320,390,768,1024,1440]){
+        await page.setViewportSize({width,height:844});
+        assert.equal(await page.locator(".flow-exclusive").count(),1);
+        assert.equal(await page.locator("#send-amount").count(),0);
+        assert.equal(await page.getByRole("button",{name:"Confirm and send"}).count(),0);
+        assert.equal(await page.getByText("Approve there, then come back to this page. Keep this page open.").count(),0);
+        assert.equal(await page.getByText(/Approve in xBull, then come back here/i).count(),0);
+      }
+      assert.equal(submissions.length,0);
+      releaseApproval(); await page.getByText(/Approval (was )?cancelled/).first().waitFor();
+      assert.equal(submissions.length,0);
+    } finally { releaseApproval(); approvalGate=null; deny=false; await page.setViewportSize({width:390,height:844}); }
     await review.click(); await page.getByRole("button",{name:"Confirm and send"}).click();
     await page.waitForURL("**/wallet/complete/**");
     await page.getByRole("heading",{name:"Payment sent",exact:true}).waitFor();
@@ -427,6 +444,10 @@ try {
     await page.getByLabel("Email verification code").fill("135790");
     await page.getByRole("button",{name:"Confirm",exact:true}).click();
     await page.getByRole("button",{name:/Paste address/}).click();
+    assert.equal(await page.locator(".claim-choices").count(),0);
+    await page.getByRole("button",{name:"Change",exact:true}).click();
+    await page.getByRole("button",{name:/Paste address/}).click();
+    assert.equal(await page.locator(".claim-choices").count(),0);
     await page.getByLabel("Your wallet address").fill(dest);
     await page.getByRole("button",{name:"Claim 30 USDC"}).click();
     await page.getByRole("heading",{name:"Payment received",exact:true}).waitFor();
@@ -726,3 +747,4 @@ try {
 }finally{await browser.close();}
 console.log(JSON.stringify({layoutChecks:examined,routeCount:routes.length,failures,pageErrors:errors,recordedMockSends:submissions.length},null,2));
 if(failures.length||errors.length)process.exitCode=1;
+

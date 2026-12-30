@@ -1,6 +1,5 @@
 "use client";
 import { useEffect, useState } from "react";
-import { useToast } from "../../toast";
 import { EmailCodeResend, useEmailCodeCooldown } from "../../email-code-resend";
 import { CODE_RESEND_SECONDS, codeRetryDelay } from "../../../lib/email-code-policy.mjs";
 import { useParams } from "next/navigation";
@@ -20,7 +19,7 @@ import { ReceiptActions } from "../../receipt-actions";
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
 
-type Choice = "create" | "connect" | "paste";
+type Choice = "create" | "connect" | "paste" | null;
 
 export default function ClaimPage() {
   const params = useParams();
@@ -35,10 +34,9 @@ export default function ClaimPage() {
   const [send, setSend] = useState<any>(null);
   const [state, setState] = useState("loading");
   const [message, setMessageRaw] = useState("");
-  const toast = useToast();
-  const setMessage = (text: string) => { setMessageRaw(text); if (text) toast(text, /fail|error|not valid|could not|wrong/i.test(text) ? "err" : "info"); };
+  const setMessage = setMessageRaw;
   const [tx, setTx] = useState("");
-  const [choice, setChoice] = useState<Choice>("create");
+  const [choice, setChoice] = useState<Choice>(null);
   const [paste, setPaste] = useState("");
   const [created, setCreated] = useState<any>(null);
   const [savedWallet, setSavedWallet] = useState<any>(null);
@@ -180,7 +178,7 @@ export default function ClaimPage() {
       } else if (choice === "connect") {
         if (!wallet) throw new Error("Connect your wallet first, then claim.");
         destination = wallet;
-        sign = (xdr: string) => signWithWallet(kind, xdr, passphrase, wallet, mainnet ? "live" : "test", (next) => { if (next === "waiting") toast("Approve in your wallet, then come back here.", "info"); if (next === "returned") toast("Welcome back. Checking wallet approval.", "info"); });
+        sign = (xdr: string) => signWithWallet(kind, xdr, passphrase, wallet, mainnet ? "live" : "test", (next) => { if (next === "waiting") setMessage("Approve in your wallet, then return here."); if (next === "returned") setMessage("Checking wallet approval…"); if (next === "approved") setMessage("Claiming your payment…"); });
       } else {
         destination = paste.trim();
         if (!/^G[A-Z2-7]{55}$/.test(destination)) throw new Error("Paste a valid wallet address starting with G.");
@@ -304,7 +302,8 @@ export default function ClaimPage() {
   const canClaim =
     choice === "paste" ? /^G[A-Z2-7]{55}$/.test(paste.trim()) :
     choice === "connect" ? Boolean(wallet) :
-    Boolean(created || savedWallet);
+    choice === "create" && Boolean(created || savedWallet);
+  const working = state === "claiming" || state === "creating";
 
   return (
     <div className="claim-wrap">
@@ -339,6 +338,8 @@ export default function ClaimPage() {
               </div>
             ) : expired ? (
               <div className="claim-done"><h2>Claim window expired</h2><p>The sender can reclaim this money. Contact them for a new transfer.</p><ReceiptActions id={send.id} compact /></div>
+            ) : working ? (
+              <FlowStatus stage="sending" message={message || (state === "creating" ? "Creating your wallet…" : "Claiming your payment…")} exclusive />
             ) : send.status === "waiting" ? (
               <>
                 <p className="claim-step">{emailStep ? "Step 1 of 2 · Confirm your email" : "Step 2 of 2 · Choose where it lands"}</p>
@@ -363,7 +364,7 @@ export default function ClaimPage() {
                   </div>
                 )}
                 {!emailStep && (<>
-                <h2 className="claim-where">{addressClaim?"Open the recipient wallet":"Where should it land?"}</h2>{addressClaim&&<p className="muted small">This payment belongs to {short(send.destination)}. Open that wallet to claim it.</p>}
+                {!choice ? <><h2 className="claim-where">{addressClaim?"Open the recipient wallet":"Where should it land?"}</h2>{addressClaim&&<p className="muted small">This payment belongs to {short(send.destination)}. Open that wallet to claim it.</p>}
                 <div className="claim-choices" role="group" aria-label="Claim destination">
                   <button disabled={addressClaim&&savedWallet?.publicKey!==send.destination} type="button" aria-pressed={choice === "create"} className={choice === "create" ? "on" : ""} onClick={() => setChoice("create")}>
                     <b>{savedWallet ? "My Anyway wallet" : "Create my wallet"}</b><span>{savedWallet ? "Already saved on this device." : "No app to install."}</span>
@@ -374,7 +375,7 @@ export default function ClaimPage() {
                   <button disabled={addressClaim} type="button" aria-pressed={choice === "paste"} className={choice === "paste" ? "on" : ""} onClick={() => setChoice("paste")}>
                     <b>Paste address</b><span>An address you own.</span>
                   </button>
-                </div>
+                </div></> : <><div className="field-heading"><h2 className="claim-where">{choice==="create" ? (savedWallet || created ? "Your Anyway wallet" : "Create your wallet") : choice==="connect" ? "Connect your wallet" : "Enter your wallet address"}</h2><button type="button" className="btn-link" onClick={()=>{setChoice(null);setMessage("");}}>Change</button></div>
 
                 {choice === "create" && (
                   <div className="claim-panel">
@@ -385,8 +386,8 @@ export default function ClaimPage() {
                           <input type="checkbox" checked={promo} onChange={(e) => setPromo(e.target.checked)} />
                           <span>Email me Anyway product updates and offers.</span>
                         </label>
-                        <button className="btn claim-btn" onClick={makeWallet} disabled={state === "creating"}>
-                          {state === "creating" ? "Creating your wallet..." : "Create my wallet"}
+                        <button className="btn claim-btn" onClick={makeWallet}>
+                          Create my wallet
                         </button>
                       </>
                     )}
@@ -421,16 +422,17 @@ export default function ClaimPage() {
                   </div>
                 )}
 
-                </>)}
-                {!emailStep && <button className="btn claim-btn" onClick={claim} disabled={!canClaim || expired || state === "claiming"}>
-                  {state === "claiming" ? "Claiming into your wallet..." : `Claim ${Number(send.amount).toLocaleString()} ${send.asset}`}
+                {(choice === "paste" || canClaim) && <button className="btn claim-btn" onClick={claim} disabled={!canClaim || expired}>
+                  {`Claim ${Number(send.amount).toLocaleString()} ${send.asset}`}
                 </button>}
+                </>}
+                </>)}
               </>
             ) : (
               <div className="claim-done"><h2>Status: {send.status}</h2></div>
             )}
 
-            {message && state !== "done" && (<>
+            {message && state !== "done" && !working && (<>
               <FundingHelp live={mainnet} low={/XLM|fee|reserve/i.test(message)}/>
               <FlowStatus
                 stage={state === "claiming" || state === "creating" ? "sending" : /fail|error|not valid|could not|wrong/i.test(message) ? "failed" : "idle"}
@@ -438,13 +440,13 @@ export default function ClaimPage() {
                 label={state === "claiming" ? "Claiming on Stellar" : state === "creating" ? "Creating your wallet" : undefined}
               />
             </>)}
-            {send.status === "waiting" && !expired && state !== "done" && (
+            {send.status === "waiting" && !expired && state !== "done" && !working && (
               <button type="button" className="btn-link claim-howto" onClick={() => setHowToOpen(true)}>Need help claiming?</button>
             )}
           </>
         )}
       </main>
-      {send?.status === "waiting" && !expired && state !== "done" && (
+      {send?.status === "waiting" && !expired && state !== "done" && !working && (
         <HowTo
           id="claim"
           title="How to claim"
@@ -460,3 +462,4 @@ export default function ClaimPage() {
     </div>
   );
 }
+

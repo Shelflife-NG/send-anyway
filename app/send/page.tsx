@@ -6,9 +6,8 @@ import { SiteNav, SiteFooter } from "../site";
 import { PageStatus } from "../page-status";
 import { WalletPicker, useWallet, useMode, currentMode, ModeTag, CIRCLE_USDC_ISSUER, short, money, signWithWallet, walletName } from "../wallet";
 import * as StellarSdk from "@stellar/stellar-sdk";
-import { FlowStatus, type FlowStage } from "../feedback";
+import { FlowStatus, isFlowActive, type FlowStage } from "../feedback";
 import { plainSendError, assertRecordingReady, journalTransfer, recoverTransfer, loadPendingTransfer } from "../send-record";
-import { useToast } from "../toast";
 import { recordActivity } from "../activity-client";
 import { AssetIcon } from "../asset-icon";
 import { HelpTip } from "../help-tip";
@@ -27,7 +26,6 @@ import { validTransferAmount, validRecipient } from "../../lib/transfer-rules.mj
 function SendInner() {
   const params = useSearchParams();
   const { wallet, kind, displayName, connect, disconnect, ready: walletReady, sessionError } = useWallet();
-  const toast = useToast();
   const { mode, ready: modeReady } = useMode();
   const live = mode === "live";
   const requestedNetwork=params.get("network");
@@ -131,8 +129,8 @@ function SendInner() {
     setBusy("send"); setError(""); setStage("opening"); setStageMessage("Approve the reviewed transfer.");
     try {
       await requireEmailBackup(wallet,kind);
-      const signedXdr = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve ${amount} ${asset} in ${displayName}.` : next === "approved" ? "Approved. Sending now." : ""); if (next === "waiting") toast(`Approve in ${displayName}, then come back here.`, "info"); });
-      setStage("sending"); setStageMessage("Your approval is in. Sending on Stellar.");
+      const signedXdr = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Checking wallet approval…" : next === "waiting" ? `Approve ${amount} ${asset} in ${displayName}, then return here.` : next === "approved" ? "Sending transfer…" : ""); });
+      setStage("sending"); setStageMessage("Sending transfer…");
       const send = {
         id, amount: sendAmount, asset: asset === "XLM" ? "XLM" : "USDC",
         issuer: asset === "XLM" ? "native" : issuer, destination, contact:review.contact, memoType:review.memoType, memo:review.memo, note,
@@ -179,7 +177,7 @@ function SendInner() {
       setError("Connect Varial, xBull, LOBSTR, or a mobile wallet first.");
       return;
     }
-    setBusy("funds"); setError("");
+    setBusy("funds"); setError(""); setStage("checking"); setStageMessage("Adding test USDC…");
     try {
       const data = await fetch("/api/sends").then((res) => res.json());
       const issuer = data.issuer;
@@ -198,7 +196,7 @@ function SendInner() {
           .addOperation(StellarSdk.Operation.changeTrust({ asset: new StellarSdk.Asset("USDC", issuer) }))
           .setTimeout(180)
           .build();
-        const signed = await signWithWallet(kind, trustTx.toXDR(), StellarSdk.Networks.TESTNET, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Welcome back. Checking whether your wallet approved." : next === "waiting" ? `Approve wallet setup in ${displayName}.` : ""); });
+        const signed = await signWithWallet(kind, trustTx.toXDR(), StellarSdk.Networks.TESTNET, wallet, mode, (next) => { setStage(next === "approved" ? "sending" : next === "returned" ? "waiting" : next); setStageMessage(next === "returned" ? "Checking wallet approval…" : next === "waiting" ? `Approve wallet setup in ${displayName}, then return here.` : ""); });
         const trustResult: any = await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signed, StellarSdk.Networks.TESTNET));
         recordActivity({ wallet, kind: "ready", title: "Made ready to receive dollars", detail: "USDC trustline added", network: "testnet", txHash: trustResult.hash });
       }
@@ -212,7 +210,7 @@ function SendInner() {
       setStage("done"); setStageMessage(result.message || "Test USDC added.");
       await refresh();
     } catch (e: any) {
-      setError(e?.message || "Could not add test USDC. Check your wallet is set to Test.");
+      setStage("failed"); setStageMessage(e?.message || "Could not add test USDC. Check your wallet is set to Test.");
     }
     setBusy("");
   }
@@ -246,12 +244,14 @@ function SendInner() {
               </>
             ) : (
               <>
-                <div className="wallet-line">
+                {!(busy && isFlowActive(stage)) && <div className="wallet-line">
                   <span>Wallet address</span>
                   <b>{displayName} · {short(wallet)}</b>
                   <button className="btn-link" onClick={disconnect}>Disconnect</button>
-                </div>
+                </div>}
                 <div className="form">
+                  {busy && isFlowActive(stage) ? <FlowStatus stage={stage} message={stageMessage} exclusive /> : pendingRecord && pendingRecord.record.sender===wallet ? <div className="flow-pending-panel"><FlowStatus stage="pending" message="You can leave and return here. Checking never sends another payment."/><button type="button" className="btn-ghost" disabled={Boolean(busy)} onClick={retryRecord}>Check transfer status</button></div> : <>
+                  {review ? <TransferReviewCard review={review} busy={Boolean(busy)} onEdit={() => setReview(null)} onConfirm={walletSend} /> : <>
                   <label>Money</label>
                   <div className="seg">
                     <button type="button" className={asset === "USDC" ? "on" : ""} disabled={Boolean(busy || review)} onClick={() => setAsset("USDC")}><AssetIcon asset="USDC" size={19}/>USDC</button>
@@ -296,16 +296,16 @@ function SendInner() {
                     <button className="btn-ghost" onClick={doCheck} disabled={Boolean(busy || review) || !contact.startsWith("G")}>{busy === "check" ? "Checking…" : "Check receiver"}</button>
 
                   </div>
-                  {review && <TransferReviewCard review={review} busy={Boolean(busy)} onEdit={() => setReview(null)} onConfirm={walletSend} />}
+                  </>}
                   <FlowStatus stage={stage} message={stageMessage} />
                   <FundingHelp live={live} low={stage==="failed"&&/XLM|network fee|reserve/i.test(stageMessage)}/>
-                  {pendingRecord&&pendingRecord.record.sender===wallet&&<div className="note-box"><p>We are checking your transfer automatically. You can leave and return here. Checking never sends another payment.</p><button type="button" className="btn-ghost" disabled={Boolean(busy)} onClick={retryRecord}>Check transfer status</button></div>}
+                  </>}
                                   </div>
               </>
             )}
           </section>
 
-          <aside className="app-side">
+          {!(review || pendingRecord || (busy && isFlowActive(stage))) && <aside className="app-side">
             <section className="side-card">
               <h3>{wallet ? "Your wallet" : "Wallet balance"}</h3>
               {!walletReady ? <PageStatus title="Checking wallet" compact /> : !wallet ? (
@@ -334,7 +334,7 @@ function SendInner() {
               ))}
               <Link href="/wallet/activity" className="btn-link">See all</Link>
             </section>
-          </aside>
+          </aside>}
         </div>
       </main>
       <SiteFooter />
@@ -350,3 +350,4 @@ export default function SendPage() {
     </Suspense>
   );
 }
+
