@@ -7,10 +7,10 @@ import { recordActivity } from "./activity";
 
 // Recover only hashes journaled before a server payout. No signer or
 // transaction submission is used here, even after a timeout or expiry.
-export async function reconcileClaims(limit=10) {
+export async function reconcileClaims(limit=10,network?:string) {
   const sql=database();
   if(!sql)return 0;
-  const candidates=await sql`select id from sends where status='waiting' and (claim_tx is not null or escrow_secret_enc like 'managed-v1:%') and escrow_secret_enc is not null order by updated_at asc limit ${limit}`;
+  const candidates=await sql`select id from sends where status='waiting' and (claim_tx is not null or escrow_secret_enc like 'managed-v1:%') and escrow_secret_enc is not null and (${network||null}::text is null or network=${network||null}) order by updated_at asc limit ${limit}`;
   let count=0;
   for(const row of candidates){
     const unlock=await acquireSendLock("send:"+row.id);
@@ -48,4 +48,5 @@ export async function reconcileClaims(limit=10) {
   }
   return count;
 }
+
 

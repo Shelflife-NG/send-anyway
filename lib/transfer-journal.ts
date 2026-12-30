@@ -6,15 +6,16 @@ import { database } from "./database";
 import { encryptSecret, decryptSecret, hashValue, safeEqual } from "./vault";
 import { walletSigned } from "./sponsor-policy";
 import * as Stellar from "@stellar/stellar-sdk";
-import { testAssetIssuer,horizonFor } from "./stellar";
+import { testAssetIssuer,horizonFor,findSend } from "./stellar";
 import { validDirectAddress } from "./stellar-recipient.mjs";
 import { matchesPaymentMemo } from "./payment-memo.mjs";
 import { validTransferAmount } from "./transfer-rules.mjs";
 
-type Entry={id:string; network:string; sender:string; inner_hash:string; tx_hash:string; capability_hash:string; payload_enc:string; expires_at:string; completed:boolean};
+export type Entry={id:string; network:string; sender:string; inner_hash:string; tx_hash:string; capability_hash:string; payload_enc:string; expires_at:string; completed:boolean};
 const local = new Map<string,Entry>();
+export class PendingJournalError extends Error { constructor(){super("A transfer with this approval is already pending. Check its status before sending again.");} }
 const hash=(tx:Stellar.Transaction)=>Buffer.from(tx.hash()).toString("hex");
-export async function prepareJournal(body:any){
+export async function prepareJournal(body:any,apiOwner:string|null=null){
   const {record:input,claimToken,escrowTicket}=body.payload||{};
   let escrowSecret: string | undefined;
   let managedEscrowTicket: string | undefined;
@@ -53,14 +54,21 @@ export async function prepareJournal(body:any){
   }else throw Error("Invalid route.");
   const innerHash=hash(tx);
   r.createTx=innerHash;r.balanceId=undefined;
-  const encrypted=encryptSecret(JSON.stringify({record:r,claimToken,escrowSecret,managedEscrowTicket}));
+  const encrypted=encryptSecret(JSON.stringify({record:r,claimToken,escrowSecret,managedEscrowTicket,apiOwner}));
   const entry:Entry={id:r.id,network:r.network,sender:r.sender,inner_hash:innerHash,tx_hash:innerHash,capability_hash:hashValue(capability),payload_enc:encrypted,expires_at:new Date(Number(tx.timeBounds.maxTime)*1000).toISOString(),completed:false};
   const sql=database();
+  // Recover the narrow crash window between a successful recording and the
+  // journal-completion write before the next approval for the same sender.
+  const previous:Entry|undefined=sql?(await sql`select * from transfer_intents where network=${entry.network} and sender=${entry.sender} and not completed limit 1`)[0] as any:Array.from(local.values()).find(e=>e.network===entry.network&&e.sender===entry.sender&&!e.completed);
+  if(previous){
+    const recorded=await findSend(previous.id,previous.network,previous.tx_hash);
+    if(recorded&&journalMatches(previous,recorded)&&journalAttributionMatches(previous,recorded))await markJournal(previous,true);
+  }
   if(sql){
     const rows=await sql`insert into transfer_intents(id,network,sender,inner_hash,tx_hash,capability_hash,payload_enc,expires_at) values(${entry.id},${entry.network},${entry.sender},${entry.inner_hash},${entry.tx_hash},${entry.capability_hash},${entry.payload_enc},${entry.expires_at}) on conflict do nothing returning id`;
-    if(!rows.length)throw Error("A transfer with this approval is already pending. Check Activity.");
+    if(!rows.length)throw new PendingJournalError();
   }else{
-    if(local.has(entry.id)||Array.from(local.values()).some(e=>e.network===entry.network&&(e.inner_hash===innerHash||e.sender===entry.sender&&!e.completed)))throw Error("A transfer with this approval is already pending.");
+    if(local.has(entry.id)||Array.from(local.values()).some(e=>e.network===entry.network&&(e.inner_hash===innerHash||e.sender===entry.sender&&!e.completed)))throw new PendingJournalError();
     local.set(entry.id,entry);
   }
   return {id:entry.id,hash:innerHash};
@@ -87,9 +95,23 @@ export async function journalEntry(id:string,capability:string){
   if(!entry||!safeEqual(entry.capability_hash,hashValue(capability)))return null;
   return entry;
 }
-export async function pendingJournals(){
+export async function journalForRecord(id:string,network:string,txHash:string){
   const sql=database();
-  return (sql?await sql`select * from transfer_intents where not completed and next_attempt_at<=now() order by next_attempt_at limit 5`:Array.from(local.values()).filter(e=>!e.completed).slice(0,5)) as Entry[];
+  const rows:Entry[]=sql?await sql`select * from transfer_intents where id=${id} or (network=${network} and (tx_hash=${txHash} or inner_hash=${txHash})) limit 2` as any:Array.from(local.values()).filter(e=>e.id===id||(e.network===network&&(e.tx_hash===txHash||e.inner_hash===txHash)));
+  if(rows.length>1)throw new PendingJournalError();
+  return rows[0]||null;
+}
+export function journalMatches(entry:Entry,record:any){
+  return entry.id===record.id&&entry.network===record.network&&entry.sender===record.sender&&entry.tx_hash===record.createTx;
+}
+export function journalAttributionMatches(entry:Entry,send:any){
+  const payload=journalPayload(entry);
+  if(!Object.prototype.hasOwnProperty.call(payload,"apiOwner"))return true;
+  return send.owner===(payload.apiOwner||entry.sender)&&Boolean(send.viaApi)===Boolean(payload.apiOwner);
+}
+export async function pendingJournals(network?:string){
+  const sql=database();
+  return (sql?await sql`select * from transfer_intents where not completed and next_attempt_at<=now() and (${network||null}::text is null or network=${network||null}) order by next_attempt_at limit 5`:Array.from(local.values()).filter(e=>!e.completed&&(!network||e.network===network)).slice(0,5)) as Entry[];
 }
 export async function markJournal(entry:Entry,completed:boolean){
   const sql=database();
@@ -114,5 +136,6 @@ export async function confirmedNotSubmitted(entry:Entry){
     catch(e:any){return e?.response?.status===404;}
   }catch{return false;}
 }
+
 
 

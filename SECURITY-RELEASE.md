@@ -20,7 +20,7 @@
 ## Vercel / secrets
 - Production and Preview must use the correct, separate `DATABASE_URL` values. Keep existing `CLAIM_VAULT_KEY` (or existing fallback WEBHOOK_SECRET if originally used) unchanged until audited secret migration. If it never existed but encrypted records exist, first identify the historic key; **do not randomly replace it**. Never expose it as NEXT_PUBLIC.
 - Set `ENABLE_MAINNET_SPONSORSHIP=0` for the public release. Do not fund or enable the sponsor purely to make new live email transfers work. Existing live claims requiring sponsor setup or fee cover need supervised recovery using a dedicated low-balance sponsor after review. Do not change a user wallet seed.
-- Configure strong random `CRON_SECRET`, and authenticated GET `/api/jobs` every 1–5 minutes using a scheduler supported by your hosting plan. Monitor HTTP failures, old pending transfer intents, old waiting sends with a claim_tx, webhook retry failures and low sponsor balances. The endpoint never resubmits a payment.
+- Configure a strong random `CRON_SECRET` and the dedicated Cloudflare worker under `services/jobs-runner` to invoke authenticated GET `/api/jobs` every two minutes. The isolated Testnet runner is restricted to network=testnet. Observe scheduled invocation, actual recovery of the original hash, and external receiver retry with identical event ID and valid signature before release; successful job invocation alone is not delivery evidence. Monitor HTTP failures, old pending intents, waiting sends with a claim_tx, and exhausted retries. The endpoint never resubmits a payment.
 - Verify `TEST_ISSUER_SECRET`, `WEBHOOK_SECRET`, `RESEND_API_KEY`, `EMAIL_FROM`, optional SendPulse credentials and WalletConnect project configuration on applicable environments; use restricted credentials; don't reuse project secrets in Preview.
 - Enable MFA, limit GitHub/Vercel/Neon administrative access, protect main branch, require green CI and review. Turn on secret scanning and dependency alerts. Configure redacted error monitoring (no secret, recovery code, OTP, claim link, signed envelope or customer email in logs).
 - Configure SPF, DKIM, DMARC and verified sender domain; handle email delivery failure without bypassing verification. Run actual mail tests with your own test inboxes.
@@ -128,3 +128,4 @@ Both providers must be validated with controlled inboxes before release.
   transaction was submitted. This evidence does not replace an independent
   smart-wallet/authority security review or remaining physical-device,
   browser integration, recovery, monitoring and operational checks.
+
