@@ -1,7 +1,7 @@
 "use client";
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useSearchParams, useRouter } from "next/navigation";
 import { SiteNav, SiteFooter } from "../site";
 import { PageStatus } from "../page-status";
 import { WalletPicker, useWallet, useMode, currentMode, ModeTag, CIRCLE_USDC_ISSUER, short, money, signWithWallet, walletName } from "../wallet";
@@ -13,8 +13,8 @@ import { recordActivity } from "../activity-client";
 import { AssetIcon } from "../asset-icon";
 import { HelpTip } from "../help-tip";
 import { AmountHint } from "../amount-hint";
-import { ClaimShareActions } from "../claim-share";
-import { ReceiptActions } from "../receipt-actions";
+import { useWalletCompletion, type CompletionData } from "../wallet/completion-context";
+import { sendCompletion, completionPath } from "../../lib/transaction-completion.mjs";
 import { prepareTransfer, transferKey, type PreparedTransfer } from "../transfer-review";
 import { requireEmailBackup } from "@/lib/browser-wallet";
 import { FundingHelp } from "../funding-help";
@@ -28,6 +28,14 @@ function SendInner() {
   const toast = useToast();
   const { mode, ready: modeReady } = useMode();
   const live = mode === "live";
+  const router = useRouter();
+  const { setCompletion } = useWalletCompletion();
+  const [openingCompletion, setOpeningCompletion] = useState(false);
+  function openCompletion(data: CompletionData) {
+    setOpeningCompletion(true);
+    setCompletion(data);
+    router.replace(completionPath(data.id, data.network));
+  }
   const [amount, setAmount] = useState("");
   const [asset, setAsset] = useState("USDC");
   const [contact, setContact] = useState("");
@@ -35,7 +43,6 @@ function SendInner() {
   const [note, setNote] = useState("");
   const [expiry, setExpiry] = useState("10080");
   const [check, setCheck] = useState<any>(null);
-  const [result, setResult] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
   const [balances, setBalances] = useState<any>(null);
   const [busy, setBusy] = useState("");
@@ -88,7 +95,7 @@ function SendInner() {
 
   async function reviewSend() {
     if (!wallet || busy || !modeReady || currentMode() !== mode) return;
-    setBusy("send"); setError(""); setResult(null); setStage("checking"); setStageMessage("Checking recipient, balance and fees.");
+    setBusy("send"); setError(""); setStage("checking"); setStageMessage("Checking recipient, balance and fees.");
     try { await requireEmailBackup(wallet,kind); await assertRecordingReady(); setReview(await prepareTransfer(transferInput)); setStage("idle"); setStageMessage(""); }
     catch (e: any) { setStage("failed"); setStageMessage(e?.message || "Could not prepare transfer."); }
     finally { setBusy(""); }
@@ -101,7 +108,9 @@ function SendInner() {
       if(!recorded){setStage("pending");setStageMessage("Still checking the transfer. You can leave this page and return later.");return;}
       setPendingRecord(null);
       if(recorded.notSubmitted){setStage("failed");setSentKey("");setStageMessage("No submitted transfer was found. Review a new transfer when ready.");return;}
-      setStage("done");setResult({send:recorded.send,claimLink:recorded.claimLink,reason:"Record confirmed"});setStageMessage("Transfer record confirmed.");await refresh();
+      const completion = sendCompletion(recorded, wallet, live ? "mainnet" : "testnet") as CompletionData | null;
+      if (!completion) { setStage("pending"); setStageMessage("Check Activity for this transfer before sending again."); return; }
+      openCompletion(completion);
     }finally{setBusy("");}
   }
   useEffect(()=>{if(!pendingRecord||busy)return;const timer=setTimeout(()=>{void retryRecord();},15000);return()=>clearTimeout(timer);},[pendingRecord,busy,stage]);
@@ -140,16 +149,14 @@ function SendInner() {
       const recorded=await recoverTransfer(journal,5);
       if(recorded?.send||recorded?.notSubmitted)setPendingRecord(null);
       setSentKey(draftKey); setReview(null);
-      setStage(recorded?.send?"done":"pending");
-      setStageMessage(!recorded ? "Transfer submitted. We are checking the record automatically. Do not send again; you can return to this page later." : ready
-        ? "Sent. Money landed in their wallet."
-        : recorded?.send?.emailStatus === "sent"
-          ? `Sent. Claim email sent to ${contact}.`
-          : contact.includes("@")
-            ? `Sent. We could not email ${contact}. Copy the claim link below and send it to them yourself. Do not send the money again.`
-            : "Sent. Copy the claim link below and send it to them yourself. Do not send the money again.");
-      setResult({ send: recorded?.send || {...send,id:""}, reason: !recorded ? "Record not confirmed" : ready ? "Landed." : "Waiting safely.", claimLink:recorded?.send?recorded.claimLink:"", emailConfigured: recorded?.emailConfigured });
-      await refresh();
+      const completion = sendCompletion(recorded, wallet, live ? "mainnet" : "testnet") as CompletionData | null;
+      if (completion) {
+        openCompletion(completion);
+      } else {
+        setStage("pending");
+        setStageMessage("Transfer submitted. Check Activity before sending again. We could not confirm the transfer record yet.");
+        await refresh();
+      }
     } catch (e: any) {
       setReview(null); const savedRecovery=loadPendingTransfer(wallet,live?"mainnet":"testnet");if(savedRecovery)setPendingRecord(savedRecovery);setStage(submitted||savedRecovery?"pending":"failed");
       if (submitted || savedRecovery) { setSentKey(draftKey); setStageMessage("Submission status is uncertain. Check Activity and your wallet before sending again."); }
@@ -193,13 +200,15 @@ function SendInner() {
       });
       const result = await res.json();
       if (!res.ok) throw new Error(result.error || "Could not add test USDC.");
-      setResult({ send: { status: "landed", contact: wallet }, reason: result.message, claimLink: "" });
+      setStage("done"); setStageMessage(result.message || "Test USDC added.");
       await refresh();
     } catch (e: any) {
       setError(e?.message || "Could not add test USDC. Check your wallet is set to Test.");
     }
     setBusy("");
   }
+
+  if (openingCompletion) return <main className="transaction-complete-shell"><PageStatus title="Opening confirmation" /></main>;
 
   return (
     <div className="app-page">
@@ -268,10 +277,6 @@ function SendInner() {
                     </select></>}
 
                   {check && <div className="note-box"><b>{check.route === "direct" ? "Ready." : "Not ready."}</b> {check.reason}</div>}
-                  {result?.send?.id && <ReceiptActions id={result.send.id} />}
-                  {result?.send?.status === "waiting" && result.claimLink && (
-                    <ClaimShareActions link={`${window.location.origin}${result.claimLink}`} email={result.send.contact} amount={result.send.amount} asset={result.send.asset} onCopied={() => toast("Claim link copied.", "ok")} />
-                  )}
                   {error && <p className="err">{error}</p>}
                   <div className="row">
                     <button className="btn grow" onClick={reviewSend} disabled={Boolean(busy || review) || !validTransferAmount(amount) || !validRecipient(contact, confirmContact) || (sentKey === draftKey || Boolean(pendingRecord))}>{busy === "send" ? "Checking transfer…" : sentKey === draftKey ? "Transfer submitted" : "Review transfer"}</button>

@@ -53,7 +53,6 @@ export default function ClaimPage() {
   const [otpNote, setOtpNote] = useState("");
   const [promo, setPromo] = useState(false);
   const [backupSaved, setBackupSaved] = useState(false);
-  const [claimedVia, setClaimedVia] = useState<Choice | "">("");
   const [howToOpen, setHowToOpen] = useState(false);
 
   useEffect(() => {
@@ -155,7 +154,6 @@ export default function ClaimPage() {
   }
 
   async function claim() {
-    setClaimedVia(choice);
     setState("claiming"); setMessage("Getting your wallet ready...");
     try {
       const fragment0 = window.location.hash.slice(1).split(".")[0];
@@ -323,17 +321,15 @@ export default function ClaimPage() {
             <p className="from">{send.status === "claimed" || state === "done" ? "Received" : send.status === "returned" ? "Returned to sender" : send.status === "cancelled" ? "Cancelled" : expired ? "Claim window expired" : "Payment to claim"}</p>
             <div className="claim-amount num">{Number(send.amount).toLocaleString()} <small className="asset-label"><AssetIcon asset={send.asset} size={22}/>{send.asset}</small></div>
             {String(send.asset).startsWith("USDC") && <p className="muted small">{mainnet ? "USDC is a dollar-linked stablecoin on Stellar." : "Testnet USDC has no real-world value."}</p>}
-            {send.status === "waiting" && send.expiresAt && <p className="claim-deadline">Claim before {when(send.expiresAt)}</p>}
+            {state !== "done" && send.status === "waiting" && send.expiresAt && <p className="claim-deadline">Claim before {when(send.expiresAt)}</p>}
             {send.note && <p className="claim-note">{send.note}</p>}
 
             {state === "done" || send.status === "claimed" ? (
               <div className="claim-done">
-                <h2>Claimed into your wallet.</h2>
+                <h2>{state === "done" ? "Payment received" : "Payment claimed"}</h2>
                 {claimedTo && <p className="claim-done-text">Landed in <b className="mono">{short(claimedTo)}</b>.</p>}
                 <ReceiptActions id={send.id} />
-                {(claimedVia === "create" || (!claimedVia && savedWallet)) && (
-                  <a className="btn claim-btn" href="/wallet">Open my wallet</a>
-                )}
+                <a className="btn claim-btn claim-wallet-cta" href="/wallet">Open wallet</a>
               </div>
             ) : send.status === "returned" ? (
               <div className="claim-done">

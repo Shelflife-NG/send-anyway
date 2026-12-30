@@ -55,7 +55,13 @@ async function routeFixture(route) {
     }
     if (path==="/api/sends/expired01") return fulfill(route,{send:{...claim,id:"expired01",expiresAt:"2000-01-01"}});
     if (path==="/api/receipt/sample01") return fulfill(route,{receipt:{title:"Waiting for recipient",...claim,from:wallet,to:"recipient@example.test",txHash:hash}});
-    if (path.startsWith("/api/receipt/")) return fulfill(route,{error:"not found"},404);
+    if (path.startsWith("/api/receipt/")) {
+      const id=path.split("/").at(-1);
+      const send=submissions.find(s=>s.id===id);
+      if(send)return fulfill(route,{receipt:{...send,kind:"send",from:wallet,to:send.contact}});
+      if(id==="tx-"+hash)return fulfill(route,{receipt:{kind:"swap",network:"testnet",status:"done",amount:"19.9",asset:"XLM"}});
+      return fulfill(route,{error:"not found"},404);
+    }
     if (path==="/api/receivers")return fulfill(route,{receivers:[{key:"recipient@example.test",contact:"recipient@example.test",count:1,waiting:1,last:claim.createdAt,totals:{USDC:30}}],nextOffset:null});
     if (path==="/api/activity") return fulfill(route,{activity:[]});
     if (path==="/api/sponsor") return fulfill(route,body.action==="status"?{available:false}:{ready:true});
@@ -332,7 +338,21 @@ try {
     deny=true; await page.getByRole("button",{name:"Confirm and send"}).click();
     try { await page.getByText(/Approval (was )?cancelled/).first().waitFor(); assert.equal(submissions.length,0); } finally { deny=false; }
     await review.click(); await page.getByRole("button",{name:"Confirm and send"}).click();
-    await page.getByText("Sent. Money landed in their wallet.").waitFor(); assert.equal(submissions.at(-1).route,"direct");
+    await page.waitForURL("**/wallet/complete/**");
+    await page.getByRole("heading",{name:"Payment sent",exact:true}).waitFor();
+    assert.equal(submissions.at(-1).route,"direct");
+    assert.equal(await page.locator("#send-amount, .wallet-bottom-nav, .wallet-side").count(),0);
+    assert.equal(new URL(page.url()).hash,"");
+    for(const width of [320,390,768,1024,1440]){
+      await page.setViewportSize({width,height:844});
+      const card=page.locator(".transaction-complete-card");
+      assert(await card.evaluate(e=>e.scrollWidth<=e.clientWidth+1),"confirmation overflow "+width);
+      const done=page.getByRole("button",{name:"Done",exact:true});await done.scrollIntoViewIfNeeded();
+      assert(await done.evaluate(e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),"CTA obscured "+width);
+    }
+    await page.setViewportSize({width:390,height:844});
+    await page.reload();await page.getByRole("heading",{name:"Payment sent",exact:true}).waitFor();
+    await page.getByRole("button",{name:"Done",exact:true}).click();await page.waitForURL("**/wallet");
   });
   await check("database preflight prevents broadcast; interrupted record survives reload",async()=>{
     const initial=broadcasts;
@@ -351,7 +371,7 @@ try {
     await page.reload();await page.getByRole("button",{name:"Check transfer status"}).waitFor();
     recordingBlocked=false;
     await page.getByRole("button",{name:"Check transfer status"}).click();
-    await page.getByText("Transfer record confirmed.",{exact:true}).waitFor();
+    await page.waitForURL("**/wallet/complete/**");await page.getByRole("heading",{name:"Payment sent",exact:true}).waitFor();
     assert.equal(broadcasts,initial+1);
   });
   await check("standalone send review and direct delivery",async()=>{
@@ -361,7 +381,8 @@ try {
     await page.getByRole("button",{name:"Review transfer"}).click();
     await page.getByText("Direct to wallet",{exact:true}).waitFor();
     await page.getByRole("button",{name:"Confirm and send"}).click();
-    await page.getByText("Sent. Money landed in their wallet.",{exact:true}).waitFor();
+    await page.waitForURL("**/wallet/complete/**");await page.getByRole("heading",{name:"Payment sent",exact:true}).waitFor();
+    assert.equal(await page.getByRole("button",{name:"Review transfer"}).count(),0);
   });
   await check("claimable send, email failure and share fallback",async()=>{
     await open("/wallet?tab=send"); omitEmail=true;
@@ -370,7 +391,15 @@ try {
     await page.locator("#send-confirm").fill("recipient@example.test");
     await page.getByRole("button",{name:"Review transfer"}).click();
     await page.getByRole("button",{name:"Confirm and send"}).click();
-    await page.getByText(/Could not email|could not email/).first().waitFor();assert.equal(submissions.at(-1).route,"claimable");
+    await page.waitForURL("**/wallet/complete/**");
+    await page.getByRole("heading",{name:"Waiting for recipient",exact:true}).waitFor();
+    await page.getByRole("button",{name:"Copy claim link",exact:true}).waitFor();
+    assert.equal(submissions.at(-1).route,"claimable");
+    assert.equal(new URL(page.url()).hash,"");
+    assert.equal(await page.getByRole("button",{name:"Confirm and send"}).count(),0);
+    await page.reload();
+    await page.getByRole("heading",{name:"Waiting for recipient",exact:true}).waitFor();
+    assert.equal(await page.getByRole("button",{name:"Copy claim link",exact:true}).count(),0);
   });
   await check("claim email OTP, incorrect then valid, paste destination",async()=>{
     await open("/claim/sample01#fixture-token");
@@ -383,12 +412,15 @@ try {
     await page.getByRole("button",{name:/Paste address/}).click();
     await page.getByLabel("Your wallet address").fill(dest);
     await page.getByRole("button",{name:"Claim 30 USDC"}).click();
-    await page.getByText("Claimed into your wallet.").waitFor();
+    await page.getByRole("heading",{name:"Payment received",exact:true}).waitFor();
+    const walletCta=page.getByRole("link",{name:"Open wallet",exact:true});
+    await walletCta.waitFor();assert.equal(await walletCta.getAttribute("href"),"/wallet");
+    assert.equal(await page.getByRole("button",{name:"Claim 30 USDC"}).count(),0);
   });
   await check("expired claim unavailable",async()=>{await open("/claim/expired01#fixture-token");await page.getByRole("heading",{name:"Claim window expired"}).waitFor();assert.equal(await page.getByRole("button",{name:"Email me a code"}).count(),0);});
   await check("swap quote and approval",async()=>{
     await open("/wallet?tab=swap");await page.getByLabel("Amount you pay").fill("10");await page.getByRole("button",{name:"Get quote"}).click();
-    await page.getByRole("button",{name:"Swap USDC to XLM"}).click();await page.getByText("Swapped 10 USDC for XLM.").waitFor();
+    await page.getByRole("button",{name:"Swap USDC to XLM"}).click();await page.waitForURL("**/wallet/complete/**");await page.getByRole("heading",{name:"Swap complete",exact:true}).waitFor();
   });
   await check("API keys create, reveal, revoke confirmation",async()=>{
     await open("/developers/keys");await page.getByLabel("Key name").fill("QA");await page.getByRole("button",{name:"Create API key"}).click();await page.getByText("fixture-key-shown-once").waitFor();await page.getByRole("button",{name:"Hide key"}).click();await page.getByRole("button",{name:"Revoke",exact:true}).click();await page.getByRole("button",{name:"Keep key"}).click();assert(!revoked);await page.getByRole("button",{name:"Revoke",exact:true}).click();await page.getByRole("button",{name:"Confirm revoke"}).click();await page.getByText(/revoked/).first().waitFor();assert(revoked);
