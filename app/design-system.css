@@ -1284,3 +1284,29 @@ html[data-theme="dark"] .claim-top .testnet-tag{background:#3a3000;color:#ffd95e
 .smart-wallet-address{overflow-wrap:anywhere;word-break:break-word}
 .smart-wallet-balance{font-size:2rem;font-weight:650;margin:0}
 .smart-wallet-message{margin-top:20px;overflow-wrap:anywhere}
+
+/* Receipt presentation: status is explicit, including unclaimed and unverified payments. */
+.receipt-summary{display:grid;gap:12px;min-width:0;padding-bottom:18px;border-bottom:1px solid var(--line)}
+.receipt-summary .receipt-title{font-size:clamp(21px,4vw,26px)}
+.receipt-summary .claim-amount{font-size:clamp(30px,7vw,54px);overflow-wrap:anywhere;line-height:1.12}
+.receipt-status{justify-self:start;max-width:100%;padding:7px 12px;border-radius:999px;font-size:13px;line-height:1.35;font-weight:750;border:1px solid currentColor;overflow-wrap:anywhere}
+.receipt-status-success{color:var(--green);background:var(--green-bg)}
+.receipt-status-warning{color:var(--amber);background:var(--amber-bg)}
+.receipt-status-neutral{color:var(--body);background:var(--grey-bg)}
+.receipt-summary .receipt-detail{line-height:1.5}
+.receipt-kv dd{min-width:0;overflow-wrap:anywhere}
+.receipt-tools{display:grid;gap:8px}
+.receipt-tools .receipt-actions{margin:0}
+.receipt-hash-print{display:none}
+.receipt-print-note{margin:0;font-size:12px}
+.settings-help-links{display:flex;flex-wrap:wrap;gap:8px 16px}
+.settings-help-links a{color:var(--ink);text-decoration:underline;text-underline-offset:3px;padding:7px 0}
+@media print{
+  .receipt-wrap{background:white!important;max-width:none;width:100%;min-height:0;padding:0 18px;color:black!important}
+  .receipt-wrap .claim-top,.receipt-card{max-width:none;width:100%;color:black!important;background:white!important}
+  .receipt-card{box-shadow:none!important;border:1px solid #888;padding:22px;break-inside:avoid}
+  .receipt-card .receipt-status,.receipt-card .receipt-detail,.receipt-card .receipt-title,.receipt-card .receipt-print-note,.receipt-card .receipt-kv *,.receipt-wrap .claim-top *{color:black!important;background:white!important}
+  .receipt-wrap .logo-light{display:block!important}
+  .receipt-wrap .logo-dark,.receipt-tools,.receipt-card .copy-btn,.receipt-hash-short{display:none!important}
+  .receipt-hash-print{display:inline;overflow-wrap:anywhere}
+}

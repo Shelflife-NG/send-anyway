@@ -1,6 +1,6 @@
 # Anyway submission pack
 
-Stellar Hacks: Full Orbit. Deadline 29 Dec 2026, 9:00pm WAT. Target submit well before the deadline, after Tomiwa approval. The live product is deployed on Vercel at https://anyway.treshtech.dev. Old sendanyway.treshtech.dev web links redirect there. Nothing has been registered or submitted on DoraHacks yet. Source is pushed to https://github.com/Shelflife-NG/send-anyway and Vercel deploys production from main.
+Stellar Hacks: Full Orbit. Extended deadline 1 Jan 2027, 6:00pm WAT (17:00 UTC, confirmed on the official DoraHacks event page on 30 Dec). Original deadline was 29 Dec 2026, 9:00pm WAT. Target submit well before the deadline, after Tomiwa approval. The live product is deployed on Vercel at https://anyway.treshtech.dev. Old sendanyway.treshtech.dev web links redirect there. Nothing has been registered or submitted on DoraHacks yet. Source is pushed to https://github.com/Shelflife-NG/send-anyway and Vercel deploys production from main.
 
 ## Exact DoraHacks draft preview
 
