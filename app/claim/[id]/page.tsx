@@ -328,17 +328,17 @@ export default function ClaimPage() {
               <div className="claim-done">
                 <h2>{state === "done" ? "Payment received" : "Payment claimed"}</h2>
                 {claimedTo && <p className="claim-done-text">Landed in <b className="mono">{short(claimedTo)}</b>.</p>}
-                <ReceiptActions id={send.id} />
+                <ReceiptActions id={send.id} compact />
                 <a className="btn claim-btn claim-wallet-cta" href="/wallet">Open wallet</a>
               </div>
             ) : send.status === "returned" ? (
               <div className="claim-done">
                 <h2>This money went back to the sender.</h2>
                 <p className="claim-done-text">Ask the sender to send it again.</p>
-                <ReceiptActions id={send.id} />
+                <ReceiptActions id={send.id} compact />
               </div>
             ) : expired ? (
-              <div className="claim-done"><h2>Claim window expired</h2><p>The sender can reclaim this money. Contact them for a new transfer.</p><ReceiptActions id={send.id} /></div>
+              <div className="claim-done"><h2>Claim window expired</h2><p>The sender can reclaim this money. Contact them for a new transfer.</p><ReceiptActions id={send.id} compact /></div>
             ) : send.status === "waiting" ? (
               <>
                 <p className="claim-step">{emailStep ? "Step 1 of 2 · Confirm your email" : "Step 2 of 2 · Choose where it lands"}</p>

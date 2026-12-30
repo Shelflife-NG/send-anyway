@@ -36,6 +36,7 @@ async function routeFixture(route) {
   let body={}; try { body=req.postDataJSON?.() || {}; } catch {}
   requests.push([url.hostname,path,req.method(),body.action||""]);
   if (url.origin===base) {
+    if(path==="/api/market-rates")return fulfill(route,{rates:{xlmUsd:0.1,usdcUsd:1,fx:{USD:1,NGN:1500,EUR:0.9}}});
     if(path==="/api/health")return fulfill(route,{status:databaseReady?"ok":"migration-required"},databaseReady?200:503);
     if(path==="/api/address-claims")return fulfill(route,{claims:[]});
     if(path==="/api/transfer-intents"){
@@ -263,7 +264,7 @@ try {
       await drawer.getByRole("button",{name:"Resend claim link"}).waitFor();
       assert.equal(await drawer.getByRole("button",{name:"Cancel and return funds"}).count(),0);
       assert.equal(await drawer.getByText("Change recipient email",{exact:true}).count(),0);
-      const share=drawer.getByRole("button",{name:"Share receipt",exact:true});
+      const share=drawer.getByRole("link",{name:"View receipt",exact:true});
       await share.scrollIntoViewIfNeeded();
       const rect=await share.boundingBox();
       assert(rect&&rect.width>=100&&rect.height<=100,"receipt action crushed: "+width);
@@ -393,13 +394,13 @@ try {
     await page.getByRole("button",{name:"Confirm and send"}).click();
     await page.waitForURL("**/wallet/complete/**");
     await page.getByRole("heading",{name:"Waiting for recipient",exact:true}).waitFor();
-    await page.getByRole("button",{name:"Copy claim link",exact:true}).waitFor();
+    await page.getByRole("button",{name:"Share claim link",exact:true}).waitFor();
     assert.equal(submissions.at(-1).route,"claimable");
     assert.equal(new URL(page.url()).hash,"");
     assert.equal(await page.getByRole("button",{name:"Confirm and send"}).count(),0);
     await page.reload();
     await page.getByRole("heading",{name:"Waiting for recipient",exact:true}).waitFor();
-    assert.equal(await page.getByRole("button",{name:"Copy claim link",exact:true}).count(),0);
+    assert.equal(await page.getByRole("button",{name:"Share claim link",exact:true}).count(),0);
   });
   await check("claim email OTP, incorrect then valid, paste destination",async()=>{
     await open("/claim/sample01#fixture-token");
@@ -515,6 +516,18 @@ try {
       assert(requests.some(r=>r[1]==="/api/sends"&&r[2]==="GET"));
     }
     await page.setViewportSize({width:390,height:844});
+  });
+  await check("wallet total combines XLM and USDC; currency preference persists",async()=>{
+    await open("/wallet/settings"); await page.getByLabel("Display currency").selectOption("USD");
+    await open("/wallet"); await page.locator(".balance-number").filter({hasText:"$110.00"}).waitFor();
+    assert(await page.locator(".wallet-asset-values").getByText("$10.00",{exact:true}).isVisible());
+    await open("/wallet/settings"); await page.getByLabel("Display currency").selectOption("NGN");
+    await open("/wallet"); await page.locator(".balance-number").filter({hasText:"₦165,000.00"}).waitFor();
+    await page.getByRole("button",{name:"Hide balance"}).click();
+    assert(!(await page.locator(".wallet-asset-values").allInnerTexts()).join(" ").includes("₦"));
+    await page.getByRole("button",{name:"Show balance"}).click();
+    await open("/wallet/settings");assert.equal(await page.getByLabel("Display currency").inputValue(),"NGN");
+    await page.getByLabel("Display currency").selectOption("USD");
   });
   await check("balance privacy and direct activity pagination",async()=>{await open("/wallet");await page.getByRole("button",{name:"Hide balance"}).click();assert(await page.locator(".balance-number").innerText().then(t=>t.includes("••")));await page.getByRole("button",{name:"Show balance"}).click();await open("/wallet/activity");await page.getByRole("button",{name:"Load more",exact:true}).click();await page.getByText(/third@example.test/).first().waitFor();});
   await check("API tester",async()=>{await open("/developers/api-test");await page.getByLabel("Stellar address").fill(dest);await page.getByRole("button",{name:"Run request"}).click();await page.getByText("Response · HTTP 200").waitFor();});

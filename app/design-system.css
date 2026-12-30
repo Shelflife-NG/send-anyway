@@ -1338,3 +1338,32 @@ html[data-theme="dark"] .wallet-nav-pending-dot{background:var(--brand);box-shad
 .transaction-complete-done,.claim-done .claim-wallet-cta{width:100%;min-height:48px}
 .claim-done .claim-wallet-cta{margin-top:12px}
 @media(max-width:480px){.transaction-complete-shell{width:calc(100% - 24px);justify-content:flex-start;padding:24px 0 max(24px,env(safe-area-inset-bottom))}.transaction-complete-card{gap:18px;padding:20px}.transaction-complete-card .success-actions{grid-template-columns:1fr}}
+
+/* Receipt actions: one entry point, two clear choices on the public receipt. */
+.receipt-inline-link{display:inline-flex;align-items:center;justify-content:center;min-height:44px;color:var(--text);font-weight:650;text-decoration:underline;text-underline-offset:4px;justify-self:center;text-align:center}
+.receipt-entry,.drawer .receipt-entry{min-height:44px;width:100%;white-space:normal;box-shadow:none;text-align:center}
+.claim-share-action{width:100%;min-height:44px;white-space:normal;box-shadow:none}
+.transaction-complete-card .receipt-inline-link{margin:0 auto;min-height:36px}
+.transaction-complete-card .transaction-complete-claim{gap:12px}
+.simplified-receipt .receipt-card{gap:20px;padding:clamp(22px,5vw,36px)}
+.simplified-receipt .receipt-summary{gap:10px}
+.simplified-receipt .receipt-title{font-size:16px;font-weight:650;color:var(--text-muted);margin:0}
+.simplified-receipt .receipt-summary .claim-amount{font-size:clamp(34px,8vw,52px);margin:4px 0}
+.simplified-receipt .receipt-status{border:0;border-radius:9px}
+.simplified-receipt .receipt-kv{margin:0;gap:12px 14px}
+.simplified-receipt .receipt-verification-link{display:inline-flex;align-items:center;gap:5px;color:var(--text);text-decoration:underline;text-underline-offset:3px;max-width:100%;overflow-wrap:anywhere}
+.simplified-receipt .receipt-verification-link svg{flex:none}
+.simplified-receipt-tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.simplified-receipt-tools>*{min-width:0;min-height:48px;white-space:normal;display:flex;align-items:center;justify-content:center;gap:8px;text-align:center;box-shadow:none}
+.simplified-receipt-tools svg{flex:none}
+.simplified-receipt .receipt-wallet-link{justify-self:center}
+.simplified-receipt .receipt-print-note{font-size:12px;text-align:center;margin:0}
+@media(max-width:420px){.simplified-receipt-tools{grid-template-columns:1fr}.simplified-receipt .receipt-card{gap:16px}}
+@media print{.simplified-receipt .receipt-verification-link,.simplified-receipt .receipt-wallet-link{display:none!important}}
+/* Wallet valuation is a read-only estimate; actual token units remain visible. */
+.wallet-balance-card .balance-number{overflow-wrap:anywhere}
+.wallet-balance-card .balance-estimate{color:var(--text-muted);font-size:13px;font-weight:500;line-height:1.4;margin:8px 0 0}
+.wallet-asset .wallet-asset-values{flex:0 1 auto;min-width:0;max-width:58%;text-align:right;justify-items:end;gap:4px}
+.wallet-asset .wallet-asset-values strong{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.wallet-asset .wallet-asset-values small{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.wallet-settings .settings-currency{width:min(100%,340px);min-height:44px}

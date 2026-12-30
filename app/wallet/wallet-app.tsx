@@ -1,5 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { useCurrencyValuation } from "./use-currency-valuation";
+import { formatFiat, currencyName } from "../../lib/wallet-valuation.mjs";
 import { useToast } from "../toast";
 import { EmailCodeResend, useEmailCodeCooldown } from "../email-code-resend";
 import { CODE_RESEND_SECONDS, codeRetryDelay } from "../../lib/email-code-policy.mjs";
@@ -69,6 +71,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const allActivity = [...activity, ...accountActivity].sort((a,b)=>String(b.at).localeCompare(String(a.at)));
   const filteredActivity = allActivity.filter(item => activityFilter==="all" || (activityFilter==="waiting" ? item.status==="waiting"||item.status==="expired" : activityFilter==="account" ? ["wallet","security","developer","ready"].includes(item.kind) : activityFilter==="receive" ? ["receive","claim","test-funds"].includes(item.kind) : activityFilter==="send" ? ["send","return","cancel"].includes(item.kind) : item.kind===activityFilter));
   const [balances, setBalances] = useState<any>(null);
+  const { currency, selectCurrency, ready: currencyReady, rateLoading, options: currencies, valuation } = useCurrencyValuation(Boolean(wallet && (tab === "home" || tab === "settings")), balances);
   const [balanceError, setBalanceError] = useState(false);
   const [qr, setQr] = useState("");
   const [incomingClaims,setIncomingClaims]=useState<any[]>([]);
@@ -273,18 +276,11 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       const xlmSpendable = Math.max(0, xlmFunding(account).available - Number(StellarSdk.BASE_FEE)/1e7);
       const otherUsdc = account.balances.some((b: any) => b.asset_code === "USDC" && b.asset_issuer !== issuer && Number(b.balance) > 0);
       if (!current()) return;
-      setBalances({ exists: true, usdc: usdc?.balance || "0", usdcSpendable: Math.max(0,Number(usdc?.balance||0)-Number(usdc?.selling_liabilities||0)), xlm: xlm?.balance || "0", trustline: Boolean(usdc), xlmUsd: null, xlmSpendable, otherUsdc });
-      // Balance is displayed immediately; an optional quote never blocks it.
-      let xlmUsd: number | null = null;
-      if (live && tab === "home" && Number(xlm?.balance)>0) try {
-        const paths: any = await horizon.strictSendPaths(StellarSdk.Asset.native(), "10", [new StellarSdk.Asset("USDC", issuer)]).call();
-        const best = (paths.records || []).reduce((a: any, b: any) => (!a || Number(b.destination_amount) > Number(a.destination_amount) ? b : a), null);
-        if (best) xlmUsd = Number(best.destination_amount) / 10;
-      } catch {}
-      if (current() && xlmUsd !== null) setBalances((prev:any) => prev ? {...prev,xlmUsd}:prev);
+      setBalances({ exists: true, usdc: usdc?.balance || "0", usdcSpendable: Math.max(0,Number(usdc?.balance||0)-Number(usdc?.selling_liabilities||0)), xlm: xlm?.balance || "0", trustline: Boolean(usdc), xlmSpendable, otherUsdc });
+
     } catch (error: any) {
       if (!current()) return;
-      if (error?.response?.status === 404) setBalances({ exists: false, usdc: "0", xlm: "0", trustline: false, xlmUsd: null, xlmSpendable: 0 });
+      if (error?.response?.status === 404) setBalances({ exists: false, usdc: "0", xlm: "0", trustline: false, xlmSpendable: 0 });
       else { setBalances(null); setBalanceError(true); }
     }
   }
@@ -837,9 +833,10 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
         ) : tab === "home" ? (
           <div className="wallet-home">
             <section className="wallet-balance-card">
-              <div className="balance-heading"><span>Balance</span><button type="button" className="icon-action" aria-label={showBalance?"Hide balance":"Show balance"} onClick={()=>{setShowBalance(v=>!v);localStorage.setItem("anyway-hide-balance",showBalance?"yes":"no");}}>{showBalance?<Eye size={20}/>:<EyeSlash size={20}/>}</button></div>
+              <div className="balance-heading"><span>Total balance</span><button type="button" className="icon-action" aria-label={showBalance?"Hide balance":"Show balance"} onClick={()=>{setShowBalance(v=>!v);localStorage.setItem("anyway-hide-balance",showBalance?"yes":"no");}}>{showBalance?<Eye size={20}/>:<EyeSlash size={20}/>}</button></div>
               {!live && <span className="testnet-tag">Test mode · no real value</span>}
-              <h1 className="num balance-number">{!showBalance?"••••••":balances?money(Number(balances.usdc)):balanceError?"Unavailable":<span className="skeleton balance-skeleton" aria-label="Loading balance"/>} <small>USDC</small></h1>
+              <h1 className="num balance-number">{!showBalance?"••••••":balanceError?"Unavailable":!balances||!currencyReady||(valuation.total===null&&rateLoading)?<span className="skeleton balance-skeleton" aria-label="Loading balance"/>:valuation.total===null?"Unavailable":formatFiat(valuation.total,currency)} {currencyReady&&<small>{currency}</small>}</h1>
+              {showBalance && balances && currencyReady && <p className="balance-estimate">{valuation.total!==null?"Estimated value":rateLoading?"Checking exchange rates…":"Exchange rates unavailable. Asset balances are shown below."}</p>}
               {balanceError && <button className="btn-link" onClick={refresh}>Retry balance</button>}
               <div className="wallet-actions">
                 <button type="button" onClick={() => go("send")}><span><ArrowUpRight size={23} weight="bold" /></span>Send</button>
@@ -857,8 +854,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
 
             <section className="wallet-section">
               <div className="wallet-section-head"><h2>Assets</h2></div>
-              <div className="wallet-asset"><AssetIcon asset="USDC" size={36}/><div><b>USDC</b><small>Dollar-linked stablecoin</small></div><strong className="num">{!showBalance?"••••":balances ? `${money(Number(balances.usdc))} USDC` : balanceError ? "Unavailable" : <span className="skeleton balance-row-skeleton" aria-label="Loading USDC"/>}</strong></div>
-              <div className="wallet-asset"><AssetIcon asset="XLM" size={36}/><div><b>XLM</b><small>{showBalance && balances?.xlmUsd ? `Stellar · ≈ $${money(Number(balances.xlm) * balances.xlmUsd)}` : "Stellar"}</small></div><strong className="num">{!showBalance?"••••":balances ? `${money(Number(balances.xlm))} XLM` : balanceError ? "Unavailable" : <span className="skeleton balance-row-skeleton" aria-label="Loading XLM"/>}</strong></div>
+              {(["USDC","XLM"] as const).map(code=><div className="wallet-asset" key={code}><AssetIcon asset={code} size={36}/><div><b>{code}</b><small>{code==="USDC"?"Dollar-linked stablecoin":"Stellar"}</small></div><div className="wallet-asset-values"><strong className="num">{!showBalance?"••••":balances?`${money(Number(code==="USDC"?balances.usdc:balances.xlm))} ${code}`:balanceError?"Unavailable":<span className="skeleton balance-row-skeleton" aria-label={`Loading ${code}`}/>}</strong>{showBalance&&currencyReady&&valuation[code==="USDC"?"usdc":"xlm"]!==null&&<small>{formatFiat(valuation[code==="USDC"?"usdc":"xlm"],currency)}</small>}</div></div>)}
               {live&&<Link href="/blog/cash-out" className="wallet-cashout"><div><b>Cash out</b><small>Learn how to withdraw to a bank account</small></div><CaretRight size={20}/></Link>}
             </section>
 
@@ -991,6 +987,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
               {settingsSection==="advanced"&&<section className="settings-section"><h2>Network</h2><div className="settings-group-body"><div><b>Test mode</b><span>{live ? "Off" : "On · test assets only"}</span><ModeToggle disabled={busy}/></div></div></section>}
               {settingsSection==="general"&&<section className="settings-section"><div className="settings-group-body">
               <div><b>Appearance</b><span>Use your device setting or choose light or dark.</span><ThemeToggle /></div>
+              <div><label htmlFor="wallet-currency"><b>Display currency</b></label><span>Changes balance estimates only, not the currency you send or receive.</span><select id="wallet-currency" className="input settings-currency" value={currency} disabled={!currencyReady} onChange={e=>selectCurrency(e.target.value)}>{currencies.map(code=><option value={code} key={code}>{code} · {currencyName(code)}</option>)}</select></div>
               <div><b>Balance visibility</b><span>{showBalance ? "Your balance is visible." : "Your balance is hidden."}</span><button type="button" className="settings-action" onClick={()=>{setShowBalance(v=>!v);localStorage.setItem("anyway-hide-balance",showBalance?"yes":"no");}}>{showBalance?"Hide balance":"Show balance"}</button></div>
               {wallet && <div><b>Wallet address</b><span>{displayName} · {short(wallet)}</span><button type="button" className="settings-action" onClick={async () => { try { await navigator.clipboard.writeText(wallet); toast("Wallet address copied.", "ok"); } catch { toast("Could not copy the address.", "err"); } }}><Copy size={17}/> Copy</button></div>}
               {wallet && <div><b>{kind === "browser" ? "Signed in" : "Connected wallet"}</b><span>{kind === "browser" ? "Wallet stays on this device." : displayName}</span><button type="button" className="settings-action" onClick={disconnectWallet}>{kind === "browser" ? "Sign out" : "Disconnect"}</button></div>}
