@@ -571,12 +571,14 @@ try {
     const ap=await auth.newPage(); ap.on("pageerror",e=>errors.push(e.message)); ap.setDefaultTimeout(10000);
     try {
       await ap.goto(base+"/wallet");
-      await ap.getByRole("button",{name:"Connect a wallet"}).click();
+      await ap.getByRole("button",{name:"Other ways to sign in"}).click();await ap.getByRole("button",{name:"Connect a wallet"}).click();
       await ap.getByRole("heading",{name:"Connect your wallet"}).waitFor();
-      await ap.getByRole("button",{name:"Back to sign in"}).click();
+      await ap.getByRole("button",{name:"Back to sign-in options"}).click();
       await ap.getByRole("button",{name:"Use backup key"}).click();
-      await ap.getByRole("heading",{name:"Import your wallet"}).waitFor();
-      await ap.getByRole("button",{name:"Back to sign in"}).click();
+      await ap.getByRole("heading",{name:"Restore your wallet"}).waitFor();
+      assert.equal(await ap.getByLabel("Encrypted backup file").count(),0);
+      await ap.getByRole("button",{name:"Back to sign-in options"}).click();
+      await ap.getByRole("button",{name:"Back to sign in",exact:true}).click();
       await ap.getByRole("tab",{name:"Create wallet"}).click();
       assert.equal(await ap.getByLabel("Email address (optional)").count(),0);
       for(const theme of ["dark","light"]){
@@ -645,12 +647,15 @@ try {
       await ap.locator(".wallet-bottom-nav").getByRole("button",{name:"Home",exact:true}).click();
       await ap.getByRole("button",{name:"Set up backup"}).waitFor();
       await ap.getByRole("button",{name:"Set up backup"}).click();
+      await ap.getByRole("dialog",{name:"Email backup"}).waitFor();
       await ap.getByText("Confirm your email",{exact:true}).waitFor();
+      assert.equal(await ap.getByRole("button",{name:"Download encrypted backup",exact:true}).count(),0);
+      assert.equal(await ap.getByRole("button",{name:"View private key",exact:true}).count(),0);
       await ap.getByPlaceholder("you@example.com").fill("recovery@example.test");
       await ap.getByRole("button",{name:"Email me a code",exact:true}).click();
       await ap.getByPlaceholder("6-digit code").fill("135790");
       await ap.getByRole("button",{name:"Confirm",exact:true}).click();
-      await ap.getByText(/Email linked to this wallet|Signed in as/).waitFor();
+      await ap.getByText(/Email confirmed: recovery@example.test/).waitFor();
       await ap.getByRole("button",{name:"Save encrypted backup",exact:true}).click();
       await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
       await ap.getByRole("button",{name:"Approve",exact:true}).click();
@@ -663,7 +668,10 @@ try {
       await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
       await ap.getByRole("button",{name:"Approve",exact:true}).click();
       await ap.getByText(/Saved for recovery@example.test/).waitFor();
-      await ap.getByRole("button",{name:"Download encrypted backup",exact:true}).click();
+      assert.equal(await ap.getByLabel("Recovery email address").count(),0);
+      assert.equal(await ap.getByRole("button",{name:"Download encrypted backup",exact:true}).count(),0);
+      await ap.getByRole("button",{name:"Manage backup",exact:true}).click();
+      await ap.getByRole("dialog",{name:"Wallet backup"}).getByRole("button",{name:"Download encrypted backup",exact:true}).click();
       await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
       await ap.getByRole("button",{name:"Approve",exact:true}).click();
       const fileDialog=ap.getByRole("dialog",{name:"Save your recovery code"});
@@ -681,7 +689,7 @@ try {
         await offline.addInitScript(()=>Object.defineProperty(window,"PublicKeyCredential",{value:undefined,configurable:true}));
         await offline.route("**/*",routeFixture);
         const op=await offline.newPage();op.setDefaultTimeout(15000);
-        await op.goto(base+"/wallet");await op.getByRole("button",{name:"Use backup key"}).click();
+        await op.goto(base+"/wallet");await op.getByRole("button",{name:"Other ways to sign in"}).click();await op.getByRole("button",{name:"Use backup key"}).click();await op.getByRole("button",{name:"Encrypted backup file"}).click();
         await op.getByLabel("Encrypted backup file").setInputFiles(backupPath);
         await op.getByRole("button",{name:"Import wallet"}).click();
         const restoreDialog=op.getByRole("dialog",{name:"Restore wallet"});
@@ -696,9 +704,9 @@ try {
         await restore.addInitScript(()=>Object.defineProperty(window,"PublicKeyCredential",{value:undefined,configurable:true}));
         await restore.route("**/*",routeFixture);await restore.route("**/api/wallet-link",backupFixture);
         const rp=await restore.newPage();rp.on("pageerror",e=>errors.push(e.message));rp.setDefaultTimeout(15000);
-        await rp.goto(base+"/wallet");await rp.getByPlaceholder("you@example.com").fill("recovery@example.test");
+        await rp.goto(base+"/wallet");await rp.getByRole("button",{name:"Sign in with email",exact:true}).click();await rp.getByPlaceholder("you@example.com").fill("recovery@example.test");
         await rp.getByRole("button",{name:"Email me a code",exact:true}).click();
-        await rp.getByPlaceholder("6-digit code").fill("135790");await rp.getByRole("button",{name:"Sign in",exact:true}).click();
+        await rp.getByPlaceholder("6-digit code").fill("135790");assert.equal(await rp.getByPlaceholder("you@example.com").count(),0);await rp.getByRole("button",{name:"Sign in",exact:true}).click();
         const rd=rp.getByRole("dialog",{name:"Restore wallet"});await rd.locator("input").fill(recoveryCode);
         await rd.getByRole("button",{name:"Restore wallet",exact:true}).click();
         await rp.getByLabel("Wallet PIN",{exact:true}).fill("246810");
