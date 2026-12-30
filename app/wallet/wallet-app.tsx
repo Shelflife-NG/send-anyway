@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useToast } from "../toast";
+import { EmailCodeResend, useEmailCodeCooldown } from "../email-code-resend";
+import { CODE_RESEND_SECONDS, codeRetryDelay } from "../../lib/email-code-policy.mjs";
 import { FlowStatus, type FlowStage } from "../feedback";
 import { plainSendError, assertRecordingReady, journalTransfer, recoverTransfer, loadPendingTransfer } from "../send-record";
 import { ThemeToggle } from "../theme";
@@ -113,6 +115,9 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const [signinEmail, setSigninEmail] = useState("");
   const [signinCode, setSigninCode] = useState("");
   const [signinState, setSigninState] = useState("idle");
+  const signinCooldown = useEmailCodeCooldown();
+  const signinHasCode = ["sent", "verifying", "resending"].includes(signinState);
+  const signinWorking = ["sending", "resending", "verifying"].includes(signinState);
   const [signinNote, setSigninNote] = useState("");
   const [linkedEmail, setLinkedEmail] = useState("");
   const [backupDone, setBackupDone] = useState(false);
@@ -570,28 +575,48 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
     setBusy(false);
   }
 
+  function changeSigninEmail(value: string) {
+    if (signinWorking) return;
+    if (value.trim().toLowerCase() !== signinEmail.trim().toLowerCase()) {
+      setSigninState("idle"); setSigninCode(""); setSigninNote("");
+    }
+    setSigninEmail(value);
+  }
   async function sendSigninCode() {
     const email = signinEmail.trim().toLowerCase();
     if (!email.includes("@")) { setSigninNote("Enter a valid email address."); return; }
-    setSigninState("sending"); setSigninNote("");
-    const res = await fetch("/api/wallet-link", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "code-send", email, publicKey: kind === "browser" && saved?.publicKey === wallet ? wallet : "" }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) { setSigninState("idle"); setSigninNote(data.error || "Code could not send."); return; }
-    setSigninState("sent");
-    setSigninNote(data.note || `Code sent to ${email}. It expires in 10 minutes.`);
+    if (signinWorking || !signinCooldown.begin()) return;
+    const hadCode = signinHasCode;
+    setSigninState(hadCode ? "resending" : "sending"); setSigninNote("");
+    let delay = CODE_RESEND_SECONDS;
+    try {
+      const res = await fetch("/api/wallet-link", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "code-send", email, publicKey: kind === "browser" && saved?.publicKey === wallet ? wallet : "" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      delay = codeRetryDelay(res.headers.get("Retry-After"));
+      if (!res.ok) { setSigninState(hadCode ? "sent" : "idle"); setSigninNote(data.error || "Code could not send."); return; }
+      setSigninCode(""); setSigninState("sent");
+      setSigninNote(data.note || `Code sent to ${email}. It expires in 10 minutes.`);
+    } catch {
+      setSigninState(hadCode ? "sent" : "idle");
+      setSigninNote("Could not reach the verification service. Try again.");
+    } finally { signinCooldown.finish(delay); }
   }
 
   async function verifySigninCode() {
+    if (signinState !== "sent" || signinCode.trim().length !== 6) return;
     const email = signinEmail.trim().toLowerCase();
     setSigninState("verifying");
     let profile:any;try{profile=JSON.parse(localStorage.getItem("anyway-pending-profile")||"null");}catch{}
-    const res = await fetch("/api/wallet-link", {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "code-verify", email, code: signinCode, profile }),
-    });
+    let res: Response;
+    try {
+      res = await fetch("/api/wallet-link", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "code-verify", email, code: signinCode, profile }),
+      });
+    } catch { setSigninState("sent"); setSigninNote("Could not verify the code. Try again."); return; }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) { setSigninState("sent"); setSigninNote(data.error || "Code not right."); return; }
     setSigninState("verified"); setSigninCode("");
@@ -698,17 +723,19 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const emailSigninCard = (
                 <div className="auth-card">
                   {!saved?.publicKey && <span className="auth-card-label">Email address</span>}
-                  <input className="input" type="email" value={signinEmail} onChange={(e) => setSigninEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
+                  <input className="input" type="email" value={signinEmail} onChange={(e) => changeSigninEmail(e.target.value)} disabled={signinWorking} placeholder="you@example.com" autoComplete="email" />
                   <small>We email you a code. Use your saved recovery code (or old backup PIN) to restore your wallet.</small>
-                  {signinState === "sent" || signinState === "verifying" ? (
-                    <div className="row">
-                      <input className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
-                      <button type="button" className="btn" onClick={verifySigninCode} disabled={signinState === "verifying" || signinCode.trim().length < 6}>{signinState === "verifying" ? "Checking..." : "Sign in"}</button>
+                  {signinHasCode ? (
+                    <><div className="row">
+                      <input aria-label="Email verification code" className="input" disabled={signinWorking} value={signinCode} onChange={(e) => setSigninCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
+                      <button type="button" className="btn" onClick={verifySigninCode} disabled={signinWorking || signinCode.trim().length < 6}>{signinState === "verifying" ? "Checking..." : "Sign in"}</button>
                     </div>
+                    <EmailCodeResend seconds={signinCooldown.seconds} disabled={signinState === "verifying"} sending={signinState === "resending"} onClick={sendSigninCode}/>
+                    </>
                   ) : (
-                    <button type="button" className="btn wallet-big-btn" onClick={sendSigninCode} disabled={signinState === "sending" || !signinEmail.includes("@")}>{signinState === "sending" ? "Sending code..." : "Email me a code"}</button>
+                    <button type="button" className="btn wallet-big-btn" onClick={sendSigninCode} disabled={signinWorking || signinCooldown.seconds > 0 || !signinEmail.includes("@")}>{signinState === "sending" ? "Sending code..." : signinCooldown.seconds > 0 ? `Try again in ${signinCooldown.seconds}s` : "Email me a code"}</button>
                   )}
-                  {signinNote && <p className="muted small">{signinNote}</p>}
+                  {signinNote && <p className="muted small" role="status">{signinNote}</p>}
                 </div>
   );
 
@@ -975,17 +1002,19 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
               <div className="private-key-box">
                 <b>Confirm your email</b>
                 <span>{linkedEmail || saved?.email ? `Email: ${linkedEmail || saved.email}` : "Required for recovery on a new device."}</span>
-                <input aria-label="Recovery email address" className="input" type="email" value={signinEmail} onChange={(e) => setSigninEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" />
-                {signinState !== "sent" && signinState !== "verifying" && (
-                  <button type="button" className="btn-ghost reveal-btn" onClick={sendSigninCode} disabled={busy || signinState === "sending" || !signinEmail.includes("@")}>{signinState === "sending" ? "Sending code..." : linkedEmail ? "Confirm email again" : "Email me a code"}</button>
+                <input aria-label="Recovery email address" className="input" type="email" value={signinEmail} onChange={(e) => changeSigninEmail(e.target.value)} disabled={signinWorking} placeholder="you@example.com" autoComplete="email" />
+                {!signinHasCode && (
+                  <button type="button" className="btn-ghost reveal-btn" onClick={sendSigninCode} disabled={busy || signinWorking || signinCooldown.seconds > 0 || !signinEmail.includes("@")}>{signinState === "sending" ? "Sending code..." : signinCooldown.seconds > 0 ? `Try again in ${signinCooldown.seconds}s` : linkedEmail ? "Confirm email again" : "Email me a code"}</button>
                 )}
-                {(signinState === "sent" || signinState === "verifying") && (
-                  <div className="row">
-                    <input aria-label="Email verification code" className="input" value={signinCode} onChange={(e) => setSigninCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
-                    <button type="button" className="btn" onClick={verifySigninCode} disabled={signinState === "verifying" || signinCode.trim().length < 6}>Confirm</button>
+                {signinHasCode && (
+                  <><div className="row">
+                    <input aria-label="Email verification code" className="input" disabled={signinWorking} value={signinCode} onChange={(e) => setSigninCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="6-digit code" inputMode="numeric" autoComplete="one-time-code" />
+                    <button type="button" className="btn" onClick={verifySigninCode} disabled={signinWorking || signinCode.trim().length < 6}>Confirm</button>
                   </div>
+                  <EmailCodeResend seconds={signinCooldown.seconds} disabled={busy || signinState === "verifying"} sending={signinState === "resending"} onClick={sendSigninCode}/>
+                  </>
                 )}
-                {signinNote && <span>{signinNote}</span>}
+                {signinNote && <span role="status">{signinNote}</span>}
               </div>
               {wallet && kind === "browser" && saved?.publicKey === wallet && (
                 <div className="private-key-box">
