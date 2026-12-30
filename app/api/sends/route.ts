@@ -10,6 +10,7 @@ import { rateLimited, clientKey } from "@/lib/rate-limit";
 import { recordActivity } from "@/lib/activity";
 import { pageLimit,decodeCursor } from "@/lib/paging.mjs";
 import * as StellarSdk from "@stellar/stellar-sdk";
+import { validDirectAddress, baseAddress } from "@/lib/stellar-recipient.mjs";
 import { validTransferAmount } from "@/lib/transfer-rules.mjs";
 import { baseUrl } from "@/lib/site-url";
 
@@ -55,7 +56,7 @@ export async function POST(req: NextRequest) {
   }
   if (!/^[A-Za-z0-9_-]{6,40}$/.test(String(record.id))
     || !/^G[A-Z2-7]{55}$/.test(String(record.sender))
-    || !/^G[A-Z2-7]{55}$/.test(String(record.destination || ""))
+    || !(record.route==="direct"?validDirectAddress(record.destination):StellarSdk.StrKey.isValidEd25519PublicKey(String(record.destination||"")))
     || !validTransferAmount(record.amount)
     || !["USDC","XLM"].includes(record.asset)
     || !/^[a-f0-9]{64}$/i.test(String(record.createTx))
@@ -153,9 +154,9 @@ export async function POST(req: NextRequest) {
     status: record.status, network: record.network,
     txHash: record.createTx, sendId: record.id,
   });
-  if (record.status === "landed" && /^G[A-Z2-7]{55}$/.test(String(record.destination))) {
+  if (record.status === "landed" && validDirectAddress(record.destination) && baseAddress(record.destination)!==record.sender) {
     await recordActivity({
-      wallet: record.destination, kind: "receive", title: "Received",
+      wallet: baseAddress(record.destination), kind: "receive", title: "Received",
       detail: "Money landed in this wallet",
       amount: String(record.amount), asset: String(record.asset),
       status: "landed", network: record.network,

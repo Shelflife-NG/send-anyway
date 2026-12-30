@@ -88,7 +88,7 @@ function SendInner() {
     const receiver = params.get("receiver") || "";
     const nextAsset = params.get("asset");
     const requestAmount=params.get("amount")||"";if(validTransferAmount(requestAmount))setAmount(requestAmount);
-    if (/^G[A-Z2-7]{55}$/.test(receiver)) setContact(receiver);
+    if (/^G[A-Z2-7]{55}$|^M[A-Z2-7]{68}$/.test(receiver)) setContact(receiver);
     if (nextAsset === "USDC" || nextAsset === "XLM") setAsset(nextAsset);
   }, [params]);
 
@@ -269,7 +269,7 @@ function SendInner() {
                   <label htmlFor="standalone-recipient">Recipient</label>
                   <input id="standalone-recipient" className="input" value={contact} disabled={Boolean(busy || review)} onChange={(e) => { setContact(e.target.value); setCheck(null); }} placeholder="Email or wallet address" />
 <RecipientPicker onRequest={r=>{setContact(r.receiver);setConfirmContact("");setMemoType("none");setMemo("");if(r.asset)setAsset(r.asset);if(r.amount)setAmount(r.amount);setCheck(null);}} wallet={wallet} network={live?"mainnet":"testnet"} disabled={Boolean(busy || review)} onSelect={value=>{setContact(value);setConfirmContact("");setCheck(null);}}/>
-{!contact.includes("@")&&contact.trim()&&<PaymentMemo type={memoType} value={memo} setType={setMemoType} setValue={setMemo} disabled={Boolean(busy||review)}/>}
+{contact.trim().startsWith("G")&&<PaymentMemo type={memoType} value={memo} setType={setMemoType} setValue={setMemo} disabled={Boolean(busy||review)}/>}
 
                   {contact.includes("@") && (
                     <>

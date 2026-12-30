@@ -7,6 +7,7 @@ import { encryptSecret, decryptSecret, hashValue, safeEqual } from "./vault";
 import { walletSigned } from "./sponsor-policy";
 import * as Stellar from "@stellar/stellar-sdk";
 import { testAssetIssuer,horizonFor } from "./stellar";
+import { validDirectAddress } from "./stellar-recipient.mjs";
 import { matchesPaymentMemo } from "./payment-memo.mjs";
 import { validTransferAmount } from "./transfer-rules.mjs";
 
@@ -20,7 +21,7 @@ export async function prepareJournal(body:any){
   if(body.payload?.escrowSecret)throw Error("New email transfers require a server escrow reservation.");
   const r=input&&Object.fromEntries(["id","amount","asset","issuer","destination","contact","note","memoType","memo","route","status","createdAt","expiresAt","network","sender"].map(k=>[k,input[k]]));
   const capability=String(body.capability||"");
-  if(!r||!/^[a-zA-Z0-9_-]{6,40}$/.test(r.id)||!/^[A-Za-z0-9_-]{43}$/.test(capability)||!["testnet","mainnet"].includes(r.network)||!["USDC","XLM"].includes(r.asset)||!validTransferAmount(r.amount)||!Number.isFinite(Date.parse(r.createdAt))||!Number.isFinite(Date.parse(r.expiresAt))||!Stellar.StrKey.isValidEd25519PublicKey(r.destination)||!Stellar.StrKey.isValidEd25519PublicKey(r.sender)||String(r.note||"").length>300||String(r.contact||"").length>160)throw Error("Invalid transfer intent.");
+  if(!r||!/^[a-zA-Z0-9_-]{6,40}$/.test(r.id)||!/^[A-Za-z0-9_-]{43}$/.test(capability)||!["testnet","mainnet"].includes(r.network)||!["USDC","XLM"].includes(r.asset)||!validTransferAmount(r.amount)||!Number.isFinite(Date.parse(r.createdAt))||!Number.isFinite(Date.parse(r.expiresAt))||!(r.route==="direct"?validDirectAddress(r.destination):Stellar.StrKey.isValidEd25519PublicKey(r.destination))||!Stellar.StrKey.isValidEd25519PublicKey(r.sender)||String(r.note||"").length>300||String(r.contact||"").length>160)throw Error("Invalid transfer intent.");
   const tx=Stellar.TransactionBuilder.fromXDR(String(body.signedXdr||""),r.network==="mainnet"?Stellar.Networks.PUBLIC:Stellar.Networks.TESTNET) as Stellar.Transaction;
   if(tx.source!==r.sender||!walletSigned(tx,r.sender)||!tx.timeBounds?.maxTime||Number(tx.timeBounds.maxTime)*1000<Date.now()||Number(tx.timeBounds.maxTime)*1000>Date.now()+960000)throw Error("Invalid signed transfer.");
   const issuer=r.asset==="XLM"?"native":r.network==="mainnet"?"GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN":testAssetIssuer();
@@ -31,7 +32,7 @@ export async function prepareJournal(body:any){
   const activation=op?.type==="createAccount" && r.route==="direct" && r.asset==="XLM";
   if(!op||op.source&&op.source!==r.sender||Number(activation?op.startingBalance:op.amount)!==Number(r.amount)||(!activation&&(op.asset?.getCode()!==r.asset||(!op.asset.isNative()&&op.asset.getIssuer()!==issuer))))throw Error("Signed transfer does not match details.");
   if(r.route==="direct"){
-    if(!matchesPaymentMemo(tx.memo,r.memoType,r.memo)||escrowTicket||claimToken||covered||(!activation&&op.type!=="payment")||op.destination!==r.destination||r.status!=="landed"||r.contact!==r.destination)throw Error("Invalid direct transfer.");
+    if(r.destination.startsWith("M")&&(activation||tx.memo.type!=="none")||!matchesPaymentMemo(tx.memo,r.memoType,r.memo)||escrowTicket||claimToken||covered||(!activation&&op.type!=="payment")||op.destination!==r.destination||r.status!=="landed"||r.contact!==r.destination)throw Error("Invalid direct transfer.");
   }else if(r.route==="claimable"){
     const expiry=Date.parse(r.expiresAt);if(!Number.isFinite(expiry)||expiry<=Date.now()||expiry>Date.now()+31*86400000||r.status!=="waiting"||op.type!=="createClaimableBalance"||op.claimants?.length!==2)throw Error("Invalid claimable transfer.");
     const before=Stellar.Claimant.predicateBeforeAbsoluteTime(String(Math.floor(expiry/1000)));

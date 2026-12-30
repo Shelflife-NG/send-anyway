@@ -1,3 +1,4 @@
+import { validDirectAddress, baseAddress } from "../lib/stellar-recipient.mjs";
 import { paymentMemo } from "../lib/payment-memo.mjs";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { CIRCLE_USDC_ISSUER, type Mode } from "./wallet";
@@ -16,7 +17,7 @@ export async function prepareTransfer(input: TransferInput) {
   const contact = input.contact.trim();
   const amount = input.amount.trim();
   if (!wallet || !validTransferAmount(amount)) throw new Error("Enter a positive amount with up to 7 decimal places.");
-  if (!validRecipient(contact, input.confirmation) || (!contact.includes("@") && !StellarSdk.StrKey.isValidEd25519PublicKey(contact))) throw new Error("Enter a valid wallet address or confirm the recipient email.");
+  if (!validRecipient(contact, input.confirmation) || (!contact.includes("@") && !validDirectAddress(contact))) throw new Error("Enter a valid wallet address or confirm the recipient email.");
   if (!expiryMinutesAllowed(expiry)) throw new Error("Choose a supported claim window.");
   const live = mode === "live";
   const passphrase = live ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
@@ -26,6 +27,8 @@ export async function prepareTransfer(input: TransferInput) {
   const assetObj = asset === "XLM" ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", issuer);
   const isAddress = !contact.includes("@");
   const memo=paymentMemo(isAddress?input.memoType:"none",input.memo);
+  const muxed=isAddress&&contact.startsWith("M");
+  if(muxed&&memo.type!=="none")throw Error("A muxed address already contains a recipient ID. Do not add a memo.");
   const id = crypto.randomUUID().replace(/-/g,"").slice(0,24);
   const expiresAt = new Date(Date.now() + Number(expiry) * 60000);
   let escrowTicket: string | undefined;
@@ -43,18 +46,18 @@ export async function prepareTransfer(input: TransferInput) {
   let activatesAccount = false;
   if (isAddress) {
     let account: any;
-    try { account = await horizon.loadAccount(destination); }
+    try { account = await horizon.loadAccount(baseAddress(destination)); }
     catch (error: any) {
       if (error?.response?.status !== 404) throw new Error("Could not check the recipient wallet. Try again.");
-      if (asset !== "XLM") throw new Error("This address is not active on this network. Ask the recipient to activate their Stellar account first. No money was sent.");
+      if (muxed || asset !== "XLM") throw new Error("This address is not active on this network. Ask the recipient to activate their Stellar account first. No money was sent.");
       const latest = await horizon.ledgers().order("desc").limit(1).call();
       const minimum = Number(latest.records[0]?.base_reserve_in_stroops) * 2 / 1e7;
       if (!Number.isFinite(minimum) || minimum <= 0) throw new Error("Could not check the minimum activation balance. Try again.");
       if (Number(amount) < minimum) throw new Error(`A new Stellar account needs at least ${minimum} XLM to activate. No money was sent.`);
       activatesAccount = true;
     }
-    if (memo.type==="none" && account && (account.data_attr?.["config.memo_required"] === "MQ==" || account.data?.["config.memo_required"] === "MQ==")) throw new Error("This recipient requires a memo. Enter the memo provided by their exchange.");
-    if (asset !== "XLM" && destination !== issuer) {
+    if (!muxed && memo.type==="none" && account && (account.data_attr?.["config.memo_required"] === "MQ==" || account.data?.["config.memo_required"] === "MQ==")) throw new Error("This recipient requires a memo. Enter the memo provided by their exchange.");
+    if (asset !== "XLM" && baseAddress(destination) !== issuer) {
       const trust = account.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
       if (!trust || trust.is_authorized === false) throw new Error("This wallet cannot receive USDC yet. Ask the recipient to enable USDC in Receive. No money was sent.");
       if (trust.limit && Number(trust.limit) - Number(trust.balance) - Number(trust.buying_liabilities || 0) < Number(amount)) throw new Error("This wallet cannot receive that much USDC. Ask the recipient to increase their receiving limit. No money was sent.");

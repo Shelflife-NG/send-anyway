@@ -80,14 +80,21 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const { rates, currency, selectCurrency, ready: currencyReady, rateLoading, options: currencies, valuation } = useCurrencyValuation(Boolean(wallet && (tab === "home" || tab === "settings" || tab === "send" || tab === "swap")), balances);
   const [balanceError, setBalanceError] = useState(false);
   const [qr, setQr] = useState("");
-  const [incomingClaims,setIncomingClaims]=useState<any[]>([]);
+  const [incomingData,setIncomingData]=useState<{scope:string;claims:any[]}>({scope:"",claims:[]});
+  const incomingScope=wallet+":"+(live?"mainnet":"testnet");
+  const incomingClaims=incomingData.scope===incomingScope?incomingData.claims:[];
   const [incomingError,setIncomingError]=useState(false);
   useEffect(()=>{
-    let active=true;setIncomingClaims([]);setIncomingError(false);
-    if(modeReady&&wallet&&(tab==="home"||tab==="receive")){
-      fetch("/api/address-claims?wallet="+encodeURIComponent(wallet)+"&network="+(live?"mainnet":"testnet"),{cache:"no-store"}).then(r=>{if(!r.ok)throw Error();return r.json();}).then(d=>{if(active)setIncomingClaims(d.claims||[]);}).catch(()=>{if(active)setIncomingError(true);});
+    let active=true,inFlight=false;setIncomingError(false);
+    if(!modeReady||!wallet)return;
+    async function refreshIncoming(){
+      if(inFlight||document.visibilityState==="hidden")return;inFlight=true;
+      try{const r=await fetch("/api/address-claims?wallet="+encodeURIComponent(wallet)+"&network="+(live?"mainnet":"testnet"),{cache:"no-store",signal:AbortSignal.timeout(10000)});if(!r.ok)throw Error();const d=await r.json();if(active){setIncomingData({scope:incomingScope,claims:d.claims||[]});setIncomingError(false);}}
+      catch{if(active)setIncomingError(true);}finally{inFlight=false;}
     }
-    return()=>{active=false;};
+    void refreshIncoming();const timer=setInterval(refreshIncoming,60000);
+    document.addEventListener("visibilitychange",refreshIncoming);window.addEventListener("focus",refreshIncoming);
+    return()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",refreshIncoming);window.removeEventListener("focus",refreshIncoming);};
   },[wallet,live,tab,modeReady]);
   async function openIncomingClaim(claim:any){
     if(busy||!wallet)return;
@@ -751,7 +758,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       {wallet && <aside className="wallet-side">
         <Link href="/" className="wallet-brand"><LogoMark /><span>Anyway Wallet</span></Link>
         <nav aria-label="Wallet">
-          {tabs.map((item) => { const Icon = item.icon; return <button key={item.id} type="button" aria-current={tab === item.id ? "page" : undefined} className={tab === item.id ? "on" : ""} onClick={() => goWalletTab(item.id)} aria-description={item.id === "activity" && hasWaitingTransfers ? "Unclaimed transfers" : undefined}><span className="wallet-nav-icon"><Icon size={21} weight="duotone" />{item.id === "activity" && hasWaitingTransfers && <i className="wallet-nav-pending-dot" aria-hidden="true"/>}</span><span>{item.name}</span></button>; })}
+          {tabs.map((item) => { const Icon = item.icon; return <button key={item.id} type="button" aria-current={tab === item.id ? "page" : undefined} className={tab === item.id ? "on" : ""} onClick={() => goWalletTab(item.id)} aria-description={item.id === "activity" && hasWaitingTransfers ? "Unclaimed transfers" : item.id==="receive"&&incomingClaims.length?"Payments waiting to be claimed":undefined}><span className="wallet-nav-icon"><Icon size={21} weight="duotone" />{((item.id === "activity" && hasWaitingTransfers)||(item.id==="receive"&&incomingClaims.length>0)) && <i className="wallet-nav-pending-dot" aria-hidden="true"/>}</span><span>{item.name}</span></button>; })}
         </nav>
         <div className="wallet-side-foot">
           <Link href="/developers" onClick={() => rememberEntry("developer")}><Code size={19} weight="duotone" /><span>Developers</span></Link>
@@ -858,7 +865,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
 
             {balances && !balances.trustline && <section className="wallet-backup-prompt wallet-receive-prompt"><AssetIcon asset="USDC" size={32}/><div><h2>Set up USDC</h2><p>{balances.exists?"Enable USDC to receive dollars directly.":"Activate your wallet to receive USDC and XLM."}</p></div><button className="btn" disabled={busy} onClick={()=>go("receive")}>Set up</button></section>}
             {pendingRecord&&<section className="wallet-backup-prompt"><ClockCounterClockwise size={25}/><div><h2>Transfer pending confirmation</h2><p>Check its status without sending again.</p></div><button className="btn-ghost" onClick={()=>go("send")}>View transfer</button></section>}
-            {incomingClaims.length>0&&<button type="button" className="wallet-waiting" onClick={()=>go("receive")}><span><ArrowDownLeft size={21}/></span><b>{incomingClaims.length===1?"A payment is waiting for you":incomingClaims.length+" payments waiting for you"}</b><CaretRight size={18}/></button>}
+            
             {kind==="browser"&&saved?.publicKey===wallet&&(backupStatus?.hasBackup!==true||backupStatus?.version!==2)&&<section className="wallet-backup-prompt"><ShieldCheck size={27} weight="duotone"/><div><h2>{backupStatus?.version===1?"Upgrade your wallet backup":"Back up your wallet"}</h2><p>Set up recovery so you can open your wallet on another device.</p></div><button className="btn" disabled={busy} onClick={()=>{setSettingsSection("security");go("settings");}}>Set up backup</button></section>}
 
             <section className="wallet-section">
@@ -896,7 +903,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             <label htmlFor="send-recipient">Recipient</label>
             <input id="send-recipient" className="input" value={contact} disabled={busy} onChange={(e) => setContact(e.target.value)} placeholder="Email or wallet address" autoComplete="off" />
 <RecipientPicker onRequest={r=>{setContact(r.receiver);setConfirmContact("");setMemoType("none");setMemo("");if(r.asset)setAsset(r.asset);if(r.amount)setAmount(r.amount);}} wallet={wallet} network={live?"mainnet":"testnet"} disabled={Boolean(busy || review)} onSelect={value=>{setContact(value);setConfirmContact("");}}/>
-{!contact.includes("@")&&contact.trim()&&<PaymentMemo type={memoType} value={memo} setType={setMemoType} setValue={setMemo} disabled={Boolean(busy||review)}/>}
+{contact.trim().startsWith("G")&&<PaymentMemo type={memoType} value={memo} setType={setMemoType} setValue={setMemo} disabled={Boolean(busy||review)}/>}
 
             {contact.includes("@") && <>
               <label htmlFor="send-confirm">Confirm recipient email</label>
@@ -1078,7 +1085,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
 
       {kind==="browser" && saved?.publicKey===wallet && backupReminder && !busy && !(backupStatus?.hasBackup && backupStatus?.version===2) && <div ref={backupReminderRef as React.RefObject<HTMLDivElement>} className="approval-scrim" role="dialog" aria-modal="true" aria-label="Back up your wallet" tabIndex={-1}><section className="approval-sheet"><h2>Back up your wallet</h2><p>Confirm your email and save your encrypted backup so you can recover your wallet if you lose this device.</p><div className="row"><button className="btn-ghost" onClick={()=>setBackupReminder(false)}>Not now</button><button className="btn" onClick={()=>{setBackupReminder(false);setSettingsSection("security");go("settings");}}>Set up backup</button></div></section></div>}
       {wallet && <nav className="wallet-bottom-nav" aria-label="Wallet">
-        {["home","activity","send","receive","settings"].map(id=>{const item=tabs.find(t=>t.id===id)!;const Icon=item.icon;return <button key={id} type="button" aria-current={tab===id?"page":undefined} className={tab===id?"on":""} onClick={()=>goWalletTab(id)} aria-description={id==="activity"&&hasWaitingTransfers?"Unclaimed transfers":undefined}><span className="wallet-nav-icon"><Icon size={22} weight={tab===id?"fill":"duotone"}/>{id==="activity"&&hasWaitingTransfers&&<i className="wallet-nav-pending-dot" aria-hidden="true"/>}</span><span>{item.name}</span></button>;})}
+        {["home","activity","send","receive","settings"].map(id=>{const item=tabs.find(t=>t.id===id)!;const Icon=item.icon;return <button key={id} type="button" aria-current={tab===id?"page":undefined} className={tab===id?"on":""} onClick={()=>goWalletTab(id)} aria-description={id==="activity"&&hasWaitingTransfers?"Unclaimed transfers":id==="receive"&&incomingClaims.length?"Payments waiting to be claimed":undefined}><span className="wallet-nav-icon"><Icon size={22} weight={tab===id?"fill":"duotone"}/>{((id==="activity"&&hasWaitingTransfers)||(id==="receive"&&incomingClaims.length>0))&&<i className="wallet-nav-pending-dot" aria-hidden="true"/>}</span><span>{item.name}</span></button>;})}
       </nav>}
     </div>
   );

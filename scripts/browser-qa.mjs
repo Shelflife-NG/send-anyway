@@ -306,6 +306,14 @@ try {
     assert.equal(await page.getByRole("button",{name:"Set PIN",exact:true}).count(),0);
     assert.equal(await page.getByRole("button",{name:"Set up backup",exact:true}).count(),0);
   });
+  await check("muxed wallet address and memo review preserve routing",async()=>{
+    const muxed=new Stellar.MuxedAccount(new Stellar.Account(dest,"0"),"123").accountId();
+    await open("/wallet/send");await page.locator("#send-amount").fill("1");await page.locator("#send-recipient").fill(muxed);
+    await page.getByRole("button",{name:"Review transfer"}).click();await page.getByText("Direct to wallet",{exact:true}).waitFor();assert(await page.getByText(muxed,{exact:true}).isVisible());
+    await page.getByRole("button",{name:"Edit",exact:true}).click();await page.locator("#send-recipient").fill(dest);
+    await page.getByText("Memo (optional)",{exact:true}).click();await page.getByLabel("Memo type").selectOption("id");await page.getByLabel("Transaction memo").fill("12345");
+    await page.getByRole("button",{name:"Review transfer"}).click();await page.getByText("12345",{exact:true}).waitFor();
+  });
   await check("unready address blocked before approval; no claim or broadcast",async()=>{
     const count=broadcasts;
     await open("/wallet/send");

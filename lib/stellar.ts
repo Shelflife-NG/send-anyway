@@ -1,3 +1,4 @@
+import { operationRecipient } from "./stellar-recipient.mjs";
 import { managedEscrowAddress } from "./managed-email";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import fs from "fs";
@@ -463,7 +464,7 @@ export async function verifyCreateTx(send: any) {
     const matches=(ops.records||[]).map((op:any,index:number)=>({op,index})).filter(({op}:any)=>{
       if(op.source_account!==send.sender || amountKey(op.type==="create_account"?op.starting_balance:op.amount)!==amountKey(send.amount))return false;
       if(send.route==="direct"&&op.type==="create_account")return send.asset==="XLM"&&op.funder===send.sender&&op.account===send.destination;
-      if(send.route==="direct")return op.type==="payment" && op.from===send.sender && op.to===send.destination && (send.asset==="XLM"?op.asset_type==="native":op.asset_code==="USDC"&&op.asset_issuer===expectedIssuer);
+      if(send.route==="direct")return op.type==="payment" && op.from===send.sender && operationRecipient(op)===send.destination && (send.asset==="XLM"?op.asset_type==="native":op.asset_code==="USDC"&&op.asset_issuer===expectedIssuer);
       if(op.type!=="create_claimable_balance"||op.asset!==(send.asset==="XLM"?"native":"USDC:"+expectedIssuer))return false;
       const claimants=op.claimants||[];
       return claimants.length===2 && claimants.some((c:any)=>c.destination===send.destination&&beforeMatches(c.predicate,send.expiresAt)) && claimants.some((c:any)=>c.destination===send.sender&&beforeMatches(c.predicate?.not,send.expiresAt));
