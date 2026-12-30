@@ -1310,3 +1310,8 @@ html[data-theme="dark"] .claim-top .testnet-tag{background:#3a3000;color:#ffd95e
   .receipt-wrap .logo-dark,.receipt-tools,.receipt-card .copy-btn,.receipt-hash-short{display:none!important}
   .receipt-hash-print{display:inline;overflow-wrap:anywhere}
 }
+
+/* Pending transfers: a compact dot on the Activity icon, in both navigation layouts. */
+.wallet-nav-icon{position:relative;display:inline-grid;place-items:center;flex:none}
+.wallet-nav-pending-dot{position:absolute;top:-3px;right:-4px;width:9px;height:9px;border-radius:50%;background:#a76100;box-shadow:0 0 0 2px var(--surface);pointer-events:none}
+html[data-theme="dark"] .wallet-nav-pending-dot{background:var(--brand);box-shadow:0 0 0 2px var(--surface)}
