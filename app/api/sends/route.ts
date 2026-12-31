@@ -1,3 +1,4 @@
+import { guardRequest } from "@/lib/rate-limit";
 import { NextRequest, NextResponse } from "next/server";
 import { testAssetIssuer, readSendPage } from "@/lib/stellar";
 import { emailConfigured } from "@/lib/email";
@@ -11,6 +12,7 @@ import { recordTransfer } from "@/lib/record-transfer";
 // log. No proof: only the named sender's sends, receiver details masked,
 // or nothing but the test issuer the wallet screens need.
 export async function GET(req: NextRequest) {
+  const blocked=await guardRequest(req,"sends-read",120);if(blocked)return blocked;
   const query=req.nextUrl.searchParams;
   const network=query.get("network");
   if(network && !["testnet","mainnet"].includes(network)) return NextResponse.json({error:"Invalid network"},{status:400});

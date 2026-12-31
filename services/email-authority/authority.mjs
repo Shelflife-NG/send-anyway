@@ -1,5 +1,6 @@
 // Shared core for Node or Workers. All durable state is in the independent database.
 import {authorityNetwork} from "./networks.mjs";
+import {sameStellarAmount,hasTrustlineCapacity,parseStellarAmount} from "../../lib/stellar-amount.mjs";
 import {randomBytes,randomInt,createHmac} from "node:crypto";
 import * as S from "@stellar/stellar-sdk";
 import {reservation,validateDepositXdr,verifyDeposit,validateResendProof,hash,equal,tokenShape} from "./validation.mjs";
@@ -37,13 +38,14 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,ne
       // Fail before deposit if the independently controlled payout account
       // cannot hold the asset or pay minimum fees. No sender money is locked.
       const account=await chain.loadAccount(escrow),latest=await chain.ledgers().order("desc").limit(1).call();
-      const baseReserve=Number(latest.records[0]?.base_reserve_in_stroops)/1e7;
+      const rawReserve=String(latest.records[0]?.base_reserve_in_stroops??"");
+      const entries=2+Number(account.subentry_count||0)+Number(account.num_sponsoring||0)-Number(account.num_sponsored||0);
       const native=account.balances?.find(b=>b.asset_type==="native");
-      const minimum=baseReserve*(2+Number(account.subentry_count||0)+Number(account.num_sponsoring||0)-Number(account.num_sponsored||0));
-      if(!Number.isFinite(baseReserve)||baseReserve<=0||!native||Number(native.balance)-Number(native.selling_liabilities||0)-minimum<0.001)throw Error("Claim service fees are not funded.");
+      const balance=parseStellarAmount(native?.balance),liabilities=parseStellarAmount(native?.selling_liabilities??"0");
+      if(!/^\d{1,19}$/.test(rawReserve)||BigInt(rawReserve)<=0n||!Number.isSafeInteger(entries)||entries<0||balance===null||liabilities===null||balance-liabilities-BigInt(rawReserve)*BigInt(entries)<10_000n)throw Error("Claim service fees are not funded.");
       if(r.asset==="USDC"){
         const trust=account.balances.find(b=>b.asset_code==="USDC"&&b.asset_issuer===issuer);
-        if(!trust||trust.is_authorized===false||Number(trust.limit)-Number(trust.balance)-Number(trust.buying_liabilities||0)<Number(r.amount))throw Error("Claim service cannot hold USDC.");
+        if(!hasTrustlineCapacity(trust,r.amount))throw Error("Claim service cannot hold USDC.");
       }
       await sql`insert into email_escrows(id,network,sender,contact,destination,asset,issuer,amount,expires_at,ticket_hash)
         values(${r.id},${network},${r.sender},${r.contact},${r.destination},${r.asset},${r.issuer},${r.amount},${r.expiresAt},${ticketHash})`;
@@ -55,7 +57,7 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,ne
       if(!tokenShape(ticket)||!equal(r.ticket_hash,hash(ticket)))throw Error("Invalid reservation.");
       for(const k of ["network","sender","contact","destination","asset","issuer"])
         if(body.record?.[k]!==r[k])throw Error("Reservation details changed.");
-      if(Number(body.record?.amount)!==Number(r.amount)||Math.floor(Date.parse(body.record?.expiresAt)/1000)!==Date.parse(r.expiresAt)/1000)throw Error("Reservation details changed.");
+      if(!sameStellarAmount(body.record?.amount,r.amount)||Math.floor(Date.parse(body.record?.expiresAt)/1000)!==Date.parse(r.expiresAt)/1000)throw Error("Reservation details changed.");
       if(body.action==="bind"){
         if(Date.parse(r.expiresAt)<=now())throw Error("Reservation expired.");
         const approved=validateDepositXdr(r,r.ticket_hash,body.xdr,network);
@@ -142,7 +144,7 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,ne
       const receiver=await chain.loadAccount(body.destination);
       if(current.asset==="USDC"){
         const trust=receiver.balances?.find(b=>b.asset_code==="USDC"&&b.asset_issuer===current.issuer);
-        if(!trust||trust.is_authorized===false||Number(trust.limit)-Number(trust.balance)-Number(trust.buying_liabilities||0)<Number(current.amount))throw Error("Recipient cannot receive USDC yet.");
+        if(!hasTrustlineCapacity(trust,current.amount))throw Error("Recipient cannot receive USDC yet.");
       }
       const account=await chain.loadAccount(escrow);
       const deadline=Math.floor(Math.min(Date.parse(current.expiresAt),Date.parse(current.grant_expires_at),now()+60000)/1000);

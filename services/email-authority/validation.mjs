@@ -1,4 +1,5 @@
 import {authorityNetwork} from "./networks.mjs";
+import {parseStellarAmount,sameStellarAmount} from "../../lib/stellar-amount.mjs";
 import * as S from "@stellar/stellar-sdk";
 import {createHash,timingSafeEqual} from "node:crypto";
 import {verifyLiveBalance} from "../../experiments/managed-signer/authorize.mjs";
@@ -10,7 +11,7 @@ export function reservation(input,escrow,issuer,now=Date.now(),expectedNetwork="
   const {id,network,sender,contact,asset,amount,expiresAt}=input||{};
   if(typeof id!=="string"||!/^[a-zA-Z0-9_-]{6,40}$/.test(id)||network!==expectedNetwork||!S.StrKey.isValidEd25519PublicKey(sender)||sender===escrow||
     typeof contact!=="string"||contact.length>160||!/^\S+@[^\s@]+\.[^\s@]+$/.test(contact)||
-    !["USDC","XLM"].includes(asset)||!/^\d{1,12}(?:\.\d{1,7})?$/.test(String(amount))||Number(amount)<=0||
+    !["USDC","XLM"].includes(asset)||!/^\d{1,12}(?:\.\d{1,7})?$/.test(String(amount))||(parseStellarAmount(amount)??0n)<=0n||
     !Number.isFinite(Date.parse(expiresAt))||Date.parse(expiresAt)<=now||Date.parse(expiresAt)>now+31*86400000)throw Error("Invalid reservation.");
   if(asset==="USDC"&&!S.StrKey.isValidEd25519PublicKey(issuer))throw Error("Asset issuer unavailable.");
   return {id,network,sender,contact,asset,amount:String(amount),issuer:asset==="XLM"?"native":issuer,destination:escrow,expiresAt:new Date(Math.floor(Date.parse(expiresAt)/1000)*1000).toISOString(),status:"waiting"};
@@ -27,8 +28,7 @@ export function validateDepositXdr(record,ticketHash,xdr,expectedNetwork="testne
     throw Error("Deposit approval does not match reservation.");
   const op=tx.operations[0],before=S.Claimant.predicateBeforeAbsoluteTime(String(Date.parse(record.expiresAt)/1000));
   const predicate=(claimant,address,p)=>claimant.destination===address&&claimant.predicate.toXDR("base64")===p.toXDR("base64");
-  const amountKey=a=>{const [whole,decimal=""]=String(a).split(".");return BigInt(whole)*10000000n+BigInt(decimal.padEnd(7,"0"));};
-  if(op.type!=="createClaimableBalance"||op.source&&op.source!==record.sender||!op.asset.equals(asset)||amountKey(op.amount)!==amountKey(record.amount)||
+  if(op.type!=="createClaimableBalance"||op.source&&op.source!==record.sender||!op.asset.equals(asset)||!sameStellarAmount(op.amount,record.amount)||
     op.claimants.length!==2||!op.claimants.some(c=>predicate(c,record.destination,before))||
     !op.claimants.some(c=>predicate(c,record.sender,S.Claimant.predicateNot(before))))throw Error("Deposit operation differs from reservation.");
   return Buffer.from(tx.hash()).toString("hex");

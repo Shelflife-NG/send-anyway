@@ -1,6 +1,8 @@
+import { guardRequest } from "@/lib/rate-limit";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(req: NextRequest) {
+  const blocked=await guardRequest(req,"wallet-directory-read",60);if(blocked)return blocked;
   const projectId = process.env.NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID;
   if (!projectId) return NextResponse.json({ error: "Mobile wallet connection is not set up yet." }, { status: 503 });
   const mode = req.nextUrl.searchParams.get("mode") === "live" ? "live" : "test";

@@ -10,6 +10,7 @@ import { testAssetIssuer,horizonFor,findSend } from "./stellar";
 import { validDirectAddress } from "./stellar-recipient.mjs";
 import { matchesPaymentMemo } from "./payment-memo.mjs";
 import { validTransferAmount } from "./transfer-rules.mjs";
+import { sameStellarAmount } from "./stellar-amount.mjs";
 
 export type Entry={id:string; network:string; sender:string; inner_hash:string; tx_hash:string; capability_hash:string; payload_enc:string; expires_at:string; completed:boolean};
 const local = new Map<string,Entry>();
@@ -31,7 +32,7 @@ export async function prepareJournal(body:any,apiOwner:string|null=null){
   const covered=operations.length===3&&operations[0].type==="beginSponsoringFutureReserves"&&operations[2].type==="endSponsoringFutureReserves"&&operations[0].sponsoredId===r.sender&&operations[2].source===r.sender;
   const op=covered?operations[1]:operations.length===1?operations[0]:null;
   const activation=op?.type==="createAccount" && r.route==="direct" && r.asset==="XLM";
-  if(!op||op.source&&op.source!==r.sender||Number(activation?op.startingBalance:op.amount)!==Number(r.amount)||(!activation&&(op.asset?.getCode()!==r.asset||(!op.asset.isNative()&&op.asset.getIssuer()!==issuer))))throw Error("Signed transfer does not match details.");
+  if(!op||op.source&&op.source!==r.sender||!sameStellarAmount(activation?op.startingBalance:op.amount,r.amount)||(!activation&&(op.asset?.getCode()!==r.asset||(!op.asset.isNative()&&op.asset.getIssuer()!==issuer))))throw Error("Signed transfer does not match details.");
   if(r.route==="direct"){
     if(r.destination.startsWith("M")&&(activation||tx.memo.type!=="none")||!matchesPaymentMemo(tx.memo,r.memoType,r.memo)||escrowTicket||claimToken||covered||(!activation&&op.type!=="payment")||op.destination!==r.destination||r.status!=="landed"||r.contact!==r.destination)throw Error("Invalid direct transfer.");
   }else if(r.route==="claimable"){

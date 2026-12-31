@@ -1,12 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { listKeys, createKey, revokeKey } from "@/lib/api-keys";
 import { requestOwner } from "@/lib/owner-auth";
-import { rateLimited, clientKey } from "@/lib/rate-limit";
+import { rateLimited, clientKey, guardRequest } from "@/lib/rate-limit";
 import { recordActivity } from "@/lib/activity";
 
 // Keys belong to a wallet. Listing, creating and revoking need the owner
 // session token minted from a wallet signature, not just the public address.
 export async function GET(req: NextRequest) {
+  const blocked=await guardRequest(req,"keys-read",60);if(blocked)return blocked;
   const owner = requestOwner(req);
   if (!owner) return NextResponse.json({ error: "Approve in your wallet to view your keys." }, { status: 401 });
   return NextResponse.json({ keys: await listKeys(owner) });

@@ -1,3 +1,4 @@
+import { sameStellarAmount } from "./stellar-amount.mjs";
 import { operationRecipient } from "./stellar-recipient.mjs";
 import { managedEscrowAddress } from "./managed-email";
 import * as StellarSdk from "@stellar/stellar-sdk";
@@ -171,7 +172,7 @@ export async function readReceivers(owner:string,network:string,offset:number,li
     coalesce(sum(case when asset='XLM' and amount ~ '^[0-9]+(\\.[0-9]+)?$' then amount::numeric else 0 end),0)::text as xlm
     from sends where (owner=${owner} or sender=${owner}) and network=${network}
     group by contact order by max(created_at) desc,contact asc offset ${offset} limit ${limit+1}`;
-  return {receivers:rows.slice(0,limit).map((r:any)=>({key:r.contact,contact:r.contact,count:r.count,waiting:r.waiting,last:new Date(r.last).toISOString(),totals:{...(Number(r.usdc)?{USDC:r.usdc}:{}),...(Number(r.xlm)?{XLM:r.xlm}:{})}})),nextOffset:rows.length>limit?offset+limit:null};
+  return {receivers:rows.slice(0,limit).map((r:any)=>({key:r.contact,contact:r.contact,count:r.count,waiting:r.waiting,last:new Date(r.last).toISOString(),totals:{...(!/^0(?:\.0+)?$/.test(r.usdc)?{USDC:r.usdc}:{}),...(!/^0(?:\.0+)?$/.test(r.xlm)?{XLM:r.xlm}:{})}})),nextOffset:rows.length>limit?offset+limit:null};
 }
 
 export async function saveStore(store: { sends: Send[]; webhooks: WebhookLog[] }) {
@@ -409,7 +410,7 @@ export async function verifyTxOnChain(send:any,hash:string,action:"claimed"|"ret
  if(!records.some((op:any)=>op.type==="claim_claimable_balance"&&op.balance_id===send.balanceId&&op.claimant===claimant))return false;
  if(action==="returned")return true;
  if(destination===claimant)return !send.escrowSecretEnc;
- return records.some((op:any)=>op.type==="payment"&&op.from===claimant&&op.to===destination&&amountKey(op.amount)===amountKey(send.amount)&&(send.asset==="XLM"?op.asset_type==="native":op.asset_code===send.asset&&op.asset_issuer===send.issuer));
+ return records.some((op:any)=>op.type==="payment"&&op.from===claimant&&op.to===destination&&sameStellarAmount(op.amount,send.amount)&&(send.asset==="XLM"?op.asset_type==="native":op.asset_code===send.asset&&op.asset_issuer===send.issuer));
  }catch{return false;}
 }
 
@@ -444,10 +445,6 @@ export async function findSend(id: string, network?:string, tx?:string):Promise<
   const rows=await sql`select * from sends where id=${id} or (${tx||null}::text is not null and network=${network||null} and lower(create_tx)=${tx||null}) limit 1`;
   return rows[0]?sendFromRow(rows[0]):undefined;
 }
-function amountKey(value:unknown){
- const m=String(value).match(/^(\d*?)(?:\.(\d{1,7}))?$/);if(!m||(!m[1]&&!m[2]))return null;
- try{return BigInt(m[1]||"0")*10000000n+BigInt((m[2]||"").padEnd(7,"0"));}catch{return null;}
-}
 function beforeMatches(predicate:any,expiresAt:string){
  const at=predicate?.abs_before?Date.parse(predicate.abs_before):Number(predicate?.abs_before_epoch)*1000;
  return Number.isFinite(at)&&Math.abs(at-Date.parse(expiresAt))<1000;
@@ -462,7 +459,7 @@ export async function verifyCreateTx(send: any) {
     const expectedIssuer=send.asset==="XLM"?"native":send.network==="mainnet"?CIRCLE_USDC_ISSUER:testAssetIssuer();
     if(send.issuer!==expectedIssuer)return false;
     const matches=(ops.records||[]).map((op:any,index:number)=>({op,index})).filter(({op}:any)=>{
-      if(op.source_account!==send.sender || amountKey(op.type==="create_account"?op.starting_balance:op.amount)!==amountKey(send.amount))return false;
+      if(op.source_account!==send.sender || !sameStellarAmount(op.type==="create_account"?op.starting_balance:op.amount,send.amount))return false;
       if(send.route==="direct"&&op.type==="create_account")return send.asset==="XLM"&&op.funder===send.sender&&op.account===send.destination;
       if(send.route==="direct")return op.type==="payment" && op.from===send.sender && operationRecipient(op)===send.destination && (send.asset==="XLM"?op.asset_type==="native":op.asset_code==="USDC"&&op.asset_issuer===expectedIssuer);
       if(op.type!=="create_claimable_balance"||op.asset!==(send.asset==="XLM"?"native":"USDC:"+expectedIssuer))return false;

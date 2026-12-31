@@ -535,7 +535,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
       const least = (Number(quote.receive) * (1 - slippage / 100)).toFixed(7);
       const source = await horizon.loadAccount(wallet);
       const latest = await horizon.ledgers().order("desc").limit(1).call();
-      const funding=xlmFunding(source,{baseReserveStroops:Number(latest.records[0]?.base_reserve_in_stroops),feeStroops:Number(StellarSdk.BASE_FEE),xlmAmount:quote.from==="XLM"?Number(quote.amount):0});
+      const funding=xlmFunding(source,{baseReserveStroops:Number(latest.records[0]?.base_reserve_in_stroops),feeStroops:Number(StellarSdk.BASE_FEE),xlmAmount:quote.from==="XLM"?quote.amount:0});
       if(!funding.ready)throw new Error(fundingMessage(funding));
       const tx = new StellarSdk.TransactionBuilder(source, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
         .addOperation(StellarSdk.Operation.pathPaymentStrictSend({

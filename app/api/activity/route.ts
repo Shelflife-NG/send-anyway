@@ -3,13 +3,14 @@ import { listActivityPage, recordActivity, ACTIVITY_KINDS } from "@/lib/activity
 import { pageLimit,decodeCursor } from "@/lib/paging.mjs";
 import { requestOwner } from "@/lib/owner-auth";
 import { horizonFor } from "@/lib/stellar";
-import { rateLimited, clientKey } from "@/lib/rate-limit";
+import { rateLimited, clientKey, guardRequest } from "@/lib/rate-limit";
 
 // Activity for one wallet: swap, send, claim, receive, make-ready, cash
 // out, developer and wallet actions. Titles and details are sanitised on
 // the server, emails are masked, and a transaction hash must really
 // involve this wallet on Stellar before it is recorded.
 export async function GET(req: NextRequest) {
+  const blocked=await guardRequest(req,"activity-read",120);if(blocked)return blocked;
   const wallet = req.nextUrl.searchParams.get("wallet") || "";
   if (!/^G[A-Z2-7]{55}$/.test(wallet)) {
     return NextResponse.json({ activity: [] });
