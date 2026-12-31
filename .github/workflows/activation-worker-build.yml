@@ -21,7 +21,11 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Compile Worker without deployment
-        run: npx --yes wrangler@4.50.0 deploy --config services/email-authority/wrangler.toml --env testnet --dry-run --outdir dist/activation-worker
+        run: |
+          npx --yes wrangler@4.50.0 deploy --config services/email-authority/wrangler.toml --env testnet --dry-run --minify --outdir "$PWD/dist/activation-worker"
+          find dist/activation-worker -maxdepth 2 -type f -printf '%p %s bytes\n'
+          find dist/activation-worker -name '*.js' -size +100k -print -quit | grep .
+          grep -l 'AUTHORITY_USDC_ACTIVATION' dist/activation-worker/*.js
       - uses: actions/upload-artifact@v4
         with:
           name: activation-worker-bundle
