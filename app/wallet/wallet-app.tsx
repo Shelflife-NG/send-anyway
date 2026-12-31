@@ -452,6 +452,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
         destination, contact:review.contact, memoType:review.memoType, memo:review.memo, note: "", route: ready ? "direct" : "claimable", status: ready ? "landed" : "waiting",
         createdAt: new Date().toISOString(), expiresAt: expiresAt.toISOString(), createTx: "",
         network: live ? "mainnet" : "testnet", sender: wallet,
+        activationDeposit:review.activationDeposit,claimFeeAllowance:review.claimFeeAllowance,
       };
       const claimToken = escrowTicket ? btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") : "";
       const payload={record:send,escrowTicket,claimToken};

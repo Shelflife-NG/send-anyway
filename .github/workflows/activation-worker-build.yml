@@ -1,0 +1,34 @@
+name: Build activation authority bundle
+on:
+  pull_request:
+    paths:
+      - 'services/email-authority/**'
+      - 'experiments/managed-signer/**'
+      - 'lib/activation-*'
+      - '.github/workflows/activation-worker-build.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Compile Worker without deployment
+        run: |
+          npx --yes wrangler@4.50.0 deploy --config services/email-authority/wrangler.toml --env testnet --dry-run --minify --outdir "$PWD/dist/activation-worker"
+          find dist/activation-worker -maxdepth 2 -type f -printf '%p %s bytes\n'
+          find dist/activation-worker -name '*.js' -size +100k -print -quit | grep .
+          grep -l 'AUTHORITY_USDC_ACTIVATION' dist/activation-worker/*.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: activation-worker-bundle
+          path: dist/activation-worker/
+          if-no-files-found: error
+          retention-days: 3

@@ -35,6 +35,8 @@ export async function prepareTransfer(input: TransferInput) {
   const expiresAt = new Date(Date.now() + Number(expiry) * 60000);
   let escrowTicket: string | undefined;
   let escrowMemo: string | undefined;
+  let activationDeposit: string | undefined;
+  let claimFeeAllowance: string | undefined;
   let destination = contact;
   if (!isAddress) {
     const response = await fetch("/api/transfer-intents", {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"escrow-prepare",id,network,sender:wallet,contact,asset,amount,expiresAt:expiresAt.toISOString()})});
@@ -43,6 +45,11 @@ export async function prepareTransfer(input: TransferInput) {
     destination = reservation.destination;
     escrowTicket = reservation.ticket;
     if(reservation.ticket.startsWith("managed-v1:")){if(!/^[a-f0-9]{64}$/.test(reservation.memoHash||""))throw Error("Invalid managed reservation.");escrowMemo=reservation.memoHash;}
+    if(reservation.activationDeposit!==undefined){
+      const deposit=parseStellarAmount(reservation.activationDeposit),fee=parseStellarAmount(reservation.claimFeeAllowance);
+      if(asset!=="USDC"||!escrowMemo||deposit===null||fee===null||fee<=0n||deposit<=fee)throw Error("Invalid activation quote. No money was sent.");
+      activationDeposit=formatStroops(deposit);claimFeeAllowance=formatStroops(fee);
+    }
   }
   const ready = isAddress;
   let activatesAccount = false;
@@ -82,8 +89,9 @@ export async function prepareTransfer(input: TransferInput) {
   }
   const latest = await horizon.ledgers().order("desc").limit(1).call();
   const baseReserveStroops=Number(latest.records[0]?.base_reserve_in_stroops);
-  const lockedReserve = !ready && !sponsorCover ? baseReserveStroops * 2 / 1e7 : 0;
-  const funding=xlmFunding(source,{baseReserveStroops,feeStroops:sponsorCover?0:Number(StellarSdk.BASE_FEE),additionalReserves:!ready&&!sponsorCover?2:0,xlmAmount:asset==="XLM"?amount:0});
+  const reserveEntries=!ready&&!sponsorCover?(activationDeposit?4:2):0;
+  const lockedReserve = baseReserveStroops * reserveEntries / 1e7;
+  const funding=xlmFunding(source,{baseReserveStroops,feeStroops:sponsorCover?0:Number(StellarSdk.BASE_FEE)*(activationDeposit?2:1),additionalReserves:reserveEntries,xlmAmount:asset==="XLM"?amount:activationDeposit??0});
   if(!funding.ready)throw new Error(fundingMessage(funding));
   const expirySeconds = String(Math.floor(expiresAt.getTime() / 1000));
   const builder = new StellarSdk.TransactionBuilder(source, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase });
@@ -101,10 +109,16 @@ export async function prepareTransfer(input: TransferInput) {
         new StellarSdk.Claimant(wallet, StellarSdk.Claimant.predicateNot(StellarSdk.Claimant.predicateBeforeAbsoluteTime(expirySeconds))),
       ],
     }));
+    if(activationDeposit)builder.addOperation(StellarSdk.Operation.createClaimableBalance({
+      asset:StellarSdk.Asset.native(),amount:activationDeposit,claimants:[
+        new StellarSdk.Claimant(destination,StellarSdk.Claimant.predicateBeforeAbsoluteTime(expirySeconds)),
+        new StellarSdk.Claimant(wallet,StellarSdk.Claimant.predicateNot(StellarSdk.Claimant.predicateBeforeAbsoluteTime(expirySeconds))),
+      ],
+    }));
     if (sponsorCover) builder.addOperation(StellarSdk.Operation.endSponsoringFutureReserves({ source: wallet }));
   }
   const tx = builder.setTimeout(900).build();
-  return { key: transferKey(input), amount, contact, asset, wallet, mode, live, network, passphrase, horizon, issuer, destination, id, escrowTicket, memoType:memo.type, memo:memo.value, ready, activatesAccount, sponsorCover, expiresAt, lockedReserve, tx, preparedAt: Date.now() };
+  return { key: transferKey(input), amount, contact, asset, wallet, mode, live, network, passphrase, horizon, issuer, destination, id, escrowTicket, memoType:memo.type, memo:memo.value, ready, activatesAccount, sponsorCover, expiresAt, lockedReserve, activationDeposit, claimFeeAllowance, tx, preparedAt: Date.now() };
 }
 export type PreparedTransfer = Awaited<ReturnType<typeof prepareTransfer>>;
 

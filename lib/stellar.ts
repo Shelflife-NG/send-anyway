@@ -1,4 +1,4 @@
-import { sameStellarAmount } from "./stellar-amount.mjs";
+import { sameStellarAmount,parseStellarAmount,formatStroops } from "./stellar-amount.mjs";
 import { operationRecipient } from "./stellar-recipient.mjs";
 import { managedEscrowAddress } from "./managed-email";
 import * as StellarSdk from "@stellar/stellar-sdk";
@@ -26,6 +26,8 @@ export type Send = {
   status: "waiting" | "claimed" | "returned" | "cancelled" | "landed";
   createdAt: string; expiresAt: string;
   createTx?: string; claimTx?: string; balanceId?: string; claimPublic?: string;
+  activationDeposit?:string; claimFeeAllowance?:string; activationBalanceId?:string;
+  activationRefund?:string; activationUsed?:string; claimSettlementFee?:string;
   network?: string; sender?: string;
   emailStatus?: string; emailId?: string; emailSentAt?: string; emailProvider?: string; emailFallback?: boolean; emailError?: string;
   reminderId?: string; reminderAt?: string;
@@ -81,6 +83,12 @@ async function ensureSchema(sql: any) {
       await sql`alter table sends add column if not exists audit text`;
       await sql`alter table sends add column if not exists owner text`;
       await sql`alter table sends add column if not exists via_api boolean not null default false`;
+      await sql`alter table sends add column if not exists activation_deposit text`;
+      await sql`alter table sends add column if not exists claim_fee_allowance text`;
+      await sql`alter table sends add column if not exists activation_balance_id text`;
+      await sql`alter table sends add column if not exists activation_refund text`;
+      await sql`alter table sends add column if not exists activation_used text`;
+      await sql`alter table sends add column if not exists claim_settlement_fee text`;
       await sql`alter table webhooks add column if not exists attempts integer not null default 1`;
       await sql`alter table webhooks add column if not exists target text`;
       await sql`create index if not exists sends_owner_idx on sends (owner)`;
@@ -104,6 +112,8 @@ function sendFromRow(row: any): Send { return {
       createdAt: new Date(row.created_at).toISOString(), expiresAt: new Date(row.expires_at).toISOString(),
       createTx: row.create_tx || undefined, claimTx: row.claim_tx || undefined,
       balanceId: row.balance_id || undefined, claimPublic: row.claim_public || undefined,
+      activationDeposit:row.activation_deposit||undefined,claimFeeAllowance:row.claim_fee_allowance||undefined,activationBalanceId:row.activation_balance_id||undefined,
+      activationRefund:row.activation_refund||undefined,activationUsed:row.activation_used||undefined,claimSettlementFee:row.claim_settlement_fee||undefined,
       network: row.network, sender: row.sender || undefined,
       emailStatus: row.email_status || undefined, emailId: row.email_id || undefined,
       emailSentAt: row.email_sent_at ? new Date(row.email_sent_at).toISOString() : undefined,
@@ -180,9 +190,9 @@ export async function saveStore(store: { sends: Send[]; webhooks: WebhookLog[] }
   if (!sql) { const saved=loadLocalStore();for(const send of store.sends){const i=saved.sends.findIndex(s=>s.id===send.id);if(i>=0)saved.sends[i]=send;else saved.sends.unshift(send);}for(const hook of store.webhooks){const i=saved.webhooks.findIndex(h=>h.id===hook.id);if(i>=0)saved.webhooks[i]=hook;else saved.webhooks.unshift(hook);}saveLocalStore(saved);return; }
   await ensureSchema(sql);
   for (const send of store.sends) {
-    await sql`insert into sends (id, amount, asset, issuer, destination, contact, note, route, status, created_at, expires_at, create_tx, claim_tx, balance_id, claim_public, network, sender, email_status, email_id, email_sent_at, email_provider, email_fallback, email_error, reminder_id, reminder_at, escrow_secret_enc, claim_token_hash, otp_hash, otp_expires_at, otp_verified_at, audit, owner, via_api, updated_at)
-      values (${send.id}, ${send.amount}, ${send.asset}, ${send.issuer}, ${send.destination}, ${send.contact}, ${send.note || ""}, ${send.route}, ${send.status}, ${send.createdAt}, ${send.expiresAt}, ${send.createTx || null}, ${send.claimTx || null}, ${send.balanceId || null}, ${send.claimPublic || null}, ${send.network || "testnet"}, ${send.sender || null}, ${send.emailStatus || null}, ${send.emailId || null}, ${send.emailSentAt || null}, ${send.emailProvider || null}, ${Boolean(send.emailFallback)}, ${send.emailError || null}, ${send.reminderId || null}, ${send.reminderAt || null}, ${send.escrowSecretEnc || null}, ${send.claimTokenHash || null}, ${send.otpHash || null}, ${send.otpExpiresAt || null}, ${send.otpVerifiedAt || null}, ${send.audit || null}, ${send.owner || send.sender || null}, ${Boolean(send.viaApi)}, now())
-      on conflict (id) do update set status = excluded.status, destination = excluded.destination, claim_tx = excluded.claim_tx, balance_id = excluded.balance_id, email_status = excluded.email_status, email_id = excluded.email_id, email_sent_at = excluded.email_sent_at, email_provider = excluded.email_provider, email_fallback = excluded.email_fallback, email_error = excluded.email_error, reminder_id = excluded.reminder_id, reminder_at = excluded.reminder_at, escrow_secret_enc = excluded.escrow_secret_enc, claim_token_hash = excluded.claim_token_hash, otp_hash = excluded.otp_hash, otp_expires_at = excluded.otp_expires_at, otp_verified_at = excluded.otp_verified_at, audit = excluded.audit, contact = excluded.contact, owner = excluded.owner, via_api = excluded.via_api, updated_at = now() where sends.status='waiting' or sends.status=excluded.status`;
+    await sql`insert into sends (id, amount, asset, issuer, destination, contact, note, route, status, created_at, expires_at, create_tx, claim_tx, balance_id, claim_public, network, sender, email_status, email_id, email_sent_at, email_provider, email_fallback, email_error, reminder_id, reminder_at, escrow_secret_enc, claim_token_hash, otp_hash, otp_expires_at, otp_verified_at, audit, owner, via_api, activation_deposit, claim_fee_allowance, activation_balance_id, activation_refund, activation_used, claim_settlement_fee, updated_at)
+      values (${send.id}, ${send.amount}, ${send.asset}, ${send.issuer}, ${send.destination}, ${send.contact}, ${send.note || ""}, ${send.route}, ${send.status}, ${send.createdAt}, ${send.expiresAt}, ${send.createTx || null}, ${send.claimTx || null}, ${send.balanceId || null}, ${send.claimPublic || null}, ${send.network || "testnet"}, ${send.sender || null}, ${send.emailStatus || null}, ${send.emailId || null}, ${send.emailSentAt || null}, ${send.emailProvider || null}, ${Boolean(send.emailFallback)}, ${send.emailError || null}, ${send.reminderId || null}, ${send.reminderAt || null}, ${send.escrowSecretEnc || null}, ${send.claimTokenHash || null}, ${send.otpHash || null}, ${send.otpExpiresAt || null}, ${send.otpVerifiedAt || null}, ${send.audit || null}, ${send.owner || send.sender || null}, ${Boolean(send.viaApi)}, ${send.activationDeposit||null}, ${send.claimFeeAllowance||null}, ${send.activationBalanceId||null}, ${send.activationRefund||null}, ${send.activationUsed||null}, ${send.claimSettlementFee||null}, now())
+      on conflict (id) do update set status = excluded.status, destination = excluded.destination, claim_tx = excluded.claim_tx, balance_id = excluded.balance_id, email_status = excluded.email_status, email_id = excluded.email_id, email_sent_at = excluded.email_sent_at, email_provider = excluded.email_provider, email_fallback = excluded.email_fallback, email_error = excluded.email_error, reminder_id = excluded.reminder_id, reminder_at = excluded.reminder_at, escrow_secret_enc = excluded.escrow_secret_enc, claim_token_hash = excluded.claim_token_hash, otp_hash = excluded.otp_hash, otp_expires_at = excluded.otp_expires_at, otp_verified_at = excluded.otp_verified_at, audit = excluded.audit, contact = excluded.contact, owner = excluded.owner, via_api = excluded.via_api, activation_refund=coalesce(excluded.activation_refund,sends.activation_refund), activation_used=coalesce(excluded.activation_used,sends.activation_used), claim_settlement_fee=coalesce(excluded.claim_settlement_fee,sends.claim_settlement_fee), updated_at = now() where sends.status='waiting' or sends.status=excluded.status`;
     await sql`insert into receivers (contact, destination, send_count) values (${send.contact}, ${send.destination}, 1)
       on conflict (contact) do update set destination = excluded.destination, last_seen_at = now()`;
   }
@@ -408,6 +418,34 @@ export async function verifyTxOnChain(send:any,hash:string,action:"claimed"|"ret
  const records=ops.records||[];
  const claimant=action==="returned"?send.sender:send.destination;
  if(!records.some((op:any)=>op.type==="claim_claimable_balance"&&op.balance_id===send.balanceId&&op.claimant===claimant))return false;
+ if(send.activationDeposit){
+   if(!send.activationBalanceId||!records.some((op:any)=>op.type==="claim_claimable_balance"&&op.balance_id===send.activationBalanceId&&op.claimant===claimant))return false;
+   if(action==="returned"){send.activationRefund=send.activationDeposit;send.activationUsed="0";return true;}
+   if(send.asset!=="USDC"||records.length<4||records.length>6||tx.source_account!==claimant)return false;
+   const claimed=(op:any,id:string)=>op?.type==="claim_claimable_balance"&&op.balance_id===id&&op.claimant===claimant;
+   if(!claimed(records[0],send.balanceId)||!claimed(records[1],send.activationBalanceId))return false;
+   const refund=records.at(-1),payment=records.at(-2);
+   if(payment?.type!=="payment"||payment.from!==claimant||payment.to!==destination||payment.asset_code!=="USDC"||payment.asset_issuer!==send.issuer||!sameStellarAmount(payment.amount,send.amount))return false;
+   if(refund?.type!=="payment"||refund.from!==claimant||refund.to!==send.sender||refund.asset_type!=="native")return false;
+   const refundUnits=parseStellarAmount(refund.amount),deposit=parseStellarAmount(send.activationDeposit),allowance=parseStellarAmount(send.claimFeeAllowance);
+   if(refundUnits===null||refundUnits<=0n||deposit===null||allowance===null||!/^\d+$/.test(String(tx.fee_charged)))return false;
+   const fee=BigInt(tx.fee_charged);
+   if(fee!==BigInt(records.length)*100n||fee>allowance)return false;
+   const setup=records.slice(2,-2);let used=0n;
+   if(setup.length){
+      const trust=setup.at(-1);
+      if(trust?.type!=="change_trust"||trust.source_account!==destination||trust.asset_code!=="USDC"||trust.asset_issuer!==send.issuer)return false;
+      if(setup.length===2){
+        const fund=setup[0];
+        if(fund.type==="create_account"&&fund.funder===claimant&&fund.account===destination&&fund.source_account===claimant)used=parseStellarAmount(fund.starting_balance)??-1n;
+        else if(fund.type==="payment"&&fund.from===claimant&&fund.to===destination&&fund.asset_type==="native")used=parseStellarAmount(fund.amount)??-1n;
+        else return false;
+      }else if(setup.length!==1)return false;
+   }
+   if(used<0n||used>deposit-allowance||used+refundUnits+fee!==deposit)return false;
+   send.activationRefund=formatStroops(refundUnits);send.activationUsed=formatStroops(used);send.claimSettlementFee=formatStroops(fee);
+   return true;
+ }
  if(action==="returned")return true;
  if(destination===claimant)return !send.escrowSecretEnc;
  return records.some((op:any)=>
@@ -434,6 +472,7 @@ export async function verifyReceiptStatus(send: Send) {
       // If a sender claims outside Anyway or a write failed, don't display a
       // stale waiting record as proof that the funds are still reserved.
       await horizonFor(send.network).claimableBalances().claimableBalance(original.balanceId).call();
+      if(original.activationBalanceId)await horizonFor(send.network).claimableBalances().claimableBalance(original.activationBalanceId).call();
       return Date.now()>=Date.parse(send.expiresAt)?"expired":"waiting";
     }
   } catch {}
@@ -469,6 +508,19 @@ export async function verifyCreateTx(send: any) {
       return claimants.length===2 && claimants.some((c:any)=>c.destination===send.destination&&beforeMatches(c.predicate,send.expiresAt)) && claimants.some((c:any)=>c.destination===send.sender&&beforeMatches(c.predicate?.not,send.expiresAt));
     });
     if(matches.length!==1)return false;
+    if(send.activationDeposit){
+      const records=ops.records||[];
+      const second=records[1],claimants=second?.claimants||[];
+      if(send.route!=="claimable"||send.asset!=="USDC"||records.length!==2||matches[0].index!==0||
+        second?.type!=="create_claimable_balance"||second.source_account!==send.sender||second.asset!=="native"||
+        !sameStellarAmount(second.amount,send.activationDeposit)||(parseStellarAmount(send.claimFeeAllowance)??0n)<=0n||
+        claimants.length!==2||!claimants.some((c:any)=>c.destination===send.destination&&beforeMatches(c.predicate,send.expiresAt))||
+        !claimants.some((c:any)=>c.destination===send.sender&&beforeMatches(c.predicate?.not,send.expiresAt)))return false;
+      const result=StellarSdk.xdr.TransactionResult.fromXdr(tx.result_xdr,"base64");
+      const activationId=StellarSdk.getClaimableBalanceIdFromResult(result,1);
+      if(send.activationBalanceId&&send.activationBalanceId!==activationId)return false;
+      send.activationBalanceId=activationId;
+    }else if(send.activationBalanceId||send.claimFeeAllowance)return false;
     if(send.route==="claimable"){
       const result=StellarSdk.xdr.TransactionResult.fromXdr(tx.result_xdr,"base64");
       const id=StellarSdk.getClaimableBalanceIdFromResult(result,matches[0].index);

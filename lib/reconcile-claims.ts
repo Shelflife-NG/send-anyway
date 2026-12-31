@@ -18,21 +18,22 @@ export async function reconcileClaims(limit=10,network?:string) {
     try {
       const send=await findSend(row.id);
       if(!send||send.status!=="waiting"||!send.escrowSecretEnc)continue;
-      if(managedEscrowAddress(send.escrowSecretEnc)&&!send.claimTx){
+      let destination="";
+      if(managedEscrowAddress(send.escrowSecretEnc)){
         const remote=await managedEmail("status",{id:send.id},send.network);
-        if(!remote.settled||!remote.hash||!await verifyTxOnChain(send,remote.hash,"claimed",remote.destination))continue;
-        send.claimTx=remote.hash;
+        if(!remote.settled||!remote.hash||!remote.destination||!await verifyTxOnChain(send,remote.hash,"claimed",remote.destination))continue;
+        send.claimTx=remote.hash;destination=remote.destination;
       }
       if(!send.claimTx)continue;
       const hash=send.claimTx;
-      const horizon=horizonFor(send.network);
-      const ops:any=await horizon.operations().forTransaction(hash).limit(50).call();
-      // One exact atomic payout, both source and balance checked by
-      // verifyTxOnChain. Never infer recipient from the account's balance.
-      const payments=(ops.records||[]).filter((o:any)=>o.type==="payment"&&o.from===send.destination);
-      if(payments.length!==1)continue;
-      const destination=String(payments[0].to||"");
-      if(!await verifyTxOnChain(send,hash,"claimed",destination))continue;
+      if(!destination){
+        const horizon=horizonFor(send.network);
+        const ops:any=await horizon.operations().forTransaction(hash).limit(50).call();
+        const payments=(ops.records||[]).filter((o:any)=>o.type==="payment"&&o.from===send.destination);
+        if(payments.length!==1)continue;
+        destination=String(payments[0].to||"");
+        if(!await verifyTxOnChain(send,hash,"claimed",destination))continue;
+      }
       send.status="claimed";send.destination=destination;send.claimTokenHash=undefined;
       send.otpHash=undefined;send.otpExpiresAt=undefined;
       await saveStore({sends:[send],webhooks:[]});

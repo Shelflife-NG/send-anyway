@@ -20,7 +20,7 @@ export async function recordTransfer(req: NextRequest, recovery?: Entry) {
   }
   let body = recovery ? journalPayload(recovery) : await req.json().catch(() => ({}));
   const input = body.record;
-  let record:any = input && Object.fromEntries(["id","amount","asset","issuer","destination","contact","note","route","status","createdAt","expiresAt","createTx","balanceId","network","sender"].map(k=>[k,input[k]]));
+  let record:any = input && Object.fromEntries(["id","amount","asset","issuer","destination","contact","note","route","status","createdAt","expiresAt","createTx","balanceId","network","sender","activationDeposit","claimFeeAllowance"].map(k=>[k,input[k]]));
   if (!record?.id || !record?.createTx || !record?.sender) {
     return NextResponse.json(
       { error: "Sign the send in your wallet first, then record it. Anyway does not send from a server wallet." },
@@ -122,7 +122,7 @@ export async function recordTransfer(req: NextRequest, recovery?: Entry) {
   if (isEmail) {
     if(managed){
       const confirmed=await managedEmail("register",{id:record.id,record,ticket:body.managedEscrowTicket,claimToken},record.network);
-      if(confirmed.balanceId!==record.balanceId)return NextResponse.json({error:"Independent deposit verification mismatch."},{status:409});
+      if(confirmed.balanceId!==record.balanceId||(record.activationDeposit&&confirmed.activationBalanceId!==record.activationBalanceId))return NextResponse.json({error:"Independent deposit verification mismatch."},{status:409});
       record.escrowSecretEnc=managedMarker(record.destination);
     }else record.escrowSecretEnc = encryptSecret(String(body.escrowSecret));
     record.claimTokenHash = hashValue(String(body.claimToken));

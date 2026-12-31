@@ -16,6 +16,9 @@ export type SendRecord = {
   expiresAt: string;
   createTx: string;
   balanceId?: string;
+  activationDeposit?: string;
+  claimFeeAllowance?: string;
+  activationBalanceId?: string;
   memoType?: "none" | "text" | "id";
   memo?: string;
   network: "testnet" | "mainnet";
@@ -24,7 +27,7 @@ export type SendRecord = {
 
 export type TransferDraft = Omit<SendRecord, "createTx" | "balanceId">;
 export type EmailReservationInput = Pick<TransferDraft,"id"|"network"|"sender"|"contact"|"asset"|"amount"|"expiresAt">;
-export type ManagedEscrowReservation = { destination: string; ticket: string; memoHash: string };
+export type ManagedEscrowReservation = { destination: string; ticket: string; memoHash: string; activationDeposit?:string; claimFeeAllowance?:string; activationReserve?:string; additionalClaimableReserve?:string };
 export type PrepareTransferInput = {
   signedXdr: string;
   capability: string;

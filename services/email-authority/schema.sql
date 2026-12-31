@@ -18,3 +18,9 @@ CREATE TABLE IF NOT EXISTS authority_resend_proofs (
  proof_hash text PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now()
 );
 
+
+-- Nullable for legacy single-balance claims; idempotent upgrade.
+ALTER TABLE email_escrows ADD COLUMN IF NOT EXISTS activation_deposit text;
+ALTER TABLE email_escrows ADD COLUMN IF NOT EXISTS claim_fee_allowance text;
+ALTER TABLE email_escrows ADD COLUMN IF NOT EXISTS activation_balance_id text;
+CREATE UNIQUE INDEX IF NOT EXISTS email_escrows_activation_balance_unique ON email_escrows(activation_balance_id) WHERE activation_balance_id IS NOT NULL;
