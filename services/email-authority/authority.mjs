@@ -141,7 +141,21 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,ne
       const asset=current.asset==="XLM"?S.Asset.native():new S.Asset("USDC",current.issuer);
       // Check recipient before journaling any signed payout. A missing account
       // or insufficient trustline must not trap a valid claim in a failed XDR.
-      const receiver=await chain.loadAccount(body.destination);
+      let receiver;
+      try {receiver=await chain.loadAccount(body.destination);}
+      catch(e){if(e?.response?.status!==404)throw e;}
+      let payout;
+      if(!receiver){
+        if(current.asset!=="XLM")throw Error("Activate the recipient wallet and enable USDC first.");
+        const latest=await chain.ledgers().order("desc").limit(1).call();
+        const reserve=String(latest.records[0]?.base_reserve_in_stroops??"");
+        const amount=parseStellarAmount(current.amount);
+        if(!/^\d{1,19}$/.test(reserve)||BigInt(reserve)<=0n||amount===null||amount<2n*BigInt(reserve))throw Error("Amount is below the minimum account reserve.");
+        // The claim itself funds the new account; no separate sponsorship.
+        payout=S.Operation.createAccount({destination:body.destination,startingBalance:current.amount});
+      }else{
+        payout=S.Operation.payment({destination:body.destination,asset,amount:current.amount});
+      }
       if(current.asset==="USDC"){
         const trust=receiver.balances?.find(b=>b.asset_code==="USDC"&&b.asset_issuer===current.issuer);
         if(!hasTrustlineCapacity(trust,current.amount))throw Error("Recipient cannot receive USDC yet.");
@@ -151,7 +165,7 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,ne
       if(deadline<=now()/1000)throw Error("Verification expired.");
       const tx=new S.TransactionBuilder(account,{fee:S.BASE_FEE,networkPassphrase:passphrase})
         .addOperation(S.Operation.claimClaimableBalance({balanceId:current.balance_id}))
-        .addOperation(S.Operation.payment({destination:body.destination,asset,amount:current.amount}))
+        .addOperation(payout)
         .setTimebounds(0,deadline).build();
       const signed=await sign({xdr:tx.toXDR(),record:current,recipient:body.destination,grantExpiresAt:new Date(current.grant_expires_at).toISOString()});
       const txHash=Buffer.from(tx.hash()).toString("hex");

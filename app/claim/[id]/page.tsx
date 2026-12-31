@@ -185,7 +185,19 @@ export default function ClaimPage() {
       }
 
       if(!fragment0&&(destination!==send.destination||!sign))throw Error("This payment is assigned to a specific wallet. Open or connect that exact wallet.");
-      await sponsorSetup(destination, sign);
+      if (send.managedEmailClaim && send.asset === "XLM" && fragment0 && !/^S[A-Z2-7]{55}$/.test(fragment0)) {
+        // The managed claim can create and fund a new Stellar account itself.
+        try { await server().loadAccount(destination); }
+        catch (e: any) {
+          if (e?.response?.status !== 404) throw e;
+          const latest = await server().ledgers().order("desc").limit(1).call();
+          const reserve = Number(latest.records[0]?.base_reserve_in_stroops) * 2 / 10000000;
+          if (!Number.isFinite(reserve) || reserve <= 0) throw Error("Could not check wallet activation. Try again.");
+          if (Number(send.amount) < reserve) throw Error(`A new wallet needs at least ${reserve} XLM. Choose an active wallet or fund this one first.`);
+        }
+      } else {
+        await sponsorSetup(destination, sign);
+      }
 
       const fragment = window.location.hash.slice(1).split(".")[0];
       const legacySecret = /^S[A-Z2-7]{55}$/.test(fragment);
@@ -342,7 +354,7 @@ export default function ClaimPage() {
               <FlowStatus stage="sending" message={message || (state === "creating" ? "Creating your wallet…" : "Claiming your payment…")} exclusive />
             ) : send.status === "waiting" ? (
               <>
-                <p className="claim-step">{emailStep ? "Step 1 of 2 · Confirm your email" : "Step 2 of 2 · Choose where it lands"}</p>
+                <p className="claim-step">{emailStep ? "Step 1 of 2 · Confirm your email" : "Step 2 of 2 · Receive"}</p>
                 {emailStep && (
                   <div className="claim-panel otp-panel">
                     <b>Confirm this email is yours</b>
@@ -392,14 +404,13 @@ export default function ClaimPage() {
                       </>
                     )}
                     {!created && savedWallet && (
-                      <p>Your wallet on this device: <b className="mono">{short(savedWallet.publicKey)}</b>{savedWallet.passkey ? " · passkey protected" : ""}{savedWallet.email ? ` · linked to ${savedWallet.email}` : ""}. Money will land there.</p>
+                      <p><b className="mono">{short(savedWallet.publicKey)}</b></p>
                     )}
                     {created && (
                       <>
-                        <p>Wallet created: <b className="mono">{short(created.publicKey)}</b>{created.passkey ? " · passkey protected on this device" : " · saved encrypted on this device"}.</p>
+                        <p><b className="mono">{short(created.publicKey)}</b></p>
                         <div className="backup-box">
-                          <b>{linkedEmail ? `Linked to ${linkedEmail}` : "Your email is your sign-in"}</b>
-                          <p>{backupSaved ? "Backup saved. Use your recovery code to restore it." : "Claim now. Save your backup later in wallet settings."}</p>
+                          <p>{backupSaved ? "Backup saved." : "Save your recovery backup in Settings."}</p>
                         </div>
                       </>
                     )}
@@ -433,11 +444,11 @@ export default function ClaimPage() {
             )}
 
             {message && state !== "done" && !working && (<>
-              <FundingHelp live={mainnet} low={/XLM|fee|reserve/i.test(message)}/>
+              {send.asset !== "XLM" && /XLM|fee|reserve/i.test(message) && <FundingHelp live={mainnet} low/>}
               <FlowStatus
                 stage={state === "claiming" || state === "creating" ? "sending" : /fail|error|not valid|could not|wrong/i.test(message) ? "failed" : "idle"}
                 message={message}
-                label={state === "claiming" ? "Claiming on Stellar" : state === "creating" ? "Creating your wallet" : undefined}
+                label="Claim update"
               />
             </>)}
             {send.status === "waiting" && !expired && state !== "done" && !working && (
