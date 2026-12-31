@@ -3,13 +3,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDevConfig, saveDevConfig, publicDevConfig } from "@/lib/dev-config";
 import { verifySenderProof } from "@/lib/vault";
 import { requestOwner } from "@/lib/owner-auth";
-import { rateLimited, clientKey } from "@/lib/rate-limit";
+import { rateLimited, clientKey, guardRequest } from "@/lib/rate-limit";
 import { validWebhookTarget } from "@/lib/webhook-target";
 import { recordActivity } from "@/lib/activity";
 
 // Reading or saving a developer's config needs their owner session token or
 // a fresh wallet signature. Knowing the public address is not enough.
 export async function GET(req: NextRequest) {
+  const blocked=await guardRequest(req,"dev-config-read",60);if(blocked)return blocked;
   const owner = requestOwner(req);
   if (!owner) return NextResponse.json({ error: "Approve in your wallet to view your settings." }, { status: 401 });
   return NextResponse.json({ config: publicDevConfig(await getDevConfig(owner)) });

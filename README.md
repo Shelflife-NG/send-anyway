@@ -42,6 +42,7 @@ npm run build
 ## API
 
 - POST /api/check, destination verdict and route (testnet or mainnet)
+- POST /api/transfer-intents: reserve independent email escrow (escrow-prepare), bind signed XDR with a private recovery capability (prepare), then recover the exact transaction after broadcast (recover). Authenticate with the integration API key at preparation.
 - POST /api/sends, record a wallet-signed send; the transaction is verified on Stellar first, then claim email and webhooks fire
 - GET /api/sends, your sends and webhook log. Full details need your API key (x-api-key) or owner session; without proof, receiver details are masked
 - GET /api/sends/:id, one send, same scoping; the claim link token also unlocks its own send
@@ -77,9 +78,9 @@ WalletConnect modal package check: `@walletconnect/modal` is deprecated and repl
 - Anyway Send (/developers, builders only): developer gate on first entry, overview, API keys, webhooks, transactions, receivers, settings with the developer's own Resend, email-from, WalletConnect project ID and webhook config, plus API docs under Resources. Normal people never see developer clutter, and developer approval only happens from a tapped button.
 - Claim lands in the receiver's own wallet: create here, connect existing, or paste address. Sponsored reserves cover account plus trustline; fee bump covers claim fees. Testnet sponsor is the test issuer. Live needs funded `SPONSOR_SECRET` mainnet sponsor, set in Vercel only.
 - Email confirm: 6-digit OTP to receiver email before claim. Resend domain sendanyway.treshtech.dev is verified (DKIM/SPF/MX in DNS); claim email and OTP delivered to a real inbox in testing. Resend sender is Anyway <no-reply@sendanyway.treshtech.dev>; SendPulse fallback sender is Anyway <no-reply@anyway.treshtech.dev> once anyway.treshtech.dev is authenticated in SendPulse. No mailbox is needed to send.
-- Mistake email: sender confirms receiver email twice before send. Before claim, sender signs to edit receiver email, resend fresh link, or cancel for refund in Transactions. Token rotates, old link dies, audit log records created/otp/email-confirmed/edited/resent/cancelled/claimed. Expiry return unchanged.
-- Escrow key is encrypted server-side with `CLAIM_VAULT_KEY` (falls back to `WEBHOOK_SECRET`). Set a dedicated long random `CLAIM_VAULT_KEY` in Vercel before live money. Claim token is hashed at rest; secrets never returned by the sends API.
-- Recovery honest: browser wallet loss plus backup loss is unrecoverable. Support can audit a send and, before claim, help the sender edit/cancel with sender signature. Support cannot recover a receiver wallet or reverse a claimed payment.
+- Mistake email: sender confirms receiver email twice before send. The sender can resend a link to the original email with wallet approval. Recipient changes and early cancellation are disabled. Return is available after expiry.
+- New managed email deposits use an independent escrow authority and a signed reservation memo. No escrow secret is returned or required by the SDK. Encrypted journals bind developer ownership and the exact ledger hash. Claim tokens are hashed at rest in sends; the recovery capability is private.
+- Recovery honest: browser wallet loss plus backup loss is unrecoverable. Support can audit a send; the sender can resend to the original recipient or reclaim after expiry. Support cannot recover a receiver wallet or reverse a claimed payment.
 
 
 ## Separate wallet and developer dashboard
@@ -121,3 +122,8 @@ node scripts/browser-qa.mjs
 ```
 
 Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` for a local browser binary, or `QA_SCREENSHOT_DIR` for test screenshots. See `UI-REFRESH-QA.md` for executed checks and release gates.
+
+
+## Developer payment recovery
+
+Use the typed SDK in `lib/sdk.ts` and the secure quickstart at `/docs#recovery`. Store the recovery capability privately before broadcast. Do not rebroadcast when uncertain; retry recovery or let the authenticated scheduler reconcile the exact original hash. See `services/jobs-runner/README.md` for the scheduler and release verification.

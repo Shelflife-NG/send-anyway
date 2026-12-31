@@ -1,41 +1,26 @@
 "use client";
 import { useState } from "react";
+import { useToast } from "./toast";
 
-export function ClaimShareActions({ link, email, amount, asset, onCopied }: {
-  link: string;
-  email?: string;
-  amount?: string | number;
-  asset?: string;
-  onCopied?: () => void;
+export function ClaimShareActions({ link, amount, asset, onCopied }: {
+  link: string; email?: string; amount?: string | number; asset?: string; onCopied?: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [working, setWorking] = useState(false);
+  const toast = useToast();
   if (!link) return null;
-  const cleanAsset = String(asset || "").replace(/ \(.*\)$/, "");
-  const moneyText = amount ? `${amount} ${cleanAsset}`.trim() : "money";
-  const subject = "Money waiting for you";
-  const body = [
-    "Hi,",
-    "",
-    `I sent you ${moneyText} with Anyway. Open this private link to claim it:`,
-    link,
-    "",
-    "Keep the link private. Anyone with the full link can claim it.",
-  ].join("\n");
-  const canEmail = Boolean(email?.includes("@"));
-  return (
-    <div className="success-actions">
-      <button type="button" className="btn-ghost" onClick={async () => {
-        await navigator.clipboard?.writeText(link);
-        setCopied(true);
-        onCopied?.();
-        setTimeout(() => setCopied(false), 1600);
-      }}>{copied ? "Claim link copied" : "Copy claim link"}</button>
-      {typeof navigator !== "undefined" && "share" in navigator && (
-        <button type="button" className="btn-ghost" onClick={() => navigator.share({ title: subject, text: body, url: link }).catch(() => {})}>Share claim link</button>
-      )}
-      {canEmail && (
-        <a className="btn-ghost" href={`mailto:${encodeURIComponent(email!)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`}>Email them yourself</a>
-      )}
-    </div>
-  );
+  const money = amount ? `${amount} ${String(asset || "").replace(/ \(.*\)$/, "")}`.trim() : "money";
+  async function share() {
+    setWorking(true);
+    try {
+      if (typeof navigator.share === "function") {
+        try { await navigator.share({ title: "Money waiting for you", text: `I sent you ${money} with Anyway. Open this private link to claim it.`, url: link }); return; }
+        catch (error) { if ((error as Error)?.name === "AbortError") return; }
+      }
+      await navigator.clipboard.writeText(link);
+      toast("Claim link copied. Share it privately with the recipient.", "ok");
+      onCopied?.();
+    } catch { toast("Could not share the claim link. Try again.", "err"); }
+    finally { setWorking(false); }
+  }
+  return <button className="btn-ghost claim-share-action" type="button" disabled={working} onClick={share}>Share claim link</button>;
 }

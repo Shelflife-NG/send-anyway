@@ -1,5 +1,4 @@
 "use client";
-import { useEffect, useRef } from "react";
 import { CheckCircle, CircleNotch, WarningCircle } from "@phosphor-icons/react";
 
 export type FlowStage = "idle" | "checking" | "opening" | "waiting" | "sending" | "done" | "failed" | "pending";
@@ -14,28 +13,22 @@ const labels: Record<Exclude<FlowStage, "idle">, string> = {
   failed: "Something needs attention",
 };
 
-export function FlowStatus({ stage, message, label }: { stage: FlowStage; message?: string; label?: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || stage === "idle") return;
-    const box = el.getBoundingClientRect();
-    if (box.top < 0 || box.bottom > window.innerHeight) {
-      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    }
-  }, [stage, message]);
+export function isFlowActive(stage: FlowStage) {
+  return stage === "checking" || stage === "opening" || stage === "waiting" || stage === "sending";
+}
+
+export function FlowStatus({ stage, message, label, exclusive = false }: { stage: FlowStage; message?: string; label?: string; exclusive?: boolean }) {
   if (stage === "idle" && !message) return null;
-  const active = stage === "checking" || stage === "opening" || stage === "waiting" || stage === "sending";
+  const active = isFlowActive(stage);
   const warning = stage === "done" && /could not email|copy the claim/i.test(message || "");
   return (
-    <div ref={ref} className={`flow-status flow-${warning ? "warning" : stage}`} role="status" aria-live="polite">
+    <div className={`flow-status flow-${warning ? "warning" : stage}${exclusive ? " flow-exclusive" : ""}`} role="status" aria-live="polite">
       <span className="flow-status-icon" aria-hidden="true">
         {active ? <CircleNotch size={21} weight="bold" className="spin" /> : warning ? <WarningCircle size={21} weight="fill" /> : stage === "done" ? <CheckCircle size={21} weight="fill" /> : <WarningCircle size={21} weight="fill" />}
       </span>
       <span>
-        <b>{label || (warning ? "Sent" : stage === "idle" ? "Update" : labels[stage])}</b>
-        {message && <small>{message}</small>}
-        {stage === "waiting" && <small>Approve there, then come back to this page. Keep this page open.</small>}
+        <b>{active && message ? message : label || (warning ? "Sent" : stage === "idle" ? "Update" : labels[stage])}</b>
+        {!active && message && <small>{message}</small>}
       </span>
     </div>
   );
@@ -53,3 +46,4 @@ export function FlowSteps({ stage }: { stage: FlowStage }) {
     </ol>
   );
 }
+

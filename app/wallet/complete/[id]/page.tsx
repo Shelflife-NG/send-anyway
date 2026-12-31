@@ -76,7 +76,7 @@ export default function TransactionCompletePage({ params }: { params: Promise<{ 
             <ClaimShareActions link={typeof window !== "undefined" ? window.location.origin + claimLink : claimLink} email={own?.email} amount={data.amount} asset={data.asset}/>
           </> : <p>Open Activity to manage this transfer.</p>}
         </section>}
-        <ReceiptActions id={receiptId}/>
+        <ReceiptActions id={receiptId} compact/>
       </> : state === "error" ? <>
         <PageStatus title="Could not verify transaction" detail="Check Activity before sending again." onRetry={() => setAttempt(n => n + 1)} />
       </> : <PageStatus title="Checking transaction" detail="Confirming the latest status." />}

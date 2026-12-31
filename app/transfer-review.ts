@@ -1,3 +1,6 @@
+import {parseStellarAmount,formatStroops,hasTrustlineCapacity} from "../lib/stellar-amount.mjs";
+import { validDirectAddress, baseAddress } from "../lib/stellar-recipient.mjs";
+import { paymentMemo } from "../lib/payment-memo.mjs";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { CIRCLE_USDC_ISSUER, type Mode } from "./wallet";
 import { xlmFunding, fundingMessage } from "../lib/stellar-funding.mjs";
@@ -5,17 +8,18 @@ import { validTransferAmount, validRecipient, expiryMinutesAllowed } from "../li
 
 export type TransferInput = {
   wallet: string; mode: Mode; asset: string; amount: string;
-  contact: string; confirmation: string; expiry: string; note?: string;
+  contact: string; confirmation: string; expiry: string; note?: string; memoType?: string; memo?: string;
 };
 export const transferKey = (input: TransferInput) =>
-  JSON.stringify([input.wallet, input.mode, input.asset, input.amount, input.contact.trim(), input.confirmation.trim(), input.expiry, input.note || ""]);
+  JSON.stringify([input.wallet, input.mode, input.asset, input.amount, input.contact.trim(), input.confirmation.trim(), input.expiry, input.note || "", input.memoType || "none", input.memo || ""]);
 
 export async function prepareTransfer(input: TransferInput) {
   const { wallet, mode, asset, expiry } = input;
   const contact = input.contact.trim();
   const amount = input.amount.trim();
-  if (!wallet || !validTransferAmount(amount)) throw new Error("Enter a positive amount with up to 7 decimal places.");
-  if (!validRecipient(contact, input.confirmation) || (!contact.includes("@") && !StellarSdk.StrKey.isValidEd25519PublicKey(contact))) throw new Error("Enter a valid wallet address or confirm the recipient email.");
+  const amountUnits=parseStellarAmount(amount);
+  if (!wallet || amountUnits===null || !validTransferAmount(amount)) throw new Error("Enter a positive amount with up to 7 decimal places.");
+  if (!validRecipient(contact, input.confirmation) || (!contact.includes("@") && !validDirectAddress(contact))) throw new Error("Enter a valid wallet address or confirm the recipient email.");
   if (!expiryMinutesAllowed(expiry)) throw new Error("Choose a supported claim window.");
   const live = mode === "live";
   const passphrase = live ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
@@ -24,6 +28,9 @@ export async function prepareTransfer(input: TransferInput) {
   const issuer = asset === "XLM" ? "native" : live ? CIRCLE_USDC_ISSUER : (await fetch("/api/sends?issuerOnly=1").then(r => r.json())).issuer;
   const assetObj = asset === "XLM" ? StellarSdk.Asset.native() : new StellarSdk.Asset("USDC", issuer);
   const isAddress = !contact.includes("@");
+  const memo=paymentMemo(isAddress?input.memoType:"none",input.memo);
+  const muxed=isAddress&&contact.startsWith("M");
+  if(muxed&&memo.type!=="none")throw Error("A muxed address already contains a recipient ID. Do not add a memo.");
   const id = crypto.randomUUID().replace(/-/g,"").slice(0,24);
   const expiresAt = new Date(Date.now() + Number(expiry) * 60000);
   let escrowTicket: string | undefined;
@@ -41,21 +48,22 @@ export async function prepareTransfer(input: TransferInput) {
   let activatesAccount = false;
   if (isAddress) {
     let account: any;
-    try { account = await horizon.loadAccount(destination); }
+    try { account = await horizon.loadAccount(baseAddress(destination)); }
     catch (error: any) {
       if (error?.response?.status !== 404) throw new Error("Could not check the recipient wallet. Try again.");
-      if (asset !== "XLM") throw new Error("This address is not active on this network. Ask the recipient to activate their Stellar account first. No money was sent.");
+      if (muxed || asset !== "XLM") throw new Error("This address is not active on this network. Ask the recipient to activate their Stellar account first. No money was sent.");
       const latest = await horizon.ledgers().order("desc").limit(1).call();
-      const minimum = Number(latest.records[0]?.base_reserve_in_stroops) * 2 / 1e7;
-      if (!Number.isFinite(minimum) || minimum <= 0) throw new Error("Could not check the minimum activation balance. Try again.");
-      if (Number(amount) < minimum) throw new Error(`A new Stellar account needs at least ${minimum} XLM to activate. No money was sent.`);
+      const reserve = Number(latest.records[0]?.base_reserve_in_stroops);
+      if (!Number.isSafeInteger(reserve) || reserve <= 0) throw new Error("Could not check the minimum activation balance. Try again.");
+      const minimum = BigInt(reserve)*2n;
+      if (amountUnits < minimum) throw new Error(`A new Stellar account needs at least ${formatStroops(minimum)} XLM to activate. No money was sent.`);
       activatesAccount = true;
     }
-    if (account && (account.data_attr?.["config.memo_required"] === "MQ==" || account.data?.["config.memo_required"] === "MQ==")) throw new Error("This recipient requires a transaction memo. Ask them for an address that can receive without a memo.");
-    if (asset !== "XLM" && destination !== issuer) {
+    if (!muxed && memo.type==="none" && account && (account.data_attr?.["config.memo_required"] === "MQ==" || account.data?.["config.memo_required"] === "MQ==")) throw new Error("This recipient requires a memo. Enter the memo provided by their exchange.");
+    if (asset !== "XLM" && baseAddress(destination) !== issuer) {
       const trust = account.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
       if (!trust || trust.is_authorized === false) throw new Error("This wallet cannot receive USDC yet. Ask the recipient to enable USDC in Receive. No money was sent.");
-      if (trust.limit && Number(trust.limit) - Number(trust.balance) - Number(trust.buying_liabilities || 0) < Number(amount)) throw new Error("This wallet cannot receive that much USDC. Ask the recipient to increase their receiving limit. No money was sent.");
+      if (trust.limit && !hasTrustlineCapacity(trust,amount)) throw new Error("This wallet cannot receive that much USDC. Ask the recipient to increase their receiving limit. No money was sent.");
     }
   }
   let source:any;
@@ -63,7 +71,8 @@ export async function prepareTransfer(input: TransferInput) {
   catch(error:any){if(error?.response?.status===404)throw new Error("Receive XLM on Stellar to activate your wallet before sending. No money was sent.");throw error;}
   const held = asset === "XLM" ? source.balances.find((b: any) => b.asset_type === "native") : source.balances.find((b: any) => b.asset_code === "USDC" && b.asset_issuer === issuer);
   if (!held) throw new Error("Enable this asset in your wallet before sending.");
-  if (Number(held.balance) - Number(held.selling_liabilities || 0) < Number(amount)) throw new Error("Not enough " + asset + " in this wallet.");
+  const heldUnits=parseStellarAmount(held.balance),liabilities=parseStellarAmount(held.selling_liabilities??"0");
+  if (heldUnits===null || liabilities===null || heldUnits-liabilities < amountUnits) throw new Error("Not enough " + asset + " in this wallet.");
   // Only disposable Testnet email escrow may use test reserve sponsorship.
   // Ordinary payments, including USDC, pay their own XLM fees.
   let sponsorCover: string | null = null;
@@ -74,11 +83,13 @@ export async function prepareTransfer(input: TransferInput) {
   const latest = await horizon.ledgers().order("desc").limit(1).call();
   const baseReserveStroops=Number(latest.records[0]?.base_reserve_in_stroops);
   const lockedReserve = !ready && !sponsorCover ? baseReserveStroops * 2 / 1e7 : 0;
-  const funding=xlmFunding(source,{baseReserveStroops,feeStroops:sponsorCover?0:Number(StellarSdk.BASE_FEE),additionalReserves:!ready&&!sponsorCover?2:0,xlmAmount:asset==="XLM"?Number(amount):0});
+  const funding=xlmFunding(source,{baseReserveStroops,feeStroops:sponsorCover?0:Number(StellarSdk.BASE_FEE),additionalReserves:!ready&&!sponsorCover?2:0,xlmAmount:asset==="XLM"?amount:0});
   if(!funding.ready)throw new Error(fundingMessage(funding));
   const expirySeconds = String(Math.floor(expiresAt.getTime() / 1000));
   const builder = new StellarSdk.TransactionBuilder(source, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase });
   if(escrowMemo)builder.addMemo(StellarSdk.Memo.hash(escrowMemo));
+  else if(memo.type==="text")builder.addMemo(StellarSdk.Memo.text(memo.value));
+  else if(memo.type==="id")builder.addMemo(StellarSdk.Memo.id(memo.value));
   if (activatesAccount) builder.addOperation(StellarSdk.Operation.createAccount({destination,startingBalance:amount}));
   else if (ready) builder.addOperation(StellarSdk.Operation.payment({ destination, asset: assetObj, amount }));
   else {
@@ -93,7 +104,7 @@ export async function prepareTransfer(input: TransferInput) {
     if (sponsorCover) builder.addOperation(StellarSdk.Operation.endSponsoringFutureReserves({ source: wallet }));
   }
   const tx = builder.setTimeout(900).build();
-  return { key: transferKey(input), amount, contact, asset, wallet, mode, live, network, passphrase, horizon, issuer, destination, id, escrowTicket, ready, activatesAccount, sponsorCover, expiresAt, lockedReserve, tx, preparedAt: Date.now() };
+  return { key: transferKey(input), amount, contact, asset, wallet, mode, live, network, passphrase, horizon, issuer, destination, id, escrowTicket, memoType:memo.type, memo:memo.value, ready, activatesAccount, sponsorCover, expiresAt, lockedReserve, tx, preparedAt: Date.now() };
 }
 export type PreparedTransfer = Awaited<ReturnType<typeof prepareTransfer>>;
 

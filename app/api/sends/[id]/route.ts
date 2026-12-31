@@ -11,7 +11,7 @@ import { cancelReminder, sendClaimEmails, emailCredsFor } from "@/lib/email";
 import { hashValue, verifySenderProof, publicSend, maskedSend } from "@/lib/vault";
 import { authenticateKey, presentedKey } from "@/lib/api-keys";
 import { requestOwner } from "@/lib/owner-auth";
-import { rateLimited, clientKey } from "@/lib/rate-limit";
+import { rateLimited, clientKey, guardRequest } from "@/lib/rate-limit";
 import { recordActivity } from "@/lib/activity";
 import { baseUrl } from "@/lib/site-url";
 
@@ -28,6 +28,7 @@ async function canSeeFull(req: NextRequest, send: any) {
 }
 
 export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  const blocked=await guardRequest(req,"send-detail-read",120);if(blocked)return blocked;
   const { id } = await ctx.params;
   const send = await findSend(id);
   if (!send) return NextResponse.json({ error: "Send not found" }, { status: 404 });

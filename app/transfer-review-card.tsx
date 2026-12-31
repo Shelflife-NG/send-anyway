@@ -10,6 +10,7 @@ export function TransferReviewCard({ review, busy, onEdit, onConfirm }: {
       <p className="review-amount num">{review.amount} <small>{review.asset}</small></p>
       <dl className="kv">
         <dt>Recipient</dt><dd className="review-recipient">{review.contact}</dd>
+        {review.memoType!=="none"&&<><dt>Memo</dt><dd className="review-recipient">{review.memo}</dd></>}
         <dt>Network</dt><dd>{review.live ? "Stellar mainnet" : "Stellar testnet · Test assets"}</dd>
         <dt>Recipient receives</dt><dd className="num">{review.amount} {review.asset}</dd>
         <dt>Delivery</dt><dd>{review.activatesAccount ? "Activate wallet with XLM" : review.ready ? "Direct to wallet" : review.contact.includes("@") ? "Private claim link" : "Waiting for recipient to claim"}</dd>

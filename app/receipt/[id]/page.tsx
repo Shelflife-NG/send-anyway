@@ -5,8 +5,10 @@ import { Logo } from "../../site";
 import { PageStatus } from "../../page-status";
 import { useToast } from "../../toast";
 import { AssetIcon } from "../../asset-icon";
-import { ReceiptActions } from "../../receipt-actions";
-import { formatReceiptAmount, receiptPresentation, shouldPollReceipt } from "../../../lib/receipt-presentation.mjs";
+import { ArrowSquareOut, DownloadSimple, ShareNetwork } from "@phosphor-icons/react";
+import { downloadReceiptImage } from "../../receipt-image";
+import { receiptPath } from "../../receipt-actions";
+import { formatReceiptAmount, receiptPresentation, shouldPollReceipt, receiptDocumentTitle } from "../../../lib/receipt-presentation.mjs";
 
 // Minimal fintech receipt. One amount, one status, few rows, share link.
 // Works for send, claim and swap, signed in or not.
@@ -14,7 +16,8 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
   const { id } = use(params);
   const [receipt, setReceipt] = useState<any>(null);
   const [state, setState] = useState("loading");
-  const [copied, setCopied] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const toast = useToast();
 
   useEffect(() => {
@@ -46,17 +49,37 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
   const when = receipt?.createdAt
     ? new Date(receipt.createdAt).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })
     : "";
-  const explorer = receipt?.txHash
+  const explorer = /^[a-f0-9]{64}$/i.test(receipt?.txHash || "")
     ? `https://stellar.expert/explorer/${live ? "public" : "testnet"}/tx/${receipt.txHash}`
     : "";
 
+  const publicUrl = () => window.location.origin + receiptPath(encodeURIComponent(id) + (live ? "?n=mainnet" : ""));
+  async function download() {
+    if (!receipt || downloading) return;
+    setDownloading(true);
+    try { await downloadReceiptImage(receipt, publicUrl()); }
+    catch { toast("Could not save the receipt image. Try again.", "err"); }
+    finally { setDownloading(false); }
+  }
+  async function share() {
+    if (sharing) return;
+    setSharing(true);
+    try {
+      const url = publicUrl();
+      if (typeof navigator.share === "function") {
+        try { await navigator.share({title:"Anyway receipt",url}); return; }
+        catch (error) { if ((error as Error)?.name === "AbortError") return; }
+      }
+      await navigator.clipboard.writeText(url);
+      toast("Receipt link copied.", "ok");
+    } catch { toast("Could not share the receipt. Try again.", "err"); }
+    finally { setSharing(false); }
+  }
   return (
-    <div className="claim-wrap receipt-wrap">
+    <div className="claim-wrap receipt-wrap simplified-receipt">
       <header className="claim-top">
         <Logo />
-        {receipt && (live
-          ? <span className="live-tag">Live</span>
-          : <span className="testnet-tag">Testnet · No real value</span>)}
+        {receipt && !live && <span className="testnet-tag">Test mode</span>}
       </header>
       <main className="claim-card receipt-card">
         {state === "loading" && <PageStatus title="Loading receipt" compact />}
@@ -71,11 +94,11 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
         {state === "done" && receipt && (
           <>
             <div className="receipt-summary" aria-live="polite">
-              <span className={`receipt-status receipt-status-${presentation.tone}`}>{presentation.label}</span>
-              <h1 className="receipt-title">{receipt.title}</h1>
+              <h1 className="receipt-title">{receiptDocumentTitle(receipt.status,receipt.kind)}</h1>
             {receipt.amount
               ? <div className="claim-amount num">{formatReceiptAmount(receipt.amount)} <small className="asset-label"><AssetIcon asset={receipt.asset} size={22}/>{receipt.asset}</small></div>
               : null}
+              <span className={`receipt-status receipt-status-${presentation.tone}`}>{presentation.label}</span>
               {receipt.detail && <p className="muted receipt-detail">{receipt.detail}</p>}
               {receipt.status === "failed" && <p className="muted receipt-detail">This transaction did not complete.</p>}
             </div>
@@ -83,6 +106,7 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
               {receipt.from && <><dt>From</dt><dd className="mono">{receipt.from}</dd></>}
               {receipt.to && <><dt>To</dt><dd>{receipt.to}</dd></>}
               {receipt.receivingWallet && <><dt>Receiving wallet</dt><dd className="mono" style={{overflowWrap:"anywhere",minWidth:0}}>{receipt.receivingWallet}</dd></>}
+              {receipt.assetIssuer && <><dt>Asset issuer</dt><dd className="mono" style={{overflowWrap:"anywhere"}}>{receipt.assetIssuer}</dd></>}
               {receipt.checkedAt && <><dt>Status checked</dt><dd className="num">{new Date(receipt.checkedAt).toLocaleString(undefined,{day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}</dd></>}
               {when && <><dt>Date</dt><dd className="num">{when}</dd></>}
               {receipt.expiresAt && <><dt>Claim before</dt><dd className="num">{new Date(receipt.expiresAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</dd></>}
@@ -91,24 +115,18 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
                 <>
                   <dt>{presentation.transaction}</dt>
                   <dd>
-                    <span className="mono receipt-hash-short">{receipt.txHash.slice(0, 8)}…{receipt.txHash.slice(-6)}</span>
+                    {explorer ? <a className="receipt-verification-link mono" href={explorer} target="_blank" rel="noreferrer" aria-label={presentation.explorer + " on Stellar"}>{receipt.txHash.slice(0, 8)}…{receipt.txHash.slice(-6)} <ArrowSquareOut size={15} aria-hidden="true"/></a> : <span className="mono">{receipt.txHash}</span>}
                     <span className="mono receipt-hash-print">{receipt.txHash}</span>
-                    <button type="button" className="copy-btn" onClick={async () => {
-                      try { await navigator.clipboard.writeText(receipt.txHash); } catch { toast("Could not copy the transaction ID.", "err"); return; }
-                      setCopied(true);
-                      setTimeout(() => setCopied(false), 1600);
-                    }}>{copied ? "Copied" : "Copy"}</button>
                   </dd>
                 </>
               )}
             </dl>
-            <div className="receipt-tools">
-              <ReceiptActions id={`${id}${live ? "?n=mainnet" : ""}`} showView={false} />
-              <button type="button" className="btn-ghost receipt-explorer" onClick={()=>window.print()}>Print or save as PDF</button>
-              {explorer && <a className="btn-ghost receipt-explorer" href={explorer} target="_blank" rel="noreferrer">{presentation.explorer} on Stellar</a>}
-              <Link className="btn claim-btn" href="/wallet">Open wallet</Link>
+            <div className="receipt-tools simplified-receipt-tools">
+              <button type="button" className="btn" onClick={download} disabled={downloading}><DownloadSimple size={19}/>{downloading ? "Saving image…" : receiptDocumentTitle(receipt.status,receipt.kind)==="Transaction receipt"?"Download receipt":"Download image"}</button>
+              <button type="button" className="btn-ghost" onClick={share} disabled={sharing}><ShareNetwork size={19}/>Share link</button>
             </div>
-            <p className="muted small receipt-print-note">A printed receipt is a snapshot. Check the current transaction status on Stellar before relying on it.</p>
+            <Link className="receipt-inline-link receipt-wallet-link" href="/wallet">Open wallet</Link>
+            <p className="muted small receipt-print-note">A saved receipt is a snapshot. Check the current status using the receipt link.</p>
           </>
         )}
       </main>

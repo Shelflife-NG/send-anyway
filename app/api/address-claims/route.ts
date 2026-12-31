@@ -2,7 +2,7 @@ import { NextRequest,NextResponse } from "next/server";
 import * as Stellar from "@stellar/stellar-sdk";
 import { horizonFor,testAssetIssuer,findSend } from "@/lib/stellar";
 import { verifySenderProof,hashValue } from "@/lib/vault";
-import { clientKey,rateLimited } from "@/lib/rate-limit";
+import { clientKey,rateLimited, guardRequest } from "@/lib/rate-limit";
 import { POST as recordTransfer } from "../sends/route";
 const circle="GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
 function incoming(balance:any,wallet:string,network:string){
@@ -16,6 +16,7 @@ function incoming(balance:any,wallet:string,network:string){
   return {balanceId:balance.id,amount:balance.amount,asset:balance.asset==="native"?"XLM":"USDC",issuer,destination:wallet,sender:sender.destination,expiresAt,network};
 }
 export async function GET(req:NextRequest){
+  const blocked=await guardRequest(req,"address-claims-read",60);if(blocked)return blocked;
   const wallet=req.nextUrl.searchParams.get("wallet")||"",network=req.nextUrl.searchParams.get("network")||"testnet";
   if(!Stellar.StrKey.isValidEd25519PublicKey(wallet)||!["testnet","mainnet"].includes(network))return NextResponse.json({error:"Invalid wallet."},{status:400});
   try{

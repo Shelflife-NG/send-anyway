@@ -1,3 +1,5 @@
+import { sameStellarAmount } from "./stellar-amount.mjs";
+import { operationRecipient } from "./stellar-recipient.mjs";
 import { managedEscrowAddress } from "./managed-email";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import fs from "fs";
@@ -170,7 +172,7 @@ export async function readReceivers(owner:string,network:string,offset:number,li
     coalesce(sum(case when asset='XLM' and amount ~ '^[0-9]+(\\.[0-9]+)?$' then amount::numeric else 0 end),0)::text as xlm
     from sends where (owner=${owner} or sender=${owner}) and network=${network}
     group by contact order by max(created_at) desc,contact asc offset ${offset} limit ${limit+1}`;
-  return {receivers:rows.slice(0,limit).map((r:any)=>({key:r.contact,contact:r.contact,count:r.count,waiting:r.waiting,last:new Date(r.last).toISOString(),totals:{...(Number(r.usdc)?{USDC:r.usdc}:{}),...(Number(r.xlm)?{XLM:r.xlm}:{})}})),nextOffset:rows.length>limit?offset+limit:null};
+  return {receivers:rows.slice(0,limit).map((r:any)=>({key:r.contact,contact:r.contact,count:r.count,waiting:r.waiting,last:new Date(r.last).toISOString(),totals:{...(!/^0(?:\.0+)?$/.test(r.usdc)?{USDC:r.usdc}:{}),...(!/^0(?:\.0+)?$/.test(r.xlm)?{XLM:r.xlm}:{})}})),nextOffset:rows.length>limit?offset+limit:null};
 }
 
 export async function saveStore(store: { sends: Send[]; webhooks: WebhookLog[] }) {
@@ -408,7 +410,7 @@ export async function verifyTxOnChain(send:any,hash:string,action:"claimed"|"ret
  if(!records.some((op:any)=>op.type==="claim_claimable_balance"&&op.balance_id===send.balanceId&&op.claimant===claimant))return false;
  if(action==="returned")return true;
  if(destination===claimant)return !send.escrowSecretEnc;
- return records.some((op:any)=>op.type==="payment"&&op.from===claimant&&op.to===destination&&amountKey(op.amount)===amountKey(send.amount)&&(send.asset==="XLM"?op.asset_type==="native":op.asset_code===send.asset&&op.asset_issuer===send.issuer));
+ return records.some((op:any)=>op.type==="payment"&&op.from===claimant&&op.to===destination&&sameStellarAmount(op.amount,send.amount)&&(send.asset==="XLM"?op.asset_type==="native":op.asset_code===send.asset&&op.asset_issuer===send.issuer));
  }catch{return false;}
 }
 
@@ -443,10 +445,6 @@ export async function findSend(id: string, network?:string, tx?:string):Promise<
   const rows=await sql`select * from sends where id=${id} or (${tx||null}::text is not null and network=${network||null} and lower(create_tx)=${tx||null}) limit 1`;
   return rows[0]?sendFromRow(rows[0]):undefined;
 }
-function amountKey(value:unknown){
- const m=String(value).match(/^(\d*?)(?:\.(\d{1,7}))?$/);if(!m||(!m[1]&&!m[2]))return null;
- try{return BigInt(m[1]||"0")*10000000n+BigInt((m[2]||"").padEnd(7,"0"));}catch{return null;}
-}
 function beforeMatches(predicate:any,expiresAt:string){
  const at=predicate?.abs_before?Date.parse(predicate.abs_before):Number(predicate?.abs_before_epoch)*1000;
  return Number.isFinite(at)&&Math.abs(at-Date.parse(expiresAt))<1000;
@@ -461,9 +459,9 @@ export async function verifyCreateTx(send: any) {
     const expectedIssuer=send.asset==="XLM"?"native":send.network==="mainnet"?CIRCLE_USDC_ISSUER:testAssetIssuer();
     if(send.issuer!==expectedIssuer)return false;
     const matches=(ops.records||[]).map((op:any,index:number)=>({op,index})).filter(({op}:any)=>{
-      if(op.source_account!==send.sender || amountKey(op.type==="create_account"?op.starting_balance:op.amount)!==amountKey(send.amount))return false;
+      if(op.source_account!==send.sender || !sameStellarAmount(op.type==="create_account"?op.starting_balance:op.amount,send.amount))return false;
       if(send.route==="direct"&&op.type==="create_account")return send.asset==="XLM"&&op.funder===send.sender&&op.account===send.destination;
-      if(send.route==="direct")return op.type==="payment" && op.from===send.sender && op.to===send.destination && (send.asset==="XLM"?op.asset_type==="native":op.asset_code==="USDC"&&op.asset_issuer===expectedIssuer);
+      if(send.route==="direct")return op.type==="payment" && op.from===send.sender && operationRecipient(op)===send.destination && (send.asset==="XLM"?op.asset_type==="native":op.asset_code==="USDC"&&op.asset_issuer===expectedIssuer);
       if(op.type!=="create_claimable_balance"||op.asset!==(send.asset==="XLM"?"native":"USDC:"+expectedIssuer))return false;
       const claimants=op.claimants||[];
       return claimants.length===2 && claimants.some((c:any)=>c.destination===send.destination&&beforeMatches(c.predicate,send.expiresAt)) && claimants.some((c:any)=>c.destination===send.sender&&beforeMatches(c.predicate?.not,send.expiresAt));
@@ -486,42 +484,61 @@ export function webhookSignature(secret: string, payload: string) {
   return crypto.createHmac("sha256", secret).update(payload).digest("hex");
 }
 
-type DeliveryJob = {id:string; event:string; send_id:string; payload:string; owner:string|null; via_api:boolean; attempts:number};
+type DeliveryJob = {id:string; event:string; send_id:string; payload:string; owner:string|null; via_api:boolean; attempts:number; lease?:string};
 async function deliverJob(job:DeliveryJob){
   const sql=db();
-  let target = "", developerTarget=false, secret=process.env.WEBHOOK_SECRET||"";
-  if (job.via_api && job.owner) {
-    const {devSecrets}=await import("./dev-config");
-    const dev=await devSecrets(job.owner);
-    if(dev?.webhookUrl){target=dev.webhookUrl;developerTarget=true;secret=dev.webhookSecret||"";}
-  }
-  if(!target)target=baseUrl("http://localhost:3210")+"/api/webhook-receiver";
-  const signature=secret?webhookSignature(secret,job.payload):"";
-  let delivered=false;
+  let target = "", developerTarget=false, secret="";
+  let delivered=false, signature="";
   try{
-    if(secret)delivered=developerTarget?await deliverDeveloperWebhook(target,job.payload,signature):
-      (await fetch(target,{method:"POST",headers:{"content-type":"application/json","x-anyway-signature":signature},body:job.payload,signal:AbortSignal.timeout(8000),redirect:"error"})).ok;
+    if (job.via_api) {
+      // Never report the internal receiver as the developer's delivery.
+      const {devSecrets}=await import("./dev-config");
+      const dev=job.owner?await devSecrets(job.owner):null;
+      target=dev?.webhookUrl||""; developerTarget=true; secret=dev?.webhookSecret||"";
+    }else {
+      target=baseUrl("http://localhost:3210")+"/api/webhook-receiver";
+      secret=process.env.WEBHOOK_SECRET||"";
+    }
+    if(target&&secret){
+      signature=webhookSignature(secret,job.payload);
+      delivered=developerTarget?await deliverDeveloperWebhook(target,job.payload,signature):
+        (await fetch(target,{method:"POST",headers:{"content-type":"application/json","x-anyway-signature":signature},body:job.payload,signal:AbortSignal.timeout(8000),redirect:"error"})).ok;
+    }
   }catch{}
   const attempts=job.attempts+1;
   let targetHost="";try{targetHost=new URL(target).host;}catch{}
-  await saveStore({sends:[],webhooks:[{id:job.id,event:job.event,sendId:job.send_id,signature:signature.slice(0,16)+"...",delivered,at:new Date().toISOString(),attempts,target:targetHost}]});
-  if(sql)await sql`update webhook_jobs set attempts=${attempts}, delivered=${delivered},
-    next_attempt_at=now()+(${Math.min(3600,30*2**Math.min(attempts,7))}*interval '1 second'),locked_until=null
-    where id=${job.id}`;
+  const masked=signature?signature.slice(0,16)+"...":"";
+  if(sql){
+    // Queue state and delivery evidence commit together; an expired/reclaimed
+    // lease cannot overwrite another worker's later attempt.
+    const rows=await sql`with updated as (
+      update webhook_jobs set attempts=${attempts}, delivered=${delivered},
+        next_attempt_at=now()+(${Math.min(3600,30*2**Math.min(attempts,7))}*interval '1 second'),locked_until=null
+      where id=${job.id} and locked_until=${job.lease||null}::timestamptz
+      returning id,event,send_id,delivered,attempts
+    ) insert into webhooks(id,event,send_id,signature,delivered,at,attempts,target)
+      select id,event,send_id,${masked},delivered,now(),attempts,${targetHost} from updated
+      on conflict(id) do update set signature=excluded.signature,delivered=excluded.delivered,
+        at=excluded.at,attempts=excluded.attempts,target=excluded.target returning delivered`;
+    if(!rows.length)throw Error("Webhook delivery lease lost");
+  }else await saveStore({sends:[],webhooks:[{id:job.id,event:job.event,sendId:job.send_id,signature:masked,delivered,at:new Date().toISOString(),attempts,target:targetHost}]});
   return delivered;
 }
-export async function processWebhookJobs(limit=5,id?:string){
+export async function processWebhookJobs(limit=5,id?:string,network?:string){
   const sql=db();
-  if(!sql)return 0;
-  // Atomic job claim; expired leases recover interrupted workers.
+  if(!sql)return {attempted:0,delivered:0,failed:0,errors:0};
   const jobs:DeliveryJob[]=await sql`with due as (
-    select id from webhook_jobs where not delivered and attempts<8 and next_attempt_at<=now()
-    and (locked_until is null or locked_until<=now()) and (${id||null}::text is null or id=${id||null})
-    order by next_attempt_at limit ${Math.min(10,limit)} for update skip locked
+    select j.id from webhook_jobs j join sends s on s.id=j.send_id
+    where not j.delivered and j.attempts<8 and j.next_attempt_at<=now()
+    and (j.locked_until is null or j.locked_until<=now()) and (${id||null}::text is null or j.id=${id||null})
+    and (${network||null}::text is null or s.network=${network||null})
+    order by j.next_attempt_at limit ${Math.min(10,limit)} for update of j skip locked
   ) update webhook_jobs j set locked_until=now()+interval '2 minutes'
-    from due where j.id=due.id returning j.*`;
-  await Promise.all(jobs.map(job=>deliverJob(job).catch(()=>false)));
-  return jobs.length;
+    from due where j.id=due.id returning j.*,j.locked_until::text as lease`;
+  const results=await Promise.allSettled(jobs.map(deliverJob));
+  const delivered=results.filter(r=>r.status==="fulfilled"&&r.value).length;
+  const failed=results.filter(r=>r.status==="fulfilled"&&!r.value).length;
+  return {attempted:jobs.length,delivered,failed,errors:jobs.length-delivered-failed};
 }
 export async function fireWebhook(event: string, send: Send) {
   const id=crypto.createHash("md5").update(send.id+":"+event).digest("hex");
@@ -539,3 +556,4 @@ export async function fireWebhook(event: string, send: Send) {
   await processWebhookJobs(1,id);
   return true;
 }
+

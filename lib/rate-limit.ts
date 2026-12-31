@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import { isIP } from "node:net";
 import { database } from "./database";
 
 const buckets = new Map<string, { count: number; resetAt: number }>();
@@ -26,6 +27,23 @@ export async function rateLimited(key: string, limit: number, windowMs = 60000) 
 }
 
 export function clientKey(req: { headers: { get(name: string): string | null } }, scope: string) {
-  const ip = (req.headers.get("x-forwarded-for") || "local").split(",")[0].trim();
+  // Vercel overwrites x-forwarded-for at ingress. In other hosting
+  // environments do not accept caller-supplied identity without a trusted proxy.
+  const forwarded = req.headers.get("x-forwarded-for")?.trim() || "";
+  const ip = process.env.VERCEL === "1" && isIP(forwarded) ? forwarded : "local";
   return `${scope}:${ip}`;
+}
+
+
+// Keep read budgets separate from mutation budgets so polling cannot exhaust
+// the sender's ability to record or recover an already approved transfer.
+export async function guardRequest(req: Request, scope: string, limit: number) {
+  const headers = {"Cache-Control":"no-store", "Retry-After":"60"};
+  try {
+    if (!await rateLimited(clientKey(req, scope), limit)) return null;
+    return Response.json({error:"Too many requests. Try again in a minute."},{status:429,headers});
+  } catch {
+    // A database outage must not bypass shared rate limiting.
+    return Response.json({error:"Request checks temporarily unavailable. Try again shortly."},{status:503,headers});
+  }
 }

@@ -17,7 +17,9 @@ let databaseReady=true, recordingBlocked=false,broadcasts=0,recipientState="read
 let keyCreated=false, revoked=false, deny=false, omitEmail=false, otpSent=false, verified=false;
 const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,args:["--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--no-zygote"]});
 const context = await browser.newContext({viewport:{width:390,height:844}});
-await context.exposeFunction("__qaSign", (xdr,passphrase) => {
+let approvalGate = null;
+await context.exposeFunction("__qaSign", async (xdr,passphrase) => {
+  if (approvalGate) await approvalGate;
   if (deny) throw Error("Approval cancelled. Nothing was sent.");
   const tx=Stellar.TransactionBuilder.fromXDR(xdr,passphrase); tx.sign(key); return tx.toXDR();
 });
@@ -36,6 +38,7 @@ async function routeFixture(route) {
   let body={}; try { body=req.postDataJSON?.() || {}; } catch {}
   requests.push([url.hostname,path,req.method(),body.action||""]);
   if (url.origin===base) {
+    if(path==="/api/market-rates")return fulfill(route,{rates:{xlmUsd:0.1,usdcUsd:1,fx:{USD:1,NGN:1500,EUR:0.9}}});
     if(path==="/api/health")return fulfill(route,{status:databaseReady?"ok":"migration-required"},databaseReady?200:503);
     if(path==="/api/address-claims")return fulfill(route,{claims:[]});
     if(path==="/api/transfer-intents"){
@@ -263,7 +266,7 @@ try {
       await drawer.getByRole("button",{name:"Resend claim link"}).waitFor();
       assert.equal(await drawer.getByRole("button",{name:"Cancel and return funds"}).count(),0);
       assert.equal(await drawer.getByText("Change recipient email",{exact:true}).count(),0);
-      const share=drawer.getByRole("button",{name:"Share receipt",exact:true});
+      const share=drawer.getByRole("link",{name:"View receipt",exact:true});
       await share.scrollIntoViewIfNeeded();
       const rect=await share.boundingBox();
       assert(rect&&rect.width>=100&&rect.height<=100,"receipt action crushed: "+width);
@@ -296,6 +299,22 @@ try {
     assert(m&&m.width<=380&&m.x>400,"tablet menu not anchored");
     await page.keyboard.press("Escape");await menu.waitFor({state:"detached"});
     await page.setViewportSize({width:390,height:844});
+  });
+  await check("connected wallet settings do not request recovery backup",async()=>{
+    await open("/wallet/settings");await page.getByRole("button",{name:"Security",exact:true}).click();
+    await page.getByText(/Managed by /).waitFor();
+    assert.equal(await page.getByLabel("Recovery email address").count(),0);
+    assert.equal(await page.getByRole("button",{name:"Save encrypted backup",exact:true}).count(),0);
+    assert.equal(await page.getByRole("button",{name:"Set PIN",exact:true}).count(),0);
+    assert.equal(await page.getByRole("button",{name:"Set up backup",exact:true}).count(),0);
+  });
+  await check("muxed wallet address and memo review preserve routing",async()=>{
+    const muxed=new Stellar.MuxedAccount(new Stellar.Account(dest,"0"),"123").accountId();
+    await open("/wallet/send");await page.locator("#send-amount").fill("1");await page.locator("#send-recipient").fill(muxed);
+    await page.getByRole("button",{name:"Review transfer"}).click();await page.getByText("Direct to wallet",{exact:true}).waitFor();assert(await page.getByText(muxed,{exact:true}).isVisible());
+    await page.getByRole("button",{name:"Edit",exact:true}).click();await page.locator("#send-recipient").fill(dest);
+    await page.getByText("Memo (optional)",{exact:true}).click();await page.getByLabel("Memo type").selectOption("id");await page.getByLabel("Transaction memo").fill("12345");
+    await page.getByRole("button",{name:"Review transfer"}).click();await page.getByText("12345",{exact:true}).waitFor();
   });
   await check("unready address blocked before approval; no claim or broadcast",async()=>{
     const count=broadcasts;
@@ -335,8 +354,23 @@ try {
     await page.getByRole("button",{name:"Edit",exact:true}).click();
     await page.locator("#send-recipient").fill(dest); await review.click();
     await page.getByText("Direct to wallet",{exact:true}).waitFor();
-    deny=true; await page.getByRole("button",{name:"Confirm and send"}).click();
-    try { await page.getByText(/Approval (was )?cancelled/).first().waitFor(); assert.equal(submissions.length,0); } finally { deny=false; }
+    deny=true; let releaseApproval;
+    approvalGate=new Promise(resolve=>{releaseApproval=resolve;});
+    try {
+      await page.getByRole("button",{name:"Confirm and send"}).click();
+      await page.locator(".flow-exclusive.flow-waiting").waitFor();
+      for(const width of [320,390,768,1024,1440]){
+        await page.setViewportSize({width,height:844});
+        assert.equal(await page.locator(".flow-exclusive").count(),1);
+        assert.equal(await page.locator("#send-amount").count(),0);
+        assert.equal(await page.getByRole("button",{name:"Confirm and send"}).count(),0);
+        assert.equal(await page.getByText("Approve there, then come back to this page. Keep this page open.").count(),0);
+        assert.equal(await page.getByText(/Approve in xBull, then come back here/i).count(),0);
+      }
+      assert.equal(submissions.length,0);
+      releaseApproval(); await page.getByText(/Approval (was )?cancelled/).first().waitFor();
+      assert.equal(submissions.length,0);
+    } finally { releaseApproval(); approvalGate=null; deny=false; await page.setViewportSize({width:390,height:844}); }
     await review.click(); await page.getByRole("button",{name:"Confirm and send"}).click();
     await page.waitForURL("**/wallet/complete/**");
     await page.getByRole("heading",{name:"Payment sent",exact:true}).waitFor();
@@ -393,13 +427,13 @@ try {
     await page.getByRole("button",{name:"Confirm and send"}).click();
     await page.waitForURL("**/wallet/complete/**");
     await page.getByRole("heading",{name:"Waiting for recipient",exact:true}).waitFor();
-    await page.getByRole("button",{name:"Copy claim link",exact:true}).waitFor();
+    await page.getByRole("button",{name:"Share claim link",exact:true}).waitFor();
     assert.equal(submissions.at(-1).route,"claimable");
     assert.equal(new URL(page.url()).hash,"");
     assert.equal(await page.getByRole("button",{name:"Confirm and send"}).count(),0);
     await page.reload();
     await page.getByRole("heading",{name:"Waiting for recipient",exact:true}).waitFor();
-    assert.equal(await page.getByRole("button",{name:"Copy claim link",exact:true}).count(),0);
+    assert.equal(await page.getByRole("button",{name:"Share claim link",exact:true}).count(),0);
   });
   await check("claim email OTP, incorrect then valid, paste destination",async()=>{
     await open("/claim/sample01#fixture-token");
@@ -410,6 +444,10 @@ try {
     await page.getByLabel("Email verification code").fill("135790");
     await page.getByRole("button",{name:"Confirm",exact:true}).click();
     await page.getByRole("button",{name:/Paste address/}).click();
+    assert.equal(await page.locator(".claim-choices").count(),0);
+    await page.getByRole("button",{name:"Change",exact:true}).click();
+    await page.getByRole("button",{name:/Paste address/}).click();
+    assert.equal(await page.locator(".claim-choices").count(),0);
     await page.getByLabel("Your wallet address").fill(dest);
     await page.getByRole("button",{name:"Claim 30 USDC"}).click();
     await page.getByRole("heading",{name:"Payment received",exact:true}).waitFor();
@@ -516,6 +554,18 @@ try {
     }
     await page.setViewportSize({width:390,height:844});
   });
+  await check("wallet total combines XLM and USDC; currency preference persists",async()=>{
+    await open("/wallet/settings"); await page.getByLabel("Display currency").selectOption("USD");
+    await open("/wallet"); await page.locator(".balance-number").filter({hasText:"$110.00"}).waitFor();
+    assert(await page.locator(".wallet-asset-values").getByText("$10.00",{exact:true}).isVisible());
+    await open("/wallet/settings"); await page.getByLabel("Display currency").selectOption("NGN");
+    await open("/wallet"); await page.locator(".balance-number").filter({hasText:"₦165,000.00"}).waitFor();
+    await page.getByRole("button",{name:"Hide balance"}).click();
+    assert(!(await page.locator(".wallet-asset-values").allInnerTexts()).join(" ").includes("₦"));
+    await page.getByRole("button",{name:"Show balance"}).click();
+    await open("/wallet/settings");assert.equal(await page.getByLabel("Display currency").inputValue(),"NGN");
+    await page.getByLabel("Display currency").selectOption("USD");
+  });
   await check("balance privacy and direct activity pagination",async()=>{await open("/wallet");await page.getByRole("button",{name:"Hide balance"}).click();assert(await page.locator(".balance-number").innerText().then(t=>t.includes("••")));await page.getByRole("button",{name:"Show balance"}).click();await open("/wallet/activity");await page.getByRole("button",{name:"Load more",exact:true}).click();await page.getByText(/third@example.test/).first().waitFor();});
   await check("API tester",async()=>{await open("/developers/api-test");await page.getByLabel("Stellar address").fill(dest);await page.getByRole("button",{name:"Run request"}).click();await page.getByText("Response · HTTP 200").waitFor();});
   await check("receipt not found",async()=>{await open("/receipt/missing1");await page.getByRole("heading",{name:"Receipt not found"}).waitFor();});
@@ -542,12 +592,14 @@ try {
     const ap=await auth.newPage(); ap.on("pageerror",e=>errors.push(e.message)); ap.setDefaultTimeout(10000);
     try {
       await ap.goto(base+"/wallet");
-      await ap.getByRole("button",{name:"Connect a wallet"}).click();
+      await ap.getByRole("button",{name:"Other ways to sign in"}).click();await ap.getByRole("button",{name:"Connect a wallet"}).click();
       await ap.getByRole("heading",{name:"Connect your wallet"}).waitFor();
-      await ap.getByRole("button",{name:"Back to sign in"}).click();
+      await ap.getByRole("button",{name:"Back to sign-in options"}).click();
       await ap.getByRole("button",{name:"Use backup key"}).click();
-      await ap.getByRole("heading",{name:"Import your wallet"}).waitFor();
-      await ap.getByRole("button",{name:"Back to sign in"}).click();
+      await ap.getByRole("heading",{name:"Restore your wallet"}).waitFor();
+      assert.equal(await ap.getByLabel("Encrypted backup file").count(),0);
+      await ap.getByRole("button",{name:"Back to sign-in options"}).click();
+      await ap.getByRole("button",{name:"Back to sign in",exact:true}).click();
       await ap.getByRole("tab",{name:"Create wallet"}).click();
       assert.equal(await ap.getByLabel("Email address (optional)").count(),0);
       for(const theme of ["dark","light"]){
@@ -616,12 +668,15 @@ try {
       await ap.locator(".wallet-bottom-nav").getByRole("button",{name:"Home",exact:true}).click();
       await ap.getByRole("button",{name:"Set up backup"}).waitFor();
       await ap.getByRole("button",{name:"Set up backup"}).click();
+      await ap.getByRole("dialog",{name:"Email backup"}).waitFor();
       await ap.getByText("Confirm your email",{exact:true}).waitFor();
+      assert.equal(await ap.getByRole("button",{name:"Download encrypted backup",exact:true}).count(),0);
+      assert.equal(await ap.getByRole("button",{name:"View private key",exact:true}).count(),0);
       await ap.getByPlaceholder("you@example.com").fill("recovery@example.test");
       await ap.getByRole("button",{name:"Email me a code",exact:true}).click();
       await ap.getByPlaceholder("6-digit code").fill("135790");
       await ap.getByRole("button",{name:"Confirm",exact:true}).click();
-      await ap.getByText(/Email linked to this wallet|Signed in as/).waitFor();
+      await ap.getByText(/Email confirmed: recovery@example.test/).waitFor();
       await ap.getByRole("button",{name:"Save encrypted backup",exact:true}).click();
       await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
       await ap.getByRole("button",{name:"Approve",exact:true}).click();
@@ -634,7 +689,10 @@ try {
       await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
       await ap.getByRole("button",{name:"Approve",exact:true}).click();
       await ap.getByText(/Saved for recovery@example.test/).waitFor();
-      await ap.getByRole("button",{name:"Download encrypted backup",exact:true}).click();
+      assert.equal(await ap.getByLabel("Recovery email address").count(),0);
+      assert.equal(await ap.getByRole("button",{name:"Download encrypted backup",exact:true}).count(),0);
+      await ap.getByRole("button",{name:"Manage backup",exact:true}).click();
+      await ap.getByRole("dialog",{name:"Wallet backup"}).getByRole("button",{name:"Download encrypted backup",exact:true}).click();
       await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
       await ap.getByRole("button",{name:"Approve",exact:true}).click();
       const fileDialog=ap.getByRole("dialog",{name:"Save your recovery code"});
@@ -652,7 +710,7 @@ try {
         await offline.addInitScript(()=>Object.defineProperty(window,"PublicKeyCredential",{value:undefined,configurable:true}));
         await offline.route("**/*",routeFixture);
         const op=await offline.newPage();op.setDefaultTimeout(15000);
-        await op.goto(base+"/wallet");await op.getByRole("button",{name:"Use backup key"}).click();
+        await op.goto(base+"/wallet");await op.getByRole("button",{name:"Other ways to sign in"}).click();await op.getByRole("button",{name:"Use backup key"}).click();await op.getByRole("button",{name:"Encrypted backup file"}).click();
         await op.getByLabel("Encrypted backup file").setInputFiles(backupPath);
         await op.getByRole("button",{name:"Import wallet"}).click();
         const restoreDialog=op.getByRole("dialog",{name:"Restore wallet"});
@@ -667,9 +725,9 @@ try {
         await restore.addInitScript(()=>Object.defineProperty(window,"PublicKeyCredential",{value:undefined,configurable:true}));
         await restore.route("**/*",routeFixture);await restore.route("**/api/wallet-link",backupFixture);
         const rp=await restore.newPage();rp.on("pageerror",e=>errors.push(e.message));rp.setDefaultTimeout(15000);
-        await rp.goto(base+"/wallet");await rp.getByPlaceholder("you@example.com").fill("recovery@example.test");
+        await rp.goto(base+"/wallet");await rp.getByRole("button",{name:"Sign in with email",exact:true}).click();await rp.getByPlaceholder("you@example.com").fill("recovery@example.test");
         await rp.getByRole("button",{name:"Email me a code",exact:true}).click();
-        await rp.getByPlaceholder("6-digit code").fill("135790");await rp.getByRole("button",{name:"Sign in",exact:true}).click();
+        await rp.getByPlaceholder("6-digit code").fill("135790");assert.equal(await rp.getByPlaceholder("you@example.com").count(),0);await rp.getByRole("button",{name:"Sign in",exact:true}).click();
         const rd=rp.getByRole("dialog",{name:"Restore wallet"});await rd.locator("input").fill(recoveryCode);
         await rd.getByRole("button",{name:"Restore wallet",exact:true}).click();
         await rp.getByLabel("Wallet PIN",{exact:true}).fill("246810");
@@ -689,3 +747,4 @@ try {
 }finally{await browser.close();}
 console.log(JSON.stringify({layoutChecks:examined,routeCount:routes.length,failures,pageErrors:errors,recordedMockSends:submissions.length},null,2));
 if(failures.length||errors.length)process.exitCode=1;
+
