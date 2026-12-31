@@ -8,7 +8,6 @@ import { planActivationSettlement, ACTIVATION_BASE_FEE_STROOPS } from "../../lib
 const address = value => typeof value === "string" && S.StrKey.isValidEd25519PublicKey(value);
 const balanceId = value => typeof value === "string" && /^00000000[0-9a-f]{64}$/.test(value);
 const signerPresent = (tx, who) => tx.signatures.some(sig => S.Keypair.fromPublicKey(who).verify(tx.hash(),sig.signature));
-const operationBytes = (op) => op.toXDR("base64");
 function validRecord(record) {
   if (!record || record.asset !== "USDC" || !["mainnet","testnet"].includes(record.network) ||
       !address(record.sender) || !address(record.destination) || !address(record.issuer) ||
@@ -33,9 +32,19 @@ export function activationDepositOperations(record) {
     S.Operation.createClaimableBalance({asset:S.Asset.native(),amount:record.activationDeposit,claimants:expiryClaimants(record)}),
   ];
 }
-function exactOperations(tx,expected) {
-  const actual=tx.toEnvelope().value().tx().operations();
-  return actual.length===expected.length&&actual.every((op,i)=>operationBytes(op)===operationBytes(expected[i]));
+function exactOperations(tx,expected,network) {
+  // Rebuild the complete expected transaction using documented SDK APIs.
+  // Comparing hashes also rejects hidden preconditions and source changes;
+  // it does not depend on version-specific XDR union accessors.
+  try {
+    if(tx.operations.length!==expected.length||!tx.timeBounds||BigInt(tx.fee)%BigInt(expected.length)!==0n)return false;
+    const source=new S.Account(tx.source,(BigInt(tx.sequence)-1n).toString());
+    const b=new S.TransactionBuilder(source,{fee:(BigInt(tx.fee)/BigInt(expected.length)).toString(),networkPassphrase:authorityNetwork(network).passphrase});
+    if(tx.memo.type!=="none")b.addMemo(tx.memo);
+    for(const op of expected)b.addOperation(op);
+    const canonical=b.setTimebounds(Number(tx.timeBounds.minTime),Number(tx.timeBounds.maxTime)).build();
+    return Buffer.from(canonical.hash()).equals(Buffer.from(tx.hash()));
+  }catch{return false;}
 }
 export function validateActivationDepositXdr({record,ticketHash,xdr,now=Date.now()}) {
   validRecord(record);
@@ -44,7 +53,7 @@ export function validateActivationDepositXdr({record,ticketHash,xdr,now=Date.now
       tx.memo.type!=="hash" || Buffer.from(tx.memo.value).toString("hex")!==ticketHash ||
       !tx.timeBounds || Number(tx.timeBounds.minTime)!==0 || Number(tx.timeBounds.maxTime)*1000<=now ||
       Number(tx.timeBounds.maxTime)*1000>now+960000 || Date.parse(record.expiresAt)<=now ||
-      !exactOperations(tx,activationDepositOperations(record))) throw Error("Deposit differs from approved USDC and activation amounts.");
+      !exactOperations(tx,activationDepositOperations(record),record.network)) throw Error("Deposit differs from approved USDC and activation amounts.");
   return Buffer.from(tx.hash()).toString("hex");
 }
 // Only accept both IDs from the successful, previously bound transaction.
@@ -91,7 +100,7 @@ export function validateActivationSettlementXdr({record,recipient,account,baseRe
       Number(tx.timeBounds.maxTime)*1000<=now||Number(tx.timeBounds.maxTime)*1000>deadline||
       tx.memo.type!=="none"||!Number.isSafeInteger(Number(tx.fee))||Number(tx.fee)<operations.length*100||
       (record.claimFeeAllowance&&BigInt(tx.fee)!==BigInt(operations.length)*ACTIVATION_BASE_FEE_STROOPS)||
-      Number(tx.fee)>operations.length*1000||!exactOperations(tx,operations)||
+      Number(tx.fee)>operations.length*1000||!exactOperations(tx,operations,record.network)||
       (plan.requiresRecipientSignature ? tx.signatures.length!==1||!signerPresent(tx,recipient) : tx.signatures.length!==0))
     throw Error("Activation settlement differs from approved payment or refund.");
   return {tx,plan};
