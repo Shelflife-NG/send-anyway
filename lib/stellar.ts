@@ -410,7 +410,9 @@ export async function verifyTxOnChain(send:any,hash:string,action:"claimed"|"ret
  if(!records.some((op:any)=>op.type==="claim_claimable_balance"&&op.balance_id===send.balanceId&&op.claimant===claimant))return false;
  if(action==="returned")return true;
  if(destination===claimant)return !send.escrowSecretEnc;
- return records.some((op:any)=>op.type==="payment"&&op.from===claimant&&op.to===destination&&sameStellarAmount(op.amount,send.amount)&&(send.asset==="XLM"?op.asset_type==="native":op.asset_code===send.asset&&op.asset_issuer===send.issuer));
+ return records.some((op:any)=>
+   (op.type==="payment"&&op.from===claimant&&op.to===destination&&sameStellarAmount(op.amount,send.amount)&&(send.asset==="XLM"?op.asset_type==="native":op.asset_code===send.asset&&op.asset_issuer===send.issuer))||
+   (op.type==="create_account"&&send.asset==="XLM"&&op.source_account===claimant&&op.funder===claimant&&op.account===destination&&sameStellarAmount(op.starting_balance,send.amount)));
  }catch{return false;}
 }
 
