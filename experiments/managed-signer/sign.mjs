@@ -18,9 +18,11 @@ export function validateNetworkClaim({xdr,record,recipient,grantExpiresAt},publi
       Number(tx.fee)>2000||tx.memo.type!=="none")throw Error("Unexpected transaction");
   const [claim,pay]=tx.operations;
   const expectedAsset=record.asset==="XLM"?Stellar.Asset.native():record.asset==="USDC"?new Stellar.Asset("USDC",record.issuer):null;
-  if(!expectedAsset||claim.type!=="claimClaimableBalance"||claim.balanceId!==record.balanceId|| (claim.source&&claim.source!==publicKey)||
-      pay.type!=="payment"||(pay.source&&pay.source!==publicKey)||pay.destination!==recipient||!pay.asset.equals(expectedAsset)||
-      canonicalAmount(pay.amount)!==canonicalAmount(record.amount)||canonicalAmount(pay.amount)<=0n)throw Error("Transaction does not match approval");
+  const exactPayment=pay.type==="payment"&&expectedAsset&&pay.asset.equals(expectedAsset)&&canonicalAmount(pay.amount)===canonicalAmount(record.amount);
+  const exactCreation=pay.type==="createAccount"&&record.asset==="XLM"&&canonicalAmount(pay.startingBalance)===canonicalAmount(record.amount);
+  if(!expectedAsset||claim.type!=="claimClaimableBalance"||claim.balanceId!==record.balanceId||(claim.source&&claim.source!==publicKey)||
+      (!exactPayment&&!exactCreation)||(pay.source&&pay.source!==publicKey)||pay.destination!==recipient||
+      canonicalAmount(record.amount)<=0n)throw Error("Transaction does not match approval");
   return tx;
 }
 export function validateTestnetClaim(input,publicKey){return validateNetworkClaim(input,publicKey,"testnet");}
