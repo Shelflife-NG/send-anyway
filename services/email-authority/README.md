@@ -41,3 +41,12 @@ adapter and Cloudflare Workers deployment; no Google Cloud resources required.
 The shared authority core and SQL schema are unchanged. Existing Google
 instructions are retained only as an alternative. Both providers are
 Testnet-only; no wallet address change or automatic escrow migration.
+
+
+### Email USDC setup allowance and automatic refund
+
+For eligible email USDC payments, the authority quotes three Stellar base reserves plus a maximum 0.00007 XLM claim fee allowance. At a 0.5 XLM base reserve that is 1.50007 XLM: 1 XLM for a new account, 0.5 XLM for its USDC trustline, and 0.00007 XLM for the claim. The initial two-operation deposit has a separate minimum 0.00002 XLM fee. Two waiting claimable balances also temporarily lock four base reserves (2 XLM today) in the sender's account until claim or reclaim; this is not charged as a fee.
+
+The recipient receives the full quoted USDC. On claim the authority verifies the receiving wallet and uses only the missing reserve and exact settlement fee, returning all unused XLM to the original sender atomically. At the minimum fee bid, a fresh wallet uses 1.5 XLM reserve + 0.00006 XLM fee (refund 0.00001 XLM); a USDC-ready wallet uses 0 reserve + 0.00004 XLM fee (refund 1.50003 XLM). Partial setup uses only the shortfall. The reserve belongs to the recipient wallet and is not spendable while required. Fees and reserve amounts depend on network parameters; congestion can delay settlement rather than silently increase the signed fee. Expired unclaimed transfers can be reclaimed by the sender from Activity (both balances, separate reclaim fee).
+
+See the in-app [network fees guide](https://anyway.treshtech.dev/blog/network-fees).
