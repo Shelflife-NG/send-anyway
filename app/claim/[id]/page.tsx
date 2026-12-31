@@ -185,7 +185,9 @@ export default function ClaimPage() {
       }
 
       if(!fragment0&&(destination!==send.destination||!sign))throw Error("This payment is assigned to a specific wallet. Open or connect that exact wallet.");
-      if (send.managedEmailClaim && send.asset === "XLM" && fragment0 && !/^S[A-Z2-7]{55}$/.test(fragment0)) {
+      if(send.managedEmailClaim && send.activationDeposit && send.asset==="USDC" && fragment0){
+        // The sender already approved the reserve and claim fee allowance.
+      } else if (send.managedEmailClaim && send.asset === "XLM" && fragment0 && !/^S[A-Z2-7]{55}$/.test(fragment0)) {
         // The managed claim can create and fund a new Stellar account itself.
         try { await server().loadAccount(destination); }
         catch (e: any) {
@@ -226,9 +228,19 @@ export default function ClaimPage() {
       }
       if (!legacySecret) {
         setMessage("Wallet ready. Claiming your money into it...");
+        let activationXdr: string | undefined;
+        if(send.managedEmailClaim&&send.activationDeposit){
+          const prepared=await fetch("/api/claim",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"activation-prepare",id,token:fragment,grant:claimGrant,destination})});
+          const data=await prepared.json();
+          if(!prepared.ok)throw Error(data.error||"Could not prepare your claim. Try again.");
+          if(data.hash){setTx(data.hash);setClaimedTo(destination);setState("done");return;}
+          if(typeof data.xdr!=="string")throw Error("Could not prepare wallet activation.");
+          if(data.requiresRecipientSignature&&!sign)throw Error("Connect your wallet or create an Anyway wallet to approve USDC setup.");
+          activationXdr=data.requiresRecipientSignature?await sign!(data.xdr):data.xdr;
+        }
         const res = await fetch("/api/claim", {
           method: "POST", headers: { "content-type": "application/json" },
-          body: JSON.stringify({ action: "execute", id, token: fragment, grant:claimGrant, destination }),
+          body: JSON.stringify({ action: "execute", id, token: fragment, grant:claimGrant, destination,xdr:activationXdr }),
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Claim failed. Money still waiting safely.");

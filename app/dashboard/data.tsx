@@ -227,10 +227,13 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
       const horizon = new StellarSdk.Horizon.Server(live ? "https://horizon.stellar.org" : "https://horizon-testnet.stellar.org");
       const passphrase = live ? StellarSdk.Networks.PUBLIC : StellarSdk.Networks.TESTNET;
       const account = await horizon.loadAccount(wallet);
-      const tx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
-        .addOperation(StellarSdk.Operation.claimClaimableBalance({ balanceId: sel.balanceId }))
-        .setTimeout(180)
-        .build();
+      const builder = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
+        .addOperation(StellarSdk.Operation.claimClaimableBalance({ balanceId: sel.balanceId }));
+      if(sel.activationDeposit){
+        if(!sel.activationBalanceId)throw Error("Activation deposit is being reconciled. Check again before returning.");
+        builder.addOperation(StellarSdk.Operation.claimClaimableBalance({balanceId:sel.activationBalanceId}));
+      }
+      const tx=builder.setTimeout(180).build();
       const signed = await signWithWallet(kind, tx.toXDR(), passphrase, wallet, live ? "live" : "test", (next) => { if (next === "waiting") setApprovalMessage(`Approve in ${displayName}, then return here.`); if (next === "returned") setApprovalMessage("Checking wallet approval…"); if (next === "approved") setApprovalMessage("Processing…"); });
       const result: any = await horizon.submitTransaction(StellarSdk.TransactionBuilder.fromXDR(signed, passphrase));
       const saved = await fetch(`/api/sends/${sel.id}`, {
@@ -355,6 +358,9 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
               {sel.route === "claimable" && sel.status==="waiting" && sel.expiresAt && <><dt>Claim before</dt><dd className="num">{when(sel.expiresAt)}</dd></>}
               {sel.contact.includes("@")&&<><dt>Email delivery</dt><dd>{sel.emailStatus==="sent"?"Sent":["failed","limit","not-configured"].includes(sel.emailStatus)?"Not delivered":"Not confirmed"}</dd></>}
               <dt>Send tx</dt><dd><span className="mono">{short(sel.createTx || "")}</span><button className="copy-btn" onClick={() => copy(sel.createTx)}>{copied === sel.createTx ? "Copied" : "Copy"}</button></dd>
+              {sel.activationDeposit&&<><dt>Setup allowance</dt><dd>{sel.activationDeposit} XLM</dd></>}
+              {sel.activationRefund!==undefined&&<><dt>Returned to sender</dt><dd>{sel.activationRefund} XLM</dd></>}
+              {sel.claimSettlementFee!==undefined&&<><dt>Claim network fee</dt><dd>{sel.claimSettlementFee} XLM</dd></>}
               {sel.claimTx && <><dt>{sel.status === "returned" ? "Return tx" : sel.status==="waiting" ? "Settlement tx (unconfirmed)" : "Claim tx"}</dt><dd><span className="mono">{short(sel.claimTx)}</span><button className="copy-btn" onClick={() => copy(sel.claimTx)}>{copied === sel.claimTx ? "Copied" : "Copy"}</button></dd></>}
             </dl>
             {sel.status === "waiting" && sel.sender===wallet && sel.route==="claimable" && (sel.contact.includes("@")&&new Date(sel.expiresAt).getTime()>Date.now()) && (

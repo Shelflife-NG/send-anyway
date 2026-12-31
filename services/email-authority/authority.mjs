@@ -4,15 +4,17 @@ import {sameStellarAmount,hasTrustlineCapacity,parseStellarAmount} from "../../l
 import {randomBytes,randomInt,createHmac} from "node:crypto";
 import * as S from "@stellar/stellar-sdk";
 import {reservation,validateDepositXdr,verifyDeposit,validateResendProof,hash,equal,tokenShape} from "./validation.mjs";
+import {quoteActivationAllowance} from "../../lib/activation-deposit.mjs";
+import {validateActivationDepositXdr,extractActivationBalanceIds,activationSettlementOperations,validateActivationSettlementXdr} from "./activation-protocol.mjs";
 import {verifyLiveBalance} from "../../experiments/managed-signer/authorize.mjs";
-export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,network="testnet",allowNew=true,now=()=>Date.now()}){
+export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,network="testnet",allowNew=true,enableActivation=false,now=()=>Date.now()}){
   const {passphrase}=authorityNetwork(network);
   const random=()=>randomBytes(32).toString("base64url");
   const otpHash=(id,code)=>createHmac("sha256",secret).update(id+":"+code).digest("hex");
   async function row(id){
     const r=(await sql`select *,expires_at as "expiresAt", balance_id as "balanceId",bound_hash as "createTx" from email_escrows where id=${id} and network=${network}`)[0];
     if(!r)throw Error("Payment not found.");
-    return {...r,expiresAt:new Date(r.expiresAt).toISOString(),status:"waiting"};
+    return {...r,expiresAt:new Date(r.expiresAt).toISOString(),status:"waiting",activationDeposit:r.activation_deposit||undefined,claimFeeAllowance:r.claim_fee_allowance||undefined,activationBalanceId:r.activation_balance_id||undefined};
   }
   async function authorized(body){
     const r=await row(body.id);
@@ -29,6 +31,22 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,ne
   async function confirmed(hashValue){
     try{const tx=await chain.transactions().transaction(hashValue).call();return tx.successful===true;}
     catch(e){if(e?.response?.status===404)return false;throw e;}
+  }
+  async function verifyWaitingActivation(r){
+    verifyLiveBalance(r,await chain.claimableBalances().claimableBalance(r.balanceId).call(),now(),network);
+    verifyLiveBalance({...r,asset:"XLM",issuer:"native",amount:r.activationDeposit,balanceId:r.activationBalanceId},
+      await chain.claimableBalances().claimableBalance(r.activationBalanceId).call(),now(),network);
+  }
+  async function activationContext(r,recipient){
+    await verifyWaitingActivation(r);
+    let account=null;
+    try{account=await chain.loadAccount(recipient);}catch(e){if(e?.response?.status!==404)throw e;}
+    const latest=await chain.ledgers().order("desc").limit(1).call();
+    const baseReserveStroops=String(latest.records[0]?.base_reserve_in_stroops??"");
+    const source=await chain.loadAccount(escrow);
+    const ctx={record:r,recipient,account,baseReserveStroops};
+    const {operations,plan}=activationSettlementOperations(ctx);
+    return {ctx,source,operations,plan};
   }
   return async function action(body){
     if(body.network!==undefined&&body.network!==network)throw Error("Authority network mismatch.");
@@ -47,9 +65,15 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,ne
         const trust=account.balances.find(b=>b.asset_code==="USDC"&&b.asset_issuer===issuer);
         if(!hasTrustlineCapacity(trust,r.amount))throw Error("Claim service cannot hold USDC.");
       }
-      await sql`insert into email_escrows(id,network,sender,contact,destination,asset,issuer,amount,expires_at,ticket_hash)
-        values(${r.id},${network},${r.sender},${r.contact},${r.destination},${r.asset},${r.issuer},${r.amount},${r.expiresAt},${ticketHash})`;
-      return {destination:escrow,ticket:"managed-v1:"+ticket,memoHash:ticketHash};
+      const quote=enableActivation&&r.asset==="USDC"?quoteActivationAllowance(rawReserve):null;
+      if(quote){
+        await sql`insert into email_escrows(id,network,sender,contact,destination,asset,issuer,amount,expires_at,ticket_hash,activation_deposit,claim_fee_allowance)
+          values(${r.id},${network},${r.sender},${r.contact},${r.destination},${r.asset},${r.issuer},${r.amount},${r.expiresAt},${ticketHash},${quote.activationDeposit},${quote.claimFeeAllowance})`;
+      }else{
+        await sql`insert into email_escrows(id,network,sender,contact,destination,asset,issuer,amount,expires_at,ticket_hash)
+          values(${r.id},${network},${r.sender},${r.contact},${r.destination},${r.asset},${r.issuer},${r.amount},${r.expiresAt},${ticketHash})`;
+      }
+      return {destination:escrow,ticket:"managed-v1:"+ticket,memoHash:ticketHash,...(quote||{})};
     }
     if(body.action==="bind"||body.action==="register"){
       const r=await row(body.id);
@@ -58,9 +82,10 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,ne
       for(const k of ["network","sender","contact","destination","asset","issuer"])
         if(body.record?.[k]!==r[k])throw Error("Reservation details changed.");
       if(!sameStellarAmount(body.record?.amount,r.amount)||Math.floor(Date.parse(body.record?.expiresAt)/1000)!==Date.parse(r.expiresAt)/1000)throw Error("Reservation details changed.");
+      if(r.activationDeposit?(!sameStellarAmount(body.record?.activationDeposit,r.activationDeposit)||!sameStellarAmount(body.record?.claimFeeAllowance,r.claimFeeAllowance)):Boolean(body.record?.activationDeposit||body.record?.claimFeeAllowance))throw Error("Activation quote changed.");
       if(body.action==="bind"){
         if(Date.parse(r.expiresAt)<=now())throw Error("Reservation expired.");
-        const approved=validateDepositXdr(r,r.ticket_hash,body.xdr,network);
+        const approved=r.activationDeposit?validateActivationDepositXdr({record:r,ticketHash:r.ticket_hash,xdr:body.xdr,now:now()}):validateDepositXdr(r,r.ticket_hash,body.xdr,network);
         const rows=await sql`update email_escrows set bound_hash=${approved} where id=${r.id} and (bound_hash is null or bound_hash=${approved}) returning id`;
         if(!rows.length)throw Error("Reservation already bound.");
         return {ok:true,hash:approved};
@@ -68,7 +93,17 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,ne
       if(!r.bound_hash||body.record?.createTx!==r.bound_hash||!tokenShape(body.claimToken))throw Error("Deposit not approved.");
       if(r.balance_id){
         if(!equal(r.claim_token_hash,hash(body.claimToken)))throw Error("Claim token changed.");
-        return {ok:true,balanceId:r.balance_id};
+        return {ok:true,balanceId:r.balance_id,...(r.activationBalanceId?{activationBalanceId:r.activationBalanceId}:{})};
+      }
+      if(r.activationDeposit){
+        const tx=await chain.transactions().transaction(r.bound_hash).call();
+        if(!tx.successful||tx.hash!==r.bound_hash||tx.source_account!==r.sender)throw Error("Deposit not confirmed.");
+        const {paymentBalanceId,activationBalanceId}=extractActivationBalanceIds(tx.result_xdr);
+        await verifyWaitingActivation({...r,balanceId:paymentBalanceId,activationBalanceId});
+        const result=await sql`update email_escrows set balance_id=${paymentBalanceId},activation_balance_id=${activationBalanceId},claim_token_hash=${hash(body.claimToken)}
+          where id=${r.id} and balance_id is null returning id`;
+        if(!result.length)throw Error("Payment registration is concurrent. Retry.");
+        return {ok:true,balanceId:paymentBalanceId,activationBalanceId};
       }
       const balanceId=await verifyDeposit(r,r.bound_hash,chain,network);
       const result=await sql`update email_escrows set balance_id=${balanceId},claim_token_hash=${hash(body.claimToken)}
@@ -120,7 +155,8 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,ne
       if(!match.length){await sql`update email_escrows set otp_attempts=otp_attempts+1 where id=${r.id} and otp_hash is not null`;throw Error("Code is incorrect or expired.");}
       return {ok:true,grant};
     }
-    if(body.action!=="execute")throw Error("Unknown action.");
+    if(!["execute","activation-prepare"].includes(body.action))throw Error("Unknown action.");
+    if(body.action==="activation-prepare"&&!r.activationDeposit)throw Error("No activation deposit for this payment.");
     if(!S.StrKey.isValidEd25519PublicKey(body.destination)||body.destination===escrow||!tokenShape(body.grant)||!equal(r.grant_hash,hash(body.grant)))throw Error("Verify your email first.");
     const release=await lock();
     try{
@@ -137,6 +173,30 @@ export function createAuthority({sql,chain,escrow,issuer,secret,sendCode,sign,ne
         return {ok:true,hash:current.payout_hash,destination:body.destination};
       }
       if(Date.parse(current.grant_expires_at)<=now())throw Error("Verification expired.");
+      if(current.activationDeposit){
+        const {ctx,source,operations,plan}=await activationContext(current,body.destination);
+        const deadline=Math.floor(Math.min(Date.parse(current.expiresAt),Date.parse(current.grant_expires_at),now()+60000)/1000);
+        if(deadline<=now()/1000)throw Error("Verification expired.");
+        const build=maxTime=>{const builder=new S.TransactionBuilder(source,{fee:"100",networkPassphrase:passphrase});
+          for(const op of operations)builder.addOperation(op);return builder.setTimebounds(0,maxTime).build();};
+        if(body.action==="activation-prepare"){
+          const tx=build(deadline);
+          return {ok:true,xdr:tx.toXDR(),requiresRecipientSignature:plan.requiresRecipientSignature,activationUsed:plan.activationUsed,refundToSender:plan.refundToSender,settlementFee:plan.settlementFee};
+        }
+        const input={...ctx,xdr:body.xdr,grantExpiresAt:new Date(current.grant_expires_at).toISOString(),now:now()};
+        const {tx}=validateActivationSettlementXdr(input);
+        const expected=build(Number(tx.timeBounds.maxTime));
+        if(!Buffer.from(tx.hash()).equals(Buffer.from(expected.hash())))throw Error("Settlement changed; prepare again.");
+        const signed=await sign(input);
+        const txHash=Buffer.from(tx.hash()).toString("hex");
+        const journal=await sql`update email_escrows set payout_hash=${txHash},payout_recipient=${body.destination},
+          payout_xdr=${signed},payout_valid_until=${new Date(Number(tx.timeBounds.maxTime)*1000).toISOString()} where id=${r.id} and payout_hash is null and grant_hash=${hash(body.grant)} returning id`;
+        if(!journal.length)throw Error("Payout already pending.");
+        const result=await chain.submitTransaction(S.TransactionBuilder.fromXDR(signed,passphrase));
+        if(result.hash!==txHash)throw Error("Unexpected payout hash.");
+        await sql`update email_escrows set settled_at=now(),payout_xdr=null where id=${r.id}`;
+        return {ok:true,hash:txHash,destination:body.destination,activationUsed:plan.activationUsed,refundToSender:plan.refundToSender,settlementFee:plan.settlementFee};
+      }
       verifyLiveBalance(current,await chain.claimableBalances().claimableBalance(current.balance_id).call(),now(),network);
       const asset=current.asset==="XLM"?S.Asset.native():new S.Asset("USDC",current.issuer);
       // Check recipient before journaling any signed payout. A missing account

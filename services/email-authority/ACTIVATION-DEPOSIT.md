@@ -1,6 +1,6 @@
 # Sender-funded USDC activation (protocol draft)
 
-Status: **isolated settlement primitives and tests; not enabled in production.**
+Status: **feature-gated integration candidate; not enabled in production.**
 Do not add a second balance to a live payment until both databases, the
 authority, the signer, the app, receipts, recovery jobs and SDK agree.
 
@@ -8,7 +8,7 @@ authority, the signer, the app, receipts, recovery jobs and SDK agree.
 
 - Every new managed USDC email transfer has a disclosed XLM activation
   deposit, quoted by the independent authority from the current ledger base
-  reserve (three base reserves). No platform treasury reserve subsidy.
+  reserve (three base reserves) plus a small disclosed claim fee allowance. No platform treasury reserve subsidy.
 - Recipient gets the complete approved USDC amount. No deductions.
 - Quote and sign the USDC and native XLM deposits in one transaction.
 - The recipient chooses an address after verifying email. Do not reveal or
@@ -25,9 +25,9 @@ authority, the signer, the app, receipts, recovery jobs and SDK agree.
   recipient account as reserve, not revenue to Anyway.
 - No activation deposit for a direct address transfer. Never charge a
   second activation deposit for the same email claim on retry.
-- Network fees are separate. The second claimable balance also temporarily
+- The initial sender transaction fee is separate. The claim allowance covers the fixed 100-stroop per-operation fee, leaving unused XLM refunded atomically. At base fee 100, the allowance is 0.00007 XLM; if surge pricing exceeds this bid, retry later rather than silently take more. The second claimable balance also temporarily
   requires two base reserves from the sender, released when consumed.
-  At a 0.5 XLM base reserve, the activation deposit is 1.5 XLM; two
+  At a 0.5 XLM base reserve, the activation allowance totals 1.50007 XLM; two
   waiting balances temporarily lock 2 XLM in additional sender reserves.
 - No silent use of authority XLM if the reserve changes and the deposit is
   insufficient. Choose another ready recipient wallet or recover after

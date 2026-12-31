@@ -38,7 +38,7 @@ export function buildWorker({makeSql=neon,makeChain=network=>new S.Horizon.Serve
     try{
       const config=settings(env);
       const body=await limitedJson(request);
-      const action=createAuthority({sql:makeSql(env.AUTHORITY_DATABASE_URL),chain:makeChain(config),network:config.network,allowNew:config.network==="testnet"||(env.AUTHORITY_ACCEPT_NEW==="1"&&(env.AUTHORITY_PUBLIC_RELEASE==="1"||(S.StrKey.isValidEd25519PublicKey(env.AUTHORITY_PILOT_SENDER||"")&&body.sender===env.AUTHORITY_PILOT_SENDER&&body.asset==="XLM"&&/^\d{1,12}(?:\.\d{1,7})?$/.test(String(body.amount))&&Number(body.amount)>0&&Number(body.amount)<=1))),escrow:env.AUTHORITY_ESCROW_PUBLIC_KEY,issuer:env.AUTHORITY_USDC_ISSUER,secret:env.AUTHORITY_OTP_KEY,
+      const action=createAuthority({sql:makeSql(env.AUTHORITY_DATABASE_URL),chain:makeChain(config),network:config.network,enableActivation:env.AUTHORITY_USDC_ACTIVATION==="1",allowNew:config.network==="testnet"||(env.AUTHORITY_ACCEPT_NEW==="1"&&(env.AUTHORITY_PUBLIC_RELEASE==="1"||(S.StrKey.isValidEd25519PublicKey(env.AUTHORITY_PILOT_SENDER||"")&&body.sender===env.AUTHORITY_PILOT_SENDER&&body.asset==="XLM"&&/^\d{1,12}(?:\.\d{1,7})?$/.test(String(body.amount))&&Number(body.amount)>0&&Number(body.amount)<=1))),escrow:env.AUTHORITY_ESCROW_PUBLIC_KEY,issuer:env.AUTHORITY_USDC_ISSUER,secret:env.AUTHORITY_OTP_KEY,
         sendCode:(email,code)=>sendAuthorityCode(env,email,code,fetcher),
         sign:input=>signPrivyClaim(input,{publicKey:env.AUTHORITY_ESCROW_PUBLIC_KEY,config,network:config.network,fetcher})
       });

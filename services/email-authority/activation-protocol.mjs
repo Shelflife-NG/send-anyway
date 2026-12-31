@@ -1,10 +1,9 @@
 // Versioned primitives for sender-funded USDC email claims.
-// NOT wired into the existing live authority until registration, receipt,
-// expiry and retry handling all support both claimable balances.
+// Feature-gated rollout: both ledgers, receipts, expiry and retries must agree.
 import * as S from "@stellar/stellar-sdk";
 import { authorityNetwork } from "./networks.mjs";
 import { parseStellarAmount, sameStellarAmount } from "../../lib/stellar-amount.mjs";
-import { planActivationSettlement } from "../../lib/activation-deposit.mjs";
+import { planActivationSettlement, ACTIVATION_BASE_FEE_STROOPS } from "../../lib/activation-deposit.mjs";
 
 const address = value => typeof value === "string" && S.StrKey.isValidEd25519PublicKey(value);
 const balanceId = value => typeof value === "string" && /^00000000[0-9a-f]{64}$/.test(value);
@@ -35,7 +34,7 @@ export function activationDepositOperations(record) {
   ];
 }
 function exactOperations(tx,expected) {
-  const actual=tx.toEnvelope().v1().tx().operations();
+  const actual=tx.toEnvelope().value().tx().operations();
   return actual.length===expected.length&&actual.every((op,i)=>operationBytes(op)===operationBytes(expected[i]));
 }
 export function validateActivationDepositXdr({record,ticketHash,xdr,now=Date.now()}) {
@@ -68,7 +67,7 @@ export function activationSettlementOperations({record,recipient,account,baseRes
   validRecord(record);validBalanceIds(record);
   if (!address(recipient)||recipient===record.destination||recipient===record.issuer||
       account?.account_id&&account.account_id!==recipient) throw Error("Invalid activation recipient.");
-  const plan=planActivationSettlement({account,issuer:record.issuer,usdcAmount:record.amount,activationDeposit:record.activationDeposit,baseReserveStroops});
+  const plan=planActivationSettlement({account,issuer:record.issuer,usdcAmount:record.amount,activationDeposit:record.activationDeposit,claimFeeAllowance:record.claimFeeAllowance??"0",baseReserveStroops});
   const asset=new S.Asset("USDC",record.issuer);
   const operations=[
     S.Operation.claimClaimableBalance({balanceId:record.balanceId}),
@@ -91,6 +90,7 @@ export function validateActivationSettlementXdr({record,recipient,account,baseRe
       !Number.isFinite(deadline)||!tx.timeBounds||Number(tx.timeBounds.minTime)!==0||
       Number(tx.timeBounds.maxTime)*1000<=now||Number(tx.timeBounds.maxTime)*1000>deadline||
       tx.memo.type!=="none"||!Number.isSafeInteger(Number(tx.fee))||Number(tx.fee)<operations.length*100||
+      (record.claimFeeAllowance&&BigInt(tx.fee)!==BigInt(operations.length)*ACTIVATION_BASE_FEE_STROOPS)||
       Number(tx.fee)>operations.length*1000||!exactOperations(tx,operations)||
       (plan.requiresRecipientSignature ? tx.signatures.length!==1||!signerPresent(tx,recipient) : tx.signatures.length!==0))
     throw Error("Activation settlement differs from approved payment or refund.");

@@ -55,14 +55,14 @@ export async function POST(req: NextRequest) {
   // signing; app OTP state is only a compatibility mirror for wallet linking.
   if(managedEscrowAddress(send.escrowSecretEnc)){
     try{
-      if(!["otp-send","otp-verify","execute"].includes(body.action))return NextResponse.json({error:"Unknown action."},{status:400});
-      const response=await managedEmail(body.action,{id:send.id,token:body.token,code:body.code,grant:body.grant,destination:body.destination},send.network);
+      if(!["otp-send","otp-verify","activation-prepare","execute"].includes(body.action))return NextResponse.json({error:"Unknown action."},{status:400});
+      const response=await managedEmail(body.action,{id:send.id,token:body.token,code:body.code,grant:body.grant,destination:body.destination,xdr:body.xdr},send.network);
       if(body.action==="otp-verify"){
         if(typeof response.grant!=="string")throw Error("Verification failed.");
         send.otpVerifiedAt=new Date().toISOString();send.otpHash=hashValue("claim-grant:"+response.grant);send.otpExpiresAt=new Date(Date.now()+10*60000).toISOString();
         await saveStore(store);
       }
-      if(body.action==="execute"){
+      if(body.action==="execute"||(body.action==="activation-prepare"&&response.hash)){
         if(!response.hash||response.destination!==body.destination||!await verifyTxOnChain(send,response.hash,"claimed",body.destination))throw Error("Payout not confirmed.");
         send.claimTx=response.hash;send.status="claimed";send.destination=body.destination;send.claimTokenHash=undefined;send.otpHash=undefined;send.otpExpiresAt=undefined;
         audit(send,"claimed",body.destination);

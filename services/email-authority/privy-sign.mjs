@@ -1,6 +1,7 @@
 // Privy REST adapter: fixed wallet, fixed endpoint, signed request, exact hash.
 // Raw signing is deliberately NOT an HTTP action exposed to the main app.
 import {createPrivateKey,sign as ecdsaSign} from "node:crypto";
+import {validateActivationSettlementXdr} from "./activation-protocol.mjs";
 import {validateNetworkClaim,attachVerifiedSignature} from "../../experiments/managed-signer/sign.mjs";
 
 export function privyConfig(env){
@@ -33,7 +34,8 @@ export async function privySignHash(hash,config,fetcher=fetch,network="testnet")
 }
 
 export async function signPrivyClaim(input,{publicKey,config,network,fetcher=fetch}){
-  const tx=validateNetworkClaim(input,publicKey,network);
+  if(input.record.network!==network||input.record.destination!==publicKey||input.record.status!=="waiting")throw Error("Invalid claim approval.");
+  const tx=input.record.activationDeposit?validateActivationSettlementXdr(input).tx:validateNetworkClaim(input,publicKey,network);
   const signature=await privySignHash(Buffer.from(tx.hash()),config,fetcher,network);
   return attachVerifiedSignature(tx,publicKey,signature);
 }

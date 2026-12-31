@@ -21,7 +21,7 @@ export async function prepareJournal(body:any,apiOwner:string|null=null){
   let escrowSecret: string | undefined;
   let managedEscrowTicket: string | undefined;
   if(body.payload?.escrowSecret)throw Error("New email transfers require a server escrow reservation.");
-  const r=input&&Object.fromEntries(["id","amount","asset","issuer","destination","contact","note","memoType","memo","route","status","createdAt","expiresAt","network","sender"].map(k=>[k,input[k]]));
+  const r=input&&Object.fromEntries(["id","amount","asset","issuer","destination","contact","note","memoType","memo","route","status","createdAt","expiresAt","network","sender","activationDeposit","claimFeeAllowance"].map(k=>[k,input[k]]));
   const capability=String(body.capability||"");
   if(!r||!/^[a-zA-Z0-9_-]{6,40}$/.test(r.id)||!/^[A-Za-z0-9_-]{43}$/.test(capability)||!["testnet","mainnet"].includes(r.network)||!["USDC","XLM"].includes(r.asset)||!validTransferAmount(r.amount)||!Number.isFinite(Date.parse(r.createdAt))||!Number.isFinite(Date.parse(r.expiresAt))||!(r.route==="direct"?validDirectAddress(r.destination):Stellar.StrKey.isValidEd25519PublicKey(r.destination))||!Stellar.StrKey.isValidEd25519PublicKey(r.sender)||String(r.note||"").length>300||String(r.contact||"").length>160)throw Error("Invalid transfer intent.");
   const tx=Stellar.TransactionBuilder.fromXDR(String(body.signedXdr||""),r.network==="mainnet"?Stellar.Networks.PUBLIC:Stellar.Networks.TESTNET) as Stellar.Transaction;
@@ -30,7 +30,10 @@ export async function prepareJournal(body:any,apiOwner:string|null=null){
   if(r.issuer!==issuer)throw Error("Invalid asset issuer.");
   const operations:any[]=tx.operations;
   const covered=operations.length===3&&operations[0].type==="beginSponsoringFutureReserves"&&operations[2].type==="endSponsoringFutureReserves"&&operations[0].sponsoredId===r.sender&&operations[2].source===r.sender;
-  const op=covered?operations[1]:operations.length===1?operations[0]:null;
+  const activationDeposit=Boolean(r.activationDeposit);
+  const twoBalances=activationDeposit&&r.asset==="USDC"&&r.route==="claimable"&&String(r.contact).includes("@")&&managedTicket(escrowTicket)&&operations.length===2;
+  if(activationDeposit&&!twoBalances||(!activationDeposit&&r.claimFeeAllowance))throw Error("Invalid activation deposit.");
+  const op=covered?operations[1]:operations.length===1||twoBalances?operations[0]:null;
   const activation=op?.type==="createAccount" && r.route==="direct" && r.asset==="XLM";
   if(!op||op.source&&op.source!==r.sender||!sameStellarAmount(activation?op.startingBalance:op.amount,r.amount)||(!activation&&(op.asset?.getCode()!==r.asset||(!op.asset.isNative()&&op.asset.getIssuer()!==issuer))))throw Error("Signed transfer does not match details.");
   if(r.route==="direct"){

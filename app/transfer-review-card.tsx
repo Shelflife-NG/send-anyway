@@ -16,8 +16,10 @@ export function TransferReviewCard({ review, busy, onEdit, onConfirm }: {
         <dt>Delivery</dt><dd>{review.activatesAccount ? "Activate wallet with XLM" : review.ready ? "Direct to wallet" : review.contact.includes("@") ? "Private claim link" : "Waiting for recipient to claim"}</dd>
         {!review.ready && <><dt>Claim before</dt><dd>{review.expiresAt.toLocaleString()}</dd></>}
         <dt><Link href="/blog/network-fees">Network fee</Link></dt><dd>{review.sponsorCover ? "Covered by Anyway (Testnet)" : `${Number(review.tx.fee) / 1e7} XLM`}</dd>
+        {review.activationDeposit&&<><dt>Refundable setup allowance</dt><dd>{review.activationDeposit} XLM</dd></>}
         {!review.ready && <><dt>Locked reserve</dt><dd>{review.sponsorCover ? "Sponsor covers reserve" : `${review.lockedReserve} XLM (not a fee)`}</dd></>}
       </dl>
+      {review.activationDeposit&&<p className="muted small">Covers the recipient’s setup only if needed, plus the claim network fee. Unused XLM returns to you automatically when claimed; the full allowance is reclaimable after expiry.</p>}
       {review.activatesAccount && <p className="muted small">This payment creates the recipient’s Stellar account. Stellar requires part of their XLM balance to stay reserved.</p>}
       {review.ready && review.live && <p className="muted small">Check the recipient address. Confirmed payments cannot be reversed.</p>}
       {!review.ready && <p className="muted small">The recipient must claim this transfer before it appears in their balance. After expiry, you can reclaim unclaimed funds from Activity.</p>}
