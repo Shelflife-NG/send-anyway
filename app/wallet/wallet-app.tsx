@@ -14,7 +14,7 @@ import * as StellarSdk from "@stellar/stellar-sdk";
 import { WalletPicker, useWallet, useMode, currentMode, ModeToggle, signWithWallet, short, money, walletName, CIRCLE_USDC_ISSUER } from "../wallet";
 import { LogoMark } from "../site";
 import { PageStatus } from "../page-status";
-import { House, PaperPlaneTilt, QrCode, ClockCounterClockwise, DotsThree, Copy, CheckCircle, Eye, EyeSlash, ShieldCheck, LinkSimple, ArrowClockwise, Info, CaretRight, ArrowDownLeft, ArrowUpRight, ArrowsLeftRight, Gear, Code, Bank } from "@phosphor-icons/react";
+import { House, PaperPlaneTilt, QrCode, ClockCounterClockwise, DotsThree, Copy, CheckCircle, Eye, EyeSlash, ShieldCheck, LinkSimple, ArrowClockwise, Info, CaretRight, ArrowDownLeft, ArrowUpRight, ArrowsLeftRight, Gear, Code, Bank, MagnifyingGlass, DownloadSimple, X } from "@phosphor-icons/react";
 import { createBrowserWallet, importBrowserWallet, savedBrowserWallet, exportBrowserWalletSecret, setBrowserWalletEmail, setBrowserWalletPin, checkBrowserWalletPin, signBrowserWalletMessage, requireEmailBackup } from "@/lib/browser-wallet";
 import { askRecoveryCode } from "../recovery-code";
 import { encryptBackup, decryptBackup, isStrongBackup } from "@/lib/encrypted-backup";
@@ -56,7 +56,8 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const [settingsSection, setSettingsSection] = useState("general");
   const [activityFilter, setActivityFilter] = useState("all");
   const [activityQuery,setActivityQuery]=useState("");
-  useEffect(()=>setActivityQuery(""),[wallet,mode]);
+  const [activitySearchOpen,setActivitySearchOpen]=useState(false);
+  useEffect(()=>{setActivityQuery("");setActivitySearchOpen(false);setActivityFilter("all");},[wallet,mode]);
   const [showBalance, setShowBalance] = useState(true);
   const needsBalance = ["home","send","swap","receive"].includes(tab);
   const historyEnabled = tab === "home" || tab === "activity";
@@ -68,12 +69,15 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
     ? Array.from(new Map([...waitingSends, ...sends].map((send: any) => [send.id, send])).values())
     : sends;
   const { activity, accountActivity, activityState, refreshActivity, loadMore: moreActivity, hasMore: hasMoreActivity } = useActivity(activitySends, historyEnabled);
+  const refreshHistoryRef=useRef(()=>{});
+  refreshHistoryRef.current=()=>{refreshWaiting();if(historyEnabled){refreshSends();refreshActivity();}};
   useEffect(() => {
     if (!wallet || !modeReady) return;
-    const onVisible = () => { if (document.visibilityState === "visible") refreshWaiting(); };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [wallet, live, modeReady]);
+    let lastRefresh=0;
+    const onVisible = () => { if (document.visibilityState === "visible"&&Date.now()-lastRefresh>1500) {lastRefresh=Date.now();refreshHistoryRef.current();} };
+    document.addEventListener("visibilitychange", onVisible);window.addEventListener("focus",onVisible);
+    return () => {document.removeEventListener("visibilitychange", onVisible);window.removeEventListener("focus",onVisible);};
+  }, [wallet, live, modeReady,historyEnabled]);
   const allActivity = [...activity, ...accountActivity].sort((a,b)=>String(b.at).localeCompare(String(a.at)));
   const filteredActivity = allActivity.filter(item => activityMatches(item,activityQuery) && (activityFilter==="all" || (activityFilter==="waiting" ? item.status==="waiting"||item.status==="expired" : activityFilter==="account" ? ["wallet","security","developer","ready"].includes(item.kind) : activityFilter==="receive" ? ["receive","claim","test-funds"].includes(item.kind) : activityFilter==="send" ? ["send","return","cancel"].includes(item.kind) : item.kind===activityFilter)));
   const [balances, setBalances] = useState<any>(null);
@@ -223,7 +227,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   };
   const goWalletTab = (next: string) => {
     if (busy) return;
-    if (next === "activity" && tab !== "activity") setActivityFilter(hasWaitingTransfers ? "waiting" : "all");
+    if (next === "activity" && tab !== "activity") setActivityFilter("all");
     go(next);
   };
   const rememberEntry = (choice: "create" | "connect" | "developer") => {
@@ -820,7 +824,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
           <div className="wallet-home">
             <section className="wallet-balance-card">
               <div className="balance-heading"><span>Total balance</span><button type="button" className="icon-action" aria-label={showBalance?"Hide balance":"Show balance"} onClick={()=>{setShowBalance(v=>!v);localStorage.setItem("anyway-hide-balance",showBalance?"yes":"no");}}>{showBalance?<Eye size={20}/>:<EyeSlash size={20}/>}</button></div>
-              {!live && <span className="testnet-tag">Test mode · no real value</span>}
+              {!live && <span className="testnet-tag">Test mode</span>}
               <h1 className="num balance-number">{!showBalance?"••••••":balanceError?"Unavailable":!balances||!currencyReady||(valuation.total===null&&rateLoading)?<span className="skeleton balance-skeleton" aria-label="Loading balance"/>:valuation.total===null?"Unavailable":formatFiat(valuation.total,currency)} {currencyReady&&<small>{currency}</small>}</h1>
               {showBalance && balances && currencyReady && <p className="balance-estimate">{valuation.total!==null?"Estimated value":rateLoading?"Checking exchange rates…":"Exchange rates unavailable. Asset balances are shown below."}</p>}
               {balanceError && <button className="btn-link" onClick={refresh}>Retry balance</button>}
@@ -860,7 +864,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
           </div>
         ) : tab === "send" ? (
           <section className="wallet-panel">
-            <h1>Send money</h1>{!live && <div className="transaction-context">Test mode · no real value</div>}
+            <h1>Send money</h1>{!live && <div className="transaction-context">Test mode</div>}
             {busy && isFlowActive(stage) ? <FlowStatus stage={stage} message={stageMessage} exclusive /> : pendingRecord && pendingRecord.record.sender===wallet ? <div className="flow-pending-panel"><FlowStatus stage="pending" message="You can leave and return here. Checking never sends another payment."/><button type="button" className="btn-ghost" disabled={busy} onClick={retryRecord}>Check transfer status</button></div> : <>
             {review ? <TransferReviewCard review={review} busy={busy} onEdit={() => setReview(null)} onConfirm={sendMoney} /> : <>
             <label htmlFor="send-amount">Amount</label>
@@ -879,7 +883,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             {contact.includes("@") && <>
               <label htmlFor="send-confirm">Confirm recipient email</label>
               <input id="send-confirm" className="input" type="email" value={confirmContact} disabled={busy} onChange={(e) => setConfirmContact(e.target.value)} placeholder="Re-enter email" autoComplete="off" />
-              <p className="muted small">Check the email. The wrong inbox can claim.</p>
+              
             </>}
             {contact.includes("@") && <><div className="field-heading"><label htmlFor="send-expiry">Claim window</label><HelpTip label="What is a claim window?">After this time you can reclaim unclaimed funds from Activity.</HelpTip></div>
               <select id="send-expiry" className="input" value={expiry} disabled={busy} onChange={(e) => setExpiry(e.target.value)}><option value="2880">48 hours</option><option value="10080">7 days</option><option value="43200">30 days</option></select></>}
@@ -911,7 +915,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
           </section>
         ) : tab === "swap" ? (
           <section className="wallet-panel wallet-swap">
-            <h1>Swap</h1>{!live && <div className="transaction-context">Test mode · no real value</div>}
+            <h1>Swap</h1>{!live && <div className="transaction-context">Test mode</div>}
             {busy && isFlowActive(stage) ? <FlowStatus stage={stage} message={stageMessage} exclusive /> : <>
             <div className="swap-box">
               <label>You pay</label>
@@ -947,7 +951,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
           </section>
         ) : tab === "receive" ? (
           <section className="wallet-panel wallet-receive">
-            <h1>Receive</h1>{busy && isFlowActive(stage) ? <FlowStatus stage={stage} message={stageMessage} exclusive /> : <><p className="muted">Share your address to receive USDC or XLM on Stellar.</p>
+            <h1>Receive</h1>{busy && isFlowActive(stage) ? <FlowStatus stage={stage} message={stageMessage} exclusive /> : <>
             {incomingClaims.length>0&&<section className="incoming-claims"><h2>Waiting to be claimed</h2>{incomingClaims.map(claim=><div key={claim.balanceId} className="incoming-claim"><div><b>{money(Number(claim.amount))} {claim.asset}</b><small>Claim before {new Date(claim.expiresAt).toLocaleDateString()}</small></div><button className="btn" disabled={busy} onClick={()=>openIncomingClaim(claim)}>Claim</button></div>)}</section>}
             {incomingError&&<p className="muted small">Could not check waiting payments. Refresh the page to try again.</p>}
             <div className="receive-qr">{qr?<img src={qr} alt="Wallet address QR code" width={220} height={220}/>:<span className="skeleton qr-skeleton" aria-label="Loading QR code"/>}</div>
@@ -964,7 +968,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             </>}
           </section>
         ) : tab === "claim" ? (
-          <section className="wallet-panel"><h1>Claim a payment</h1><p className="muted">Paste the private claim link you received from the sender.</p>
+          <section className="wallet-panel"><h1>Claim a payment</h1>
             <div className="field-heading"><label htmlFor="claim-link">Claim link</label><HelpTip label="About claim links">A claim link lets you receive a waiting transfer. Keep it private; verify the recipient and amount before proceeding.</HelpTip></div>
             <input id="claim-link" className="input" type="url" placeholder="https://anyway.treshtech.dev/claim/…" value={claimLink} onChange={e=>setClaimLink(e.target.value)} autoComplete="off" spellCheck={false}/>
             <button className="btn wallet-big-btn" onClick={openClaim} disabled={!claimLink.trim()}>Open claim</button>
@@ -972,8 +976,12 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
         ) : tab === "activity" ? (
           <section className="wallet-panel wallet-activity-panel">
             <h1>Activity</h1>
-            <div className="activity-filter"><label htmlFor="activity-filter">Filter</label><select id="activity-filter" className="input" value={activityFilter} onChange={e=>setActivityFilter(e.target.value)}>{[["all","All activity"],["waiting","Waiting"],["send","Sent"],["receive","Received & claimed"],["swap","Swaps"],["account","Wallet & security"]].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></div>
-            <div className="activity-tools"><input className="input" aria-label="Search loaded activity" placeholder="Search activity" value={activityQuery} onChange={e=>setActivityQuery(e.target.value)}/><button className="btn-ghost" type="button" title="Export loaded, filtered activity" disabled={!filteredActivity.length} onClick={()=>{const url=URL.createObjectURL(new Blob([activityCsv(filteredActivity)],{type:"text/csv;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download="anyway-activity.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}>Export CSV</button></div>
+            <div className="activity-toolbar">
+              <select id="activity-filter" aria-label="Filter activity" className="input" value={activityFilter} onChange={e=>setActivityFilter(e.target.value)}>{[["all","All activity"],["waiting","Waiting"],["send","Sent"],["receive","Received"],["swap","Swaps"],["account","Wallet & security"]].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
+              <button className="btn-ghost activity-icon" type="button" aria-label={activitySearchOpen?"Close search":"Search activity"} aria-expanded={activitySearchOpen} aria-controls="activity-search" onClick={()=>{setActivitySearchOpen(v=>!v);setActivityQuery("");}}>{activitySearchOpen?<X size={20}/>:<MagnifyingGlass size={20}/>}</button>
+              <button className="btn-ghost activity-icon" type="button" aria-label="Export CSV" title="Export loaded, filtered activity" disabled={!filteredActivity.length} onClick={()=>{const url=URL.createObjectURL(new Blob([activityCsv(filteredActivity)],{type:"text/csv;charset=utf-8"}));const a=document.createElement("a");a.href=url;a.download="anyway-activity.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}><DownloadSimple size={20}/></button>
+            </div>
+            {activitySearchOpen&&<input id="activity-search" className="input activity-search" aria-label="Search loaded activity" placeholder="Search activity" autoFocus value={activityQuery} onChange={e=>setActivityQuery(e.target.value)}/>}
             <SendsTable onRepeat={s=>{if(busy||pendingRecord||!usableRecipient(s.contact))return;setContact(s.contact);setConfirmContact("");setAsset(s.asset==="XLM"?"XLM":"USDC");setAmount(String(s.amount));setSentKey("");go("send");}} rows={history} activity={filteredActivity} initialSelection={selection} state={activityState === "loading" || sendsState === "loading" || (activityFilter === "waiting" && waitingState === "loading") ? "loading" : activityState === "error" || sendsState === "error" || (activityFilter === "waiting" && waitingState === "error") ? "error" : "ready"} onRefresh={() => { refreshSends(); refreshActivity(); refreshWaiting(); }} />
             {(hasMoreActivity||hasMoreSends||(activityFilter==="waiting"&&hasMoreWaiting))&&<button type="button" className="btn-ghost" disabled={activityState==="loading"||sendsState==="loading"||(activityFilter==="waiting"&&waitingState==="loading")} onClick={()=>{if(hasMoreSends)moreSends();if(hasMoreActivity)moreActivity();if(activityFilter==="waiting"&&hasMoreWaiting)moreWaiting();}}>Load more</button>}
           </section>
@@ -982,9 +990,9 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             <h1>Settings</h1><div className="settings-layout"><nav className="settings-nav" aria-label="Settings sections">{[["general","General",Gear],["security","Security",ShieldCheck],["advanced","Advanced",Code]].map(([id,name,Icon]:any)=><button key={id} className={settingsSection===id?"on":""} aria-pressed={settingsSection===id} onClick={()=>setSettingsSection(id)}><Icon size={19}/>{name}</button>)}</nav><div className="wallet-options settings-groups">
               {settingsSection==="advanced"&&<section className="settings-section"><h2>Network</h2><div className="settings-group-body"><div><b>Test mode</b><span>{live ? "Off" : "On · test assets only"}</span><ModeToggle disabled={busy}/></div></div></section>}
               {settingsSection==="general"&&<section className="settings-section"><div className="settings-group-body">
-              <div><b>Appearance</b><span>Use your device setting or choose light or dark.</span><ThemeToggle /></div>
+              <div><b>Appearance</b><ThemeToggle /></div>
               <div><label htmlFor="wallet-currency"><b>Display currency</b></label><span>Changes balance estimates only, not the currency you send or receive.</span><select id="wallet-currency" className="input settings-currency" value={currency} disabled={!currencyReady} onChange={e=>selectCurrency(e.target.value)}>{currencies.map(code=><option value={code} key={code}>{code} · {currencyName(code)}</option>)}</select></div>
-              <div><b>Balance visibility</b><span>{showBalance ? "Your balance is visible." : "Your balance is hidden."}</span><button type="button" className="settings-action" onClick={()=>{setShowBalance(v=>!v);localStorage.setItem("anyway-hide-balance",showBalance?"yes":"no");}}>{showBalance?"Hide balance":"Show balance"}</button></div>
+              <div><b>Balance visibility</b><button type="button" className="settings-action" onClick={()=>{setShowBalance(v=>!v);localStorage.setItem("anyway-hide-balance",showBalance?"yes":"no");}}>{showBalance?"Hide balance":"Show balance"}</button></div>
               {wallet && <div><b>Wallet address</b><span>{displayName} · {short(wallet)}</span><button type="button" className="settings-action" onClick={async () => { try { await navigator.clipboard.writeText(wallet); toast("Wallet address copied.", "ok"); } catch { toast("Could not copy the address.", "err"); } }}><Copy size={17}/> Copy</button></div>}
               {wallet && <div><b>{kind === "browser" ? "Signed in" : "Connected wallet"}</b><span>{kind === "browser" ? "Wallet stays on this device." : displayName}</span><button type="button" className="settings-action" onClick={disconnectWallet}>{kind === "browser" ? "Sign out" : "Disconnect"}</button></div>}
               <div><b>Help and privacy</b><span>Learn how payments and recovery work, or find our privacy and service terms.</span><div className="settings-help-links"><Link href="/blog">Wallet guides</Link><Link href="/privacy">Privacy policy</Link><Link href="/terms">Terms of service</Link></div></div>

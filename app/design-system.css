@@ -1096,9 +1096,10 @@ table.sends td.empty,table.receivers-table td.empty{display:table-cell!important
 .wallet-settings .settings-group-body>div>*{grid-column:1;grid-row:auto;min-width:0;max-width:100%}
 .wallet-settings .settings-group-body>div>button,.wallet-settings .settings-group-body>div>a{justify-self:start;text-align:left;white-space:normal;overflow-wrap:normal}
 .wallet-settings .settings-group-body .theme-toggle{max-width:100%}
-.activity-filter{display:flex;gap:12px;align-items:center;margin:0 0 12px}
-.activity-filter label{font-weight:600}
-.activity-filter select{width:min(240px,100%);min-width:0}
+.activity-toolbar{display:flex;gap:8px;align-items:center;margin:0 0 12px;min-width:0}
+.activity-toolbar select{flex:1;min-width:0;width:auto}
+.activity-toolbar .activity-icon{width:44px;height:44px;min-height:44px;padding:0;flex:0 0 44px;display:grid;place-items:center}
+.activity-search{width:100%;margin:0 0 12px}
 .scrim{z-index:94}
 .drawer{z-index:95;isolation:isolate;width:min(480px,100dvw);overscroll-behavior:contain;padding:28px 24px calc(28px + env(safe-area-inset-bottom))}
 .drawer .close{border-radius:10px;background:var(--surface-muted);border:0}
@@ -1368,7 +1369,7 @@ html[data-theme="dark"] .wallet-nav-pending-dot{background:var(--brand);box-shad
 .wallet-asset .wallet-asset-values small{max-width:100%;white-space:normal;overflow-wrap:anywhere}
 .wallet-settings .settings-currency{width:min(100%,340px);min-height:44px}
 
-.recipient-tools{font-size:.875rem;min-width:0}.recipient-tools summary{cursor:pointer;padding:10px 0;font-weight:600}.recipient-list{list-style:none;padding:0;margin:0 0 8px}.recipient-list li{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}.recipient-list li>button:first-child{min-width:0;overflow-wrap:anywhere;white-space:normal;flex:1}.activity-tools{display:flex;gap:8px;align-items:center;margin:12px 0;flex-wrap:wrap}.activity-tools input{flex:1;min-width:140px}.activity-tools button{flex-shrink:0}
+.recipient-tools{font-size:.875rem;min-width:0}.recipient-tools summary{cursor:pointer;padding:10px 0;font-weight:600}.recipient-list{list-style:none;padding:0;margin:0 0 8px}.recipient-list li{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}.recipient-list li>button:first-child{min-width:0;overflow-wrap:anywhere;white-space:normal;flex:1}
 
 .receive-tools{display:grid;gap:8px;width:100%}.receive-tools summary{cursor:pointer;padding:10px 0;font-weight:600;font-size:.875rem}
 

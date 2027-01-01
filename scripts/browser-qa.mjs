@@ -254,7 +254,15 @@ try {
       await open("/wallet/activity");
       assert.equal(await page.locator(".wallet-bottom-nav").isVisible(),width<768);
       assert.equal(await page.locator(".wallet-side").isVisible(),width>=768);
-      const filter=page.getByLabel("Filter",{exact:true});
+      const filter=page.getByLabel("Filter activity",{exact:true});
+      assert.equal(await filter.inputValue(),"all");
+      assert.equal(await page.getByLabel("Search loaded activity").count(),0);
+      await page.getByRole("button",{name:"Search activity",exact:true}).click();
+      const search=page.getByLabel("Search loaded activity");
+      await search.fill("no-match-for-activity");
+      await page.getByText("No activity to show.",{exact:true}).waitFor();
+      await page.getByRole("button",{name:"Close search",exact:true}).click();
+      assert.equal(await search.count(),0);
       await filter.selectOption("swap");
       await page.getByText("No activity to show.",{exact:true}).waitFor();
       await filter.selectOption("all");
