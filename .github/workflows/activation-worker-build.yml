@@ -4,6 +4,7 @@ on:
     paths:
       - 'services/email-authority/**'
       - 'experiments/managed-signer/**'
+      - 'lib/stellar.ts'
       - 'lib/activation-*'
       - '.github/workflows/activation-worker-build.yml'
   workflow_dispatch:

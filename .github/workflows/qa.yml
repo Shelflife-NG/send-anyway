@@ -50,3 +50,10 @@ jobs:
           ANYWAY_LOCAL_QA=1 npx next start -H 127.0.0.1 -p 3211 > /tmp/anyway-qa.log 2>&1 &
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:3211/ > /dev/null && break; sleep 1; done
           QA_BASE_URL=http://127.0.0.1:3211 node scripts/browser-qa.mjs
+          QA_BASE_URL=http://127.0.0.1:3211 node scripts/receipt-qa.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: receipt-qa
+          path: screenshots/competitive/receipt-*.png
+          if-no-files-found: ignore

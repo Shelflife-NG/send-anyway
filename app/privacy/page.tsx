@@ -37,7 +37,7 @@ export default function PrivacyPage() {
         {
           title: "Why we use information",
           items: [
-            "To check whether a receiver can receive an asset, route money directly or through a claim link, sponsor receiver setup where available, and return unclaimed money after expiry.",
+            "To check whether a receiver can receive an asset, route money directly or through a claim link, fund receiver setup using the sender’s quoted allowance where applicable, and return unclaimed money after expiry.",
             "To email claim links, reminders, claim codes and sign-in codes, and to show whether email delivery worked.",
             "To show balances, activity, receipts and send status, and to let a sender resend a link to the original recipient or return unclaimed funds after expiry.",
             "To provide developer API keys, webhooks, records and settings.",

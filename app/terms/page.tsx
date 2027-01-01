@@ -48,10 +48,10 @@ export default function TermsPage() {
           ],
         },
         {
-          title: "Receiver setup and sponsor reserve",
+          title: "Receiver setup and XLM reserve",
           paragraphs: [
-            "A new Stellar account and a USDC trustline need XLM reserve locked on Stellar. Where sponsor cover is available and funded, Anyway or the developer app may sponsor that reserve so the receiver does not need to buy XLM first. Sponsored reserve is locked, not a gift of spendable XLM.",
-            "Sponsor cover can be limited, paused, or unavailable, including in Live mode until the sponsor wallet is funded. If cover is unavailable, the receiver or sender may need XLM to set up the wallet or complete the claim.",
+            "A new Stellar account and USDC trustline need XLM reserves. New email USDC payments include a sender-funded setup allowance; only required reserves and the claim network fee are used. Unused XLM is refunded automatically to the original sender when the payment settles. Wallet reserves are locked on Stellar, not a service fee.",
+            "Direct USDC deposits and older claims without a setup allowance may require a wallet already enabled for USDC. XLM claims to new wallets must meet the minimum account reserve.",
           ],
         },
         {
@@ -84,20 +84,20 @@ export default function TermsPage() {
           title: "Acceptable use",
           paragraphs: [
             "Do not use Anyway for fraud, theft, money laundering, sanctions evasion, phishing, malware, spam, harassment, or any illegal activity. Do not attack, overload, scrape private records from, reverse engineer to bypass security, or interfere with Anyway, Stellar, email providers, wallets, or other users.",
-            "We may limit, suspend, or stop access where we reasonably believe there is abuse, a security risk, a legal duty, or a threat to sponsor reserves or other users. Suspension of Anyway access does not give us control of your self-custody wallet, but waiting claims and developer features may be affected while we investigate or comply with law.",
+            "We may limit, suspend, or stop access where we reasonably believe there is abuse, a security risk, a legal duty, or a threat to payment integrity or other users. Suspension of Anyway access does not give us control of your self-custody wallet, but waiting claims and developer features may be affected while we investigate or comply with law.",
           ],
         },
         {
           title: "Availability and early product limits",
           paragraphs: [
-            "Anyway is an early product and may change, break, or be unavailable. Features may be added, removed, limited, or marked Coming soon. Email, WalletConnect, Horizon, hosting, database, sponsor, and wallet providers can fail or delay transactions.",
+            "Anyway is an early product and may change, break, or be unavailable. Features may be added, removed, limited, or marked Coming soon. Email, WalletConnect, Horizon, hosting, database, signing, and wallet providers can fail or delay transactions.",
             "Do not rely on Anyway as your only record. Keep your own transaction hashes, claim details, wallet backups, and business records. Before sending a large Live amount, test with a small amount and confirm the receiver can claim.",
           ],
         },
         {
           title: "No guarantee and liability",
           paragraphs: [
-            "Anyway is provided as available, without a guarantee that it will always work, that email will arrive, that a receiver will claim, that sponsor cover will be funded, or that an asset will keep its value. Nothing in these terms removes rights or liability that cannot legally be removed.",
+            "Anyway is provided as available, without a guarantee that it will always work, that email will arrive, that a receiver will claim, that network reserve or fee requirements will stay the same, or that an asset will keep its value. Nothing in these terms removes rights or liability that cannot legally be removed.",
             "To the extent allowed by law, Tresh Tech is not liable for loss caused by wrong receiver details, lost keys or devices, shared claim links or codes, external wallet approval, Stellar or provider failure, market movement, issuer action, or use of Test mode as if it were real money. Our total liability for a claim connected with Anyway is limited to the Anyway fees you paid for the affected service in the three months before the event, unless applicable law requires more.",
           ],
         },

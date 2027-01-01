@@ -1,5 +1,5 @@
 "use client";
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useState, Fragment } from "react";
 import Link from "next/link";
 import { Logo } from "../../site";
 import { PageStatus } from "../../page-status";
@@ -8,7 +8,7 @@ import { AssetIcon } from "../../asset-icon";
 import { ArrowSquareOut, DownloadSimple, ShareNetwork } from "@phosphor-icons/react";
 import { downloadReceiptImage } from "../../receipt-image";
 import { receiptPath } from "../../receipt-actions";
-import { formatReceiptAmount, receiptPresentation, shouldPollReceipt, receiptDocumentTitle } from "../../../lib/receipt-presentation.mjs";
+import { formatReceiptAmount, receiptPresentation, shouldPollReceipt, receiptDocumentTitle, receiptAccountingRows } from "../../../lib/receipt-presentation.mjs";
 
 // Minimal fintech receipt. One amount, one status, few rows, share link.
 // Works for send, claim and swap, signed in or not.
@@ -46,8 +46,8 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
 
   const live = receipt?.network === "mainnet";
   const presentation = receiptPresentation(receipt?.status, receipt?.kind);
-  const when = receipt?.createdAt
-    ? new Date(receipt.createdAt).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })
+  const when = (receipt?.settledAt || receipt?.createdAt)
+    ? new Date(receipt.settledAt || receipt.createdAt).toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })
     : "";
   const explorer = /^[a-f0-9]{64}$/i.test(receipt?.txHash || "")
     ? `https://stellar.expert/explorer/${live ? "public" : "testnet"}/tx/${receipt.txHash}`
@@ -79,7 +79,7 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
     <div className="claim-wrap receipt-wrap simplified-receipt">
       <header className="claim-top">
         <Logo />
-        {receipt && !live && <span className="testnet-tag">Test mode</span>}
+        {receipt && !live && <span className="testnet-tag">Testnet</span>}
       </header>
       <main className="claim-card receipt-card">
         {state === "loading" && <PageStatus title="Loading receipt" compact />}
@@ -100,17 +100,18 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
               : null}
               <span className={`receipt-status receipt-status-${presentation.tone}`}>{presentation.label}</span>
               {receipt.detail && <p className="muted receipt-detail">{receipt.detail}</p>}
-              {receipt.status === "failed" && <p className="muted receipt-detail">This transaction did not complete.</p>}
+              
             </div>
             <dl className="kv receipt-kv">
               {receipt.from && <><dt>From</dt><dd className="mono">{receipt.from}</dd></>}
               {receipt.to && <><dt>To</dt><dd>{receipt.to}</dd></>}
               {receipt.receivingWallet && <><dt>Receiving wallet</dt><dd className="mono" style={{overflowWrap:"anywhere",minWidth:0}}>{receipt.receivingWallet}</dd></>}
-              {receipt.assetIssuer && <><dt>Asset issuer</dt><dd className="mono" style={{overflowWrap:"anywhere"}}>{receipt.assetIssuer}</dd></>}
-              {receipt.checkedAt && <><dt>Status checked</dt><dd className="num">{new Date(receipt.checkedAt).toLocaleString(undefined,{day:"numeric",month:"short",hour:"numeric",minute:"2-digit"})}</dd></>}
-              {when && <><dt>Date</dt><dd className="num">{when}</dd></>}
+              
+              
+              {when && <><dt>Date and time</dt><dd className="num">{when}</dd></>}
               {receipt.expiresAt && <><dt>Claim before</dt><dd className="num">{new Date(receipt.expiresAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</dd></>}
-              <dt>Network</dt><dd>{live ? "Stellar · Live" : "Stellar · Test"}</dd>
+              <dt>Network</dt><dd>{live ? "Stellar Mainnet" : "Stellar Testnet"}</dd>
+              {receiptAccountingRows(receipt).map(([label,value])=><Fragment key={label}><dt>{label}</dt><dd className="num">{value}</dd></Fragment>)}
               {receipt.txHash && (
                 <>
                   <dt>{presentation.transaction}</dt>
@@ -126,7 +127,7 @@ export default function ReceiptPage({ params }: { params: Promise<{ id: string }
               <button type="button" className="btn-ghost" onClick={share} disabled={sharing}><ShareNetwork size={19}/>Share link</button>
             </div>
             <Link className="receipt-inline-link receipt-wallet-link" href="/wallet">Open wallet</Link>
-            <p className="muted small receipt-print-note">A saved receipt is a snapshot. Check the current status using the receipt link.</p>
+            {explorer && <a className="receipt-inline-link" href={explorer} target="_blank" rel="noreferrer">View on blockchain <ArrowSquareOut size={15} aria-hidden="true"/></a>}
           </>
         )}
       </main>

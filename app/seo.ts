@@ -4,7 +4,7 @@ import { siteUrl } from "../lib/site-url";
 
 export { siteUrl };
 export const siteName = "Anyway";
-export const siteDescription = "Send USDC or XLM directly on Stellar. Email claim links are available in Test mode.";
+export const siteDescription = "Send USDC or XLM by email or Stellar wallet. Private claim links and Stellar payment infrastructure.";
 
 export function pageMeta(title: string, description: string, path: string, index = true): Metadata {
   const fullTitle = path === "/" ? `${siteName} | ${title}` : `${title} | ${siteName}`;

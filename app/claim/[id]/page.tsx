@@ -15,6 +15,7 @@ import { FundingHelp } from "../../funding-help";
 import { FlowStatus } from "../../feedback";
 import { HowTo } from "../../how-to";
 import { ReceiptActions } from "../../receipt-actions";
+import { formatReceiptAmount } from "../../../lib/receipt-presentation.mjs";
 
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -33,9 +34,7 @@ export default function ClaimPage() {
   const kind = claimWallet?.kind || sessionKind;
   const [send, setSend] = useState<any>(null);
   const [state, setState] = useState("loading");
-  const [message, setMessageRaw] = useState("");
-  const setMessage = setMessageRaw;
-  const [tx, setTx] = useState("");
+  const [message, setMessage] = useState("");
   const [choice, setChoice] = useState<Choice>(null);
   const [paste, setPaste] = useState("");
   const [created, setCreated] = useState<any>(null);
@@ -58,16 +57,6 @@ export default function ClaimPage() {
     const claimToken = window.location.hash.slice(1).split(".")[0];
     fetch(`/api/sends/${id}`, { headers: claimToken ? { "x-claim-token": claimToken } : {}, signal: AbortSignal.timeout(15000) }).then(async (r) => { if (!r.ok && r.status !== 404) throw new Error("Payment unavailable"); return { data: await r.json(), missing: r.status === 404 }; }).then(({data: d, missing}) => {
       if (d.send) { setSend(d.send); setState("ready"); return; }
-      const packed = window.location.hash.split(".")[1];
-      if (packed) {
-        try {
-          const binary = atob(packed.replace(/-/g, "+").replace(/_/g, "/"));
-          let decoded;
-          try { decoded = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(binary, c => c.charCodeAt(0)))); }
-          catch { decoded = JSON.parse(binary); }
-          setSend(decoded); setState("ready"); return;
-        } catch {}
-      }
       setState(missing ? "missing" : "error");
     }).catch(() => setState("error"));
   }, [id]);
@@ -169,7 +158,7 @@ export default function ClaimPage() {
           const tx = StellarSdk.TransactionBuilder.fromXDR(xdr, passphrase) as StellarSdk.Transaction;
           await approveBrowserWallet({
             title: "Approve wallet setup",
-            detail: mainnet ? "Make this wallet ready to receive. Stellar requires XLM for account reserves and fees." : "Make this Testnet wallet ready to receive.",
+            detail: send.activationDeposit ? "Approve receiving USDC and enabling your wallet. The sender’s setup allowance covers the required reserve and claim fee." : "Approve wallet setup to receive this payment.",
             challenge: new Uint8Array(tx.hash()),
           });
           tx.sign(keys);
@@ -206,14 +195,14 @@ export default function ClaimPage() {
       // Sent straight to a wallet address: that wallet claims the balance
       // itself, signed here. No escrow, no server claim.
       if (!fragment && send.balanceId && destination === send.destination && sign) {
-        setMessage("Wallet ready. Claiming your money into it...");
+        setMessage("Claiming your payment…");
         const account = await server().loadAccount(destination);
         const claimTx = new StellarSdk.TransactionBuilder(account, { fee: StellarSdk.BASE_FEE, networkPassphrase: passphrase })
           .addOperation(StellarSdk.Operation.claimClaimableBalance({ balanceId: send.balanceId }))
           .setTimeout(120).build();
         const signed = await sign(claimTx.toXDR());
         const hash = await submitWithFeeHelp(StellarSdk.TransactionBuilder.fromXDR(signed, passphrase) as StellarSdk.Transaction);
-        setTx(hash);
+        
         setClaimedTo(destination);
         await fetch(`/api/sends/${id}`, {
           method: "POST",
@@ -227,15 +216,15 @@ export default function ClaimPage() {
         throw new Error("This money was sent to a wallet address. Connect that exact wallet, then claim.");
       }
       if (!legacySecret) {
-        setMessage("Wallet ready. Claiming your money into it...");
+        setMessage("Claiming your payment…");
         let activationXdr: string | undefined;
         if(send.managedEmailClaim&&send.activationDeposit){
           const prepared=await fetch("/api/claim",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"activation-prepare",id,token:fragment,grant:claimGrant,destination})});
           const data=await prepared.json();
           if(!prepared.ok)throw Error(data.error||"Could not prepare your claim. Try again.");
-          if(data.hash){setTx(data.hash);setClaimedTo(destination);setState("done");return;}
+          if(data.hash){setClaimedTo(destination);setState("done");return;}
           if(typeof data.xdr!=="string")throw Error("Could not prepare wallet activation.");
-          if(data.requiresRecipientSignature&&!sign)throw Error("Connect your wallet or create an Anyway wallet to approve USDC setup.");
+          if(data.requiresRecipientSignature&&!sign)throw Error("This wallet needs USDC setup. Connect it or choose your Anyway wallet to approve setup.");
           activationXdr=data.requiresRecipientSignature?await sign!(data.xdr):data.xdr;
         }
         const res = await fetch("/api/claim", {
@@ -244,14 +233,14 @@ export default function ClaimPage() {
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || "Claim failed. Money still waiting safely.");
-        setTx(data.hash);
+        
         setClaimedTo(destination);
         setState("done");
         return;
       }
 
       const escrow = StellarSdk.Keypair.fromSecret(fragment);
-      setMessage("Wallet ready. Claiming your money into it...");
+      setMessage("Claiming your payment…");
       await sponsorSetup(escrow.publicKey(), async (xdr: string) => {
         const tx = StellarSdk.TransactionBuilder.fromXDR(xdr, passphrase) as StellarSdk.Transaction;
         tx.sign(escrow);
@@ -274,7 +263,7 @@ export default function ClaimPage() {
         .setTimeout(120).build();
       payTx.sign(escrow);
       const hash = await submitWithFeeHelp(payTx);
-      setTx(hash);
+      
       setClaimedTo(destination);
       await fetch(`/api/sends/${id}`, {
         method: "POST", headers: { "content-type": "application/json" },
@@ -333,7 +322,7 @@ export default function ClaimPage() {
     <div className="claim-wrap">
       <header className="claim-top">
         <Logo />
-        {send && (mainnet ? <span className="live-tag">Stellar mainnet</span> : <span className="testnet-tag">Testnet · No real value</span>)}
+        {send && (mainnet ? <span className="live-tag">Stellar mainnet</span> : <span className="testnet-tag">Testnet</span>)}
       </header>
       <main className="claim-card">
         {state === "loading" && <PageStatus title="Loading payment" compact />}
@@ -342,8 +331,7 @@ export default function ClaimPage() {
         {send && (
           <>
             <p className="from">{send.status === "claimed" || state === "done" ? "Received" : send.status === "returned" ? "Returned to sender" : send.status === "cancelled" ? "Cancelled" : expired ? "Claim window expired" : "Payment to claim"}</p>
-            <div className="claim-amount num">{Number(send.amount).toLocaleString()} <small className="asset-label"><AssetIcon asset={send.asset} size={22}/>{send.asset}</small></div>
-            {String(send.asset).startsWith("USDC") && <p className="muted small">{mainnet ? "USDC is a dollar-linked stablecoin on Stellar." : "Testnet USDC has no real-world value."}</p>}
+            <div className="claim-amount num">{formatReceiptAmount(send.amount)} <small className="asset-label"><AssetIcon asset={send.asset} size={22}/>{send.asset}</small></div>
             {state !== "done" && send.status === "waiting" && send.expiresAt && <p className="claim-deadline">Claim before {when(send.expiresAt)}</p>}
             {send.note && <p className="claim-note">{send.note}</p>}
 
@@ -351,26 +339,27 @@ export default function ClaimPage() {
               <div className="claim-done">
                 <h2>{state === "done" ? "Payment received" : "Payment claimed"}</h2>
                 {claimedTo && <p className="claim-done-text">Landed in <b className="mono">{short(claimedTo)}</b>.</p>}
-                <ReceiptActions id={send.id} compact />
+                <ReceiptActions id={send.id + (mainnet ? "?n=mainnet" : "")} compact />
                 <a className="btn claim-btn claim-wallet-cta" href="/wallet">Open wallet</a>
               </div>
             ) : send.status === "returned" ? (
               <div className="claim-done">
                 <h2>This money went back to the sender.</h2>
                 <p className="claim-done-text">Ask the sender to send it again.</p>
-                <ReceiptActions id={send.id} compact />
+                <ReceiptActions id={send.id + (mainnet ? "?n=mainnet" : "")} compact />
               </div>
+            ) : send.status === "cancelled" ? (
+              <div className="claim-done"><h2>Payment cancelled</h2><p>The recipient was not paid.</p><ReceiptActions id={send.id + (mainnet ? "?n=mainnet" : "")} compact /></div>
             ) : expired ? (
-              <div className="claim-done"><h2>Claim window expired</h2><p>The sender can reclaim this money. Contact them for a new transfer.</p><ReceiptActions id={send.id} compact /></div>
+              <div className="claim-done"><h2>Claim window expired</h2><p>The sender can reclaim this money. Contact them for a new transfer.</p><ReceiptActions id={send.id + (mainnet ? "?n=mainnet" : "")} compact /></div>
             ) : working ? (
               <FlowStatus stage="sending" message={message || (state === "creating" ? "Creating your wallet…" : "Claiming your payment…")} exclusive />
             ) : send.status === "waiting" ? (
               <>
-                <p className="claim-step">{emailStep ? "Step 1 of 2 · Confirm your email" : "Step 2 of 2 · Receive"}</p>
+                <p className="claim-step">{emailStep ? "Confirm your email" : "Choose your wallet"}</p>
                 {emailStep && (
                   <div className="claim-panel otp-panel">
-                    <b>Confirm this email is yours</b>
-                    <p>We send a code to {send.contact}.</p>
+                    <p>We’ll send a code to {send.contact}.</p>
                     {!otpHasCode && (
                       <button type="button" className="btn-ghost" onClick={sendOtp} disabled={otpWorking || otpCooldown.seconds > 0}>
                         {otpState === "sending" ? "Sending code..." : otpCooldown.seconds > 0 ? `Try again in ${otpCooldown.seconds}s` : "Email me a code"}
@@ -388,7 +377,7 @@ export default function ClaimPage() {
                   </div>
                 )}
                 {!emailStep && (<>
-                {!choice ? <><h2 className="claim-where">{addressClaim?"Open the recipient wallet":"Where should it land?"}</h2>{addressClaim&&<p className="muted small">This payment belongs to {short(send.destination)}. Open that wallet to claim it.</p>}
+                {!choice ? <><h2 className="claim-where">{addressClaim?"Open the recipient wallet":"Where should we send it?"}</h2>{addressClaim&&<p className="muted small">This payment belongs to {short(send.destination)}. Open that wallet to claim it.</p>}
                 <div className="claim-choices" role="group" aria-label="Claim destination">
                   <button disabled={addressClaim&&savedWallet?.publicKey!==send.destination} type="button" aria-pressed={choice === "create"} className={choice === "create" ? "on" : ""} onClick={() => setChoice("create")}>
                     <b>{savedWallet ? "My Anyway wallet" : "Create my wallet"}</b><span>{savedWallet ? "Already saved on this device." : "No app to install."}</span>
@@ -441,12 +430,12 @@ export default function ClaimPage() {
                   <div className="claim-panel">
                     <label htmlFor="claim-wallet-address">Your wallet address</label>
                     <input id="claim-wallet-address" className="input" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder="G..." autoComplete="off" />
-                    <p className="muted small">Only an address you control.</p>
+                    <p className="muted small">{send.activationDeposit ? "Use a USDC-ready wallet address you control. Otherwise connect or create a wallet." : "Only an address you control."}</p>
                   </div>
                 )}
 
                 {(choice === "paste" || canClaim) && <button className="btn claim-btn" onClick={claim} disabled={!canClaim || expired}>
-                  {`Claim ${Number(send.amount).toLocaleString()} ${send.asset}`}
+                  {`Claim ${formatReceiptAmount(send.amount)} ${send.asset}`}
                 </button>}
                 </>}
                 </>)}
@@ -456,7 +445,7 @@ export default function ClaimPage() {
             )}
 
             {message && state !== "done" && !working && (<>
-              {send.asset !== "XLM" && /XLM|fee|reserve/i.test(message) && <FundingHelp live={mainnet} low/>}
+              {send.asset !== "XLM" && !send.activationDeposit && /XLM|fee|reserve/i.test(message) && <FundingHelp live={mainnet} low/>}
               <FlowStatus
                 stage={state === "claiming" || state === "creating" ? "sending" : /fail|error|not valid|could not|wrong/i.test(message) ? "failed" : "idle"}
                 message={message}
