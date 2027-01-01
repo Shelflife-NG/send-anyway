@@ -561,6 +561,7 @@ try {
       await open("/developers/keys");
       const keyInput=page.locator("#key-name");await keyInput.waitFor();const keyBox=await keyInput.boundingBox();assert(keyBox&&keyBox.height<=65,"API key input is oversized: "+width);
       await open("/developers/settings");
+      if(width<=640){const controls=page.locator(".settings-card>.option-seg button");await controls.first().waitFor();const boxes=await controls.evaluateAll(nodes=>nodes.map(e=>({top:e.offsetTop,width:e.offsetWidth,height:e.offsetHeight})));assert(boxes.length===4&&new Set(boxes.map(e=>e.top)).size===2&&boxes.every(e=>e.width>=65&&e.height>=44),"developer settings tabs cramped: "+width);}
       await page.getByRole("button",{name:"Webhooks",exact:true}).click();
       assert.equal(await page.locator("#email-from").count(),0);await page.locator("#webhook-url").waitFor();
       await page.getByRole("button",{name:"WalletConnect",exact:true}).click();
