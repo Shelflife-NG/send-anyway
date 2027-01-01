@@ -274,7 +274,6 @@ function SendInner() {
 
                   {contact.includes("@") && (
                     <>
-                      <p className="muted small">Confirm the recipient email to avoid sending to the wrong inbox.</p>
                       <label htmlFor="standalone-confirm">Confirm recipient email</label>
                       <input id="standalone-confirm" type="email" className="input" disabled={Boolean(busy || review)} value={confirmContact} onChange={(e) => setConfirmContact(e.target.value)} placeholder="ada@example.com" />
                     </>

@@ -148,7 +148,7 @@ export function useActivity(sends:any[],enabled=true) {
   for (const op of walletHistoryOperations(loadedScope === scope ? chain : [],wallet)) {
     const hash = op.transaction_hash || "";
     const refund=setupRefunds.get(hash);
-    if(refund && op.type==="payment" && op.to===wallet && op.asset_type==="native" && Number(op.amount)===Number(refund.activationRefund)){
+    if(refund && op.type==="payment" && op.to===wallet && op.asset_type==="native" && formatReceiptAmount(op.amount)===formatReceiptAmount(refund.activationRefund)){
       items.push({id:`op-${op.id}`,kind:"return",title:"Setup refund",detail:"Unused XLM returned",amountText:`+${formatReceiptAmount(op.amount)} XLM`,status:"done",at:op.created_at,network,txHash:hash,sendId:refund.id});
       continue;
     }
@@ -359,7 +359,7 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
           <aside ref={dialog as any} className="drawer" role="dialog" aria-modal="true" aria-label="Transaction details" tabIndex={-1}>
             <button className="close" onClick={closeDetails} aria-label="Close" disabled={Boolean(acting || returning)}><X size={20}/></button>
             <h2>Transfer details</h2>
-            <div className="drawer-amount num">{money(Number(sel.amount))} <small>{String(sel.asset).replace(/ \(.*\)$/, "")}</small></div>
+            <div className="drawer-amount num">{formatReceiptAmount(sel.amount)} <small>{String(sel.asset).replace(/ \(.*\)$/, "")}</small></div>
             <span className={`badge b-${sel.status}`}>{label[sel.status] || sel.status}</span>
             {acting || returning ? <FlowStatus stage="waiting" message={approvalMessage} exclusive /> : <>
             <dl className="kv">
@@ -371,7 +371,8 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
               {sel.contact.includes("@")&&<><dt>Email delivery</dt><dd>{sel.emailStatus==="sent"?"Sent":["failed","limit","not-configured"].includes(sel.emailStatus)?"Not delivered":"Not confirmed"}</dd></>}
               <dt>Send tx</dt><dd><span className="mono">{short(sel.createTx || "")}</span><button className="copy-btn" onClick={() => copy(sel.createTx)}>{copied === sel.createTx ? "Copied" : "Copy"}</button></dd>
               {sel.activationDeposit&&<><dt>Setup allowance</dt><dd>{sel.activationDeposit} XLM</dd></>}
-              {sel.activationRefund!==undefined&&<><dt>Returned to sender</dt><dd>{sel.activationRefund} XLM</dd></>}
+              {sel.activationUsed!==undefined&&<><dt>Wallet reserve used</dt><dd>{sel.activationUsed} XLM</dd></>}
+              {sel.activationRefund!==undefined&&<><dt>Refund to sender</dt><dd>{sel.activationRefund} XLM</dd></>}
               {sel.claimSettlementFee!==undefined&&<><dt>Claim network fee</dt><dd>{sel.claimSettlementFee} XLM</dd></>}
               {sel.claimTx && <><dt>{sel.status === "returned" ? "Return tx" : sel.status==="waiting" ? "Settlement tx (unconfirmed)" : "Claim tx"}</dt><dd><span className="mono">{short(sel.claimTx)}</span><button className="copy-btn" onClick={() => copy(sel.claimTx)}>{copied === sel.claimTx ? "Copied" : "Copy"}</button></dd></>}
             </dl>
