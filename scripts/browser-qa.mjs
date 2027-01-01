@@ -56,6 +56,7 @@ async function routeFixture(route) {
       if (body.action==="resend"){const proof=Stellar.TransactionBuilder.fromXDR(body.proofXdr,Stellar.Networks.TESTNET);assert.equal(proof.source,wallet);assert.equal(proof.operations[0].name,"sa-action");return fulfill(route,{send:{...claim,status:"waiting",canCancel:false}});}
       return fulfill(route,{send:claim});
     }
+    if (path==="/api/sends/missing-claim") return fulfill(route,{error:"not found"},404);
     if (path==="/api/sends/expired01") return fulfill(route,{send:{...claim,id:"expired01",expiresAt:"2000-01-01"}});
     if (path==="/api/receipt/sample01") return fulfill(route,{receipt:{title:"Waiting for recipient",...claim,from:wallet,to:"recipient@example.test",txHash:hash}});
     if (path.startsWith("/api/receipt/")) {
@@ -454,6 +455,12 @@ try {
     const walletCta=page.getByRole("link",{name:"Open wallet",exact:true});
     await walletCta.waitFor();assert.equal(await walletCta.getAttribute("href"),"/wallet");
     assert.equal(await page.getByRole("button",{name:"Claim 30 USDC"}).count(),0);
+  });
+  await check("missing claim cannot be created from a link payload",async()=>{
+    const forged=Buffer.from(JSON.stringify({...claim,id:"missing-claim",status:"waiting"})).toString("base64url");
+    await open("/claim/missing-claim#fixture-token."+forged);
+    await page.getByText("Payment link not found",{exact:true}).waitFor();
+    assert.equal(await page.getByRole("button",{name:"Email me a code"}).count(),0);
   });
   await check("expired claim unavailable",async()=>{await open("/claim/expired01#fixture-token");await page.getByRole("heading",{name:"Claim window expired"}).waitFor();assert.equal(await page.getByRole("button",{name:"Email me a code"}).count(),0);});
   await check("swap quote and approval",async()=>{

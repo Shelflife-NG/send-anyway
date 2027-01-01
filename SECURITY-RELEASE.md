@@ -1,4 +1,6 @@
-# Security release and mainnet gate
+# Security release and mainnet gate — historical record
+
+This document records earlier release checkpoints. For the current deployed managed Mainnet email authority and sender-funded USDC activation, see [README.md](README.md) and [SECURITY.md](SECURITY.md). Earlier disabled-feature statements did not describe the January 2027 rollout.
 
 **Do not use Anyway for substantial funds on the basis of this PR alone.** The current browser wallet remains a single Stellar G-account seed protected by a local device encryption key and approval UI, not a hardware-enforced signer. A compromised origin can bypass that UI. No independent audit has been performed.
 

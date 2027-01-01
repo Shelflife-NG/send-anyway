@@ -479,11 +479,11 @@ export async function verifyReceiptStatus(send: Send, accounting?: ReceiptAccoun
     if(accounting && original.activationDeposit)accounting.activationDeposit=original.activationDeposit;
     if(send.status==="landed"&&send.route==="direct")return "landed";
     if(send.status==="claimed"&&send.claimTx && await verifyTxOnChain(original,send.claimTx,"claimed",send.destination,accounting)){
-      if(accounting){accounting.activationUsed=original.activationUsed;accounting.activationRefund=original.activationRefund;}
+      if(accounting && original.activationDeposit){accounting.activationUsed=original.activationUsed;accounting.activationRefund=original.activationRefund;}
       return "claimed";
     }
     if(send.status==="returned"&&send.claimTx && await verifyTxOnChain(original,send.claimTx,"returned",send.sender||"",accounting)){
-      if(accounting)accounting.activationRefund=original.activationRefund;
+      if(accounting && original.activationDeposit)accounting.activationRefund=original.activationRefund;
       return "returned";
     }
     if(send.status==="cancelled")return "cancelled"; // never proof of receipt

@@ -2,6 +2,7 @@ name: USDC activation Testnet ledger QA
 on:
   pull_request:
     paths:
+      - 'lib/stellar.ts'
       - 'lib/activation-*'
       - 'lib/usdc-activation-*'
       - 'services/email-authority/**'
