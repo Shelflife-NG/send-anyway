@@ -558,6 +558,8 @@ try {
       assert.equal(await page.locator("#smart-recovery-file").count(),0);
       await page.getByRole("button",{name:"Recover from backup",exact:true}).click();
       await page.getByLabel("Recovery file",{exact:true}).waitFor();
+      await open("/developers/keys");
+      const keyInput=page.locator("#key-name");await keyInput.waitFor();const keyBox=await keyInput.boundingBox();assert(keyBox&&keyBox.height<=65,"API key input is oversized: "+width);
       await open("/developers/settings");
       await page.getByRole("button",{name:"Webhooks",exact:true}).click();
       assert.equal(await page.locator("#email-from").count(),0);await page.locator("#webhook-url").waitFor();
