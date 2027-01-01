@@ -12,10 +12,12 @@ import { usableRecipient } from "../../lib/wallet-tools.mjs";
 import { ReceiptActions } from "../receipt-actions";
 import { useDialogFocus } from "../dialog-focus";
 import { claimableDirection } from "../../lib/claimable-activity.mjs";
+import { walletHistoryOperations, mergeHistory } from "../../lib/activity-history.mjs";
+import { formatReceiptAmount } from "../../lib/receipt-presentation.mjs";
 import { sameNetwork } from "../../lib/transfer-rules.mjs";
 
 export { money, short };
-export const label: Record<string, string> = { waiting: "Waiting for recipient", claimed: "Claimed", landed: "Delivered", returned: "Returned", cancelled: "Cancelled", expired: "Expired", failed: "Failed", unknown: "Status unavailable" };
+export const label: Record<string, string> = { waiting: "Waiting for recipient", claimed: "Claimed", landed: "Delivered", returned: "Returned", cancelled: "Cancelled", expired: "Expired", failed: "Failed", unknown: "Status unavailable", done: "Confirmed" };
 export const when = (iso: string) => new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 export const day = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 export const usdcSum = (rows: any[]) => rows.filter((s) => String(s.asset).startsWith("USDC")).reduce((x, s) => x + Number(s.amount || 0), 0);
@@ -42,10 +44,10 @@ export function useSends({enabled=true,pageSize=25,status=""}:{enabled?:boolean;
       if(!res.ok)throw Error("Unable to load transfers");
       const result=await res.json();const sends=(result.sends||[]).filter((row:any)=>sameNetwork(row,network));
       if(request===version.current)setData(prev=>{
-        const merged=append&&prev.scope===scope?[...prev.sends,...sends]:sends;
-        const unique=Array.from(new Map(merged.map((row:any)=>[row.id,row])).values());
+        const merged=prev.scope===scope&&(append||!status)?mergeHistory(prev.sends,sends):sends;
+        const unique=Array.from(new Map(merged.map((row:any)=>[row.id,row])).values()).sort((a:any,b:any)=>String(b.createdAt).localeCompare(String(a.createdAt))||String(b.id).localeCompare(String(a.id)));
         const hooks=Array.from(new Map([...(append&&prev.scope===scope?prev.webhooks:[]),...(result.webhooks||[])].map((row:any)=>[row.id,row])).values());
-        return {scope,sends:unique,webhooks:hooks,issuer:result.issuer||"",emailConfigured:Boolean(result.emailConfigured),state:"ready",nextCursor:result.nextCursor||null};
+        return {scope,sends:unique,webhooks:hooks,issuer:result.issuer||"",emailConfigured:Boolean(result.emailConfigured),state:"ready",nextCursor:!append&&!status&&prev.scope===scope&&prev.sends.length>pageSize?prev.nextCursor:result.nextCursor||null};
       });
     }catch{if(request===version.current)setData(prev=>({...prev,scope,state:"error"}));}
     finally{if(request===version.current)pending.current=false;}
@@ -72,6 +74,7 @@ export function useActivity(sends:any[],enabled=true) {
   const [recorded,setRecorded]=useState<any[]>([]);const [chain,setChain]=useState<any[]>([]);
   const [loadedScope,setLoadedScope]=useState("");
   const [activityState,setActivityState]=useState<"loading"|"ready"|"error">("loading");
+  const scopeRef=useRef("");
   const [localCursor,setLocalCursor]=useState<string|null>(null);
   const [chainCursor,setChainCursor]=useState<string|null>(null);
   const requestVersion=useRef(0);const pending=useRef(false);
@@ -79,7 +82,9 @@ export function useActivity(sends:any[],enabled=true) {
   async function load(append=false) {
     if(!enabled||pending.current&&append)return;
     const request=++requestVersion.current;pending.current=true;
-    if(!wallet){setRecorded([]);setChain([]);setLoadedScope(scope);setActivityState("ready");pending.current=false;return;}
+    if(!wallet){scopeRef.current=scope;setRecorded([]);setChain([]);setLoadedScope(scope);setActivityState("ready");pending.current=false;return;}
+    const sameScope=scopeRef.current===scope;
+    if(!sameScope){setRecorded([]);setChain([]);setLocalCursor(null);setChainCursor(null);}
     setActivityState("loading");
     const network=live?"mainnet":"testnet";
     const horizon=new StellarSdk.Horizon.Server(live?"https://horizon.stellar.org":"https://horizon-testnet.stellar.org");
@@ -92,17 +97,19 @@ export function useActivity(sends:any[],enabled=true) {
       append&&!chainCursor?Promise.resolve(null):ops.call(),
     ]);
     if(request!==requestVersion.current)return;
-    if(local.status==="fulfilled"&&local.value){const records=local.value.activity||[];setRecorded(prev=>Array.from(new Map([...(append?prev:[]),...records,...localAccountActivity(wallet,network)].map((r:any)=>[r.id,r])).values()));setLocalCursor(local.value.nextCursor||null);}
-    else if(!append){setRecorded(localAccountActivity(wallet,network));setLocalCursor(null);}
-    if(stellar.status==="fulfilled"&&stellar.value){const records=(stellar.value as any).records||[];setChain(prev=>Array.from(new Map([...(append?prev:[]),...records].map((r:any)=>[r.id,r])).values()));setChainCursor(records.length===15?records.at(-1)?.paging_token||null:null);}
-    else if(!append){setChain([]);setChainCursor(null);}
-    setLoadedScope(scope);setActivityState(local.status==="fulfilled"&&(stellar.status==="fulfilled"||(stellar.reason as any)?.response?.status===404)?"ready":"error");pending.current=false;
+    if(local.status==="fulfilled"&&local.value){const records=local.value.activity||[];setRecorded(prev=>mergeHistory(sameScope?prev:[],[...records,...localAccountActivity(wallet,network)]));if(append||!sameScope||!localCursor)setLocalCursor(local.value.nextCursor||null);}
+    else if(!sameScope){setRecorded(localAccountActivity(wallet,network));setLocalCursor(null);}
+    if(stellar.status==="fulfilled"&&stellar.value){const records=(stellar.value as any).records||[];setChain(prev=>mergeHistory(sameScope?prev:[],records));if(append||!sameScope||!chainCursor)setChainCursor(records.length===15?records.at(-1)?.paging_token||null:null);}
+    else if(!sameScope){setChain([]);setChainCursor(null);}
+    scopeRef.current=scope;setLoadedScope(scope);setActivityState(local.status==="fulfilled"&&(stellar.status==="fulfilled"||(stellar.reason as any)?.response?.status===404)?"ready":"error");pending.current=false;
   }
   useEffect(()=>{if(enabled)load();return()=>{requestVersion.current++;pending.current=false;};},[wallet,live,enabled]);
 
   const items: ActivityItem[] = [];
   const seenTx = new Set<string>();
   const seenSend = new Set<string>();
+  const seenAccountTx = new Set<string>();
+  const setupRefunds = new Map<string, any>();
   const accountActivity: ActivityItem[] = [];
   const network = live ? "mainnet" : "testnet";
 
@@ -114,12 +121,12 @@ export function useActivity(sends:any[],enabled=true) {
       id: `send-${send.id}`, kind: mine ? "send" : "receive",
       title: ["cancelled","returned"].includes(send.status) ? (mine ? "Funds returned" : "Transfer cancelled") : send.status==="waiting" ? (mine?"Waiting transfer":"Incoming claimable transfer") : mine ? "Sent" : "Received",
       detail: `${send.contact?.startsWith("G") && send.contact.length > 20 ? short(send.contact) : send.contact || ""} · ${label[send.status] || send.status}`,
-      amountText: `${mine ? (["returned","cancelled"].includes(send.status)?"":"-") : ["waiting","returned","cancelled"].includes(send.status)?"":"+"}${money(Number(send.amount))} ${String(send.asset).replace(/ \(.*\)$/, "")}`,
+      amountText: `${mine ? (["returned","cancelled"].includes(send.status)?"":"-") : ["waiting","returned","cancelled"].includes(send.status)?"":"+"}${formatReceiptAmount(send.amount)} ${String(send.asset).replace(/ \(.*\)$/, "")}`,
       status: send.status==="waiting"&&new Date(send.expiresAt).getTime()<=Date.now()?"expired":send.status, at: send.createdAt, txHash: send.createTx || "",
       network: send.network || network, send, sender: send.sender || "", receiver: send.contact || send.destination || "",
     });
     if (send.createTx) seenTx.add(send.createTx);
-    if (send.claimTx) seenTx.add(send.claimTx);
+    if (send.claimTx) { seenTx.add(send.claimTx); if(mine && send.status==="claimed" && send.activationDeposit && Number(send.activationRefund)>0) setupRefunds.set(send.claimTx,send); }
   }
 
   for (const row of loadedScope === scope ? recorded : []) {
@@ -130,38 +137,44 @@ export function useActivity(sends:any[],enabled=true) {
     (isAccount ? accountActivity : items).push({
       id: `act-${row.id}`, kind: row.kind, title: String(row.title || "").replace("Practice dollars added","Test USDC added"),
       detail: String(row.detail || "").replace(/ through (SendPulse|Resend)( fallback)?/gi, "").replace(/Email limit reached[^.]*\./gi, "We could not email the receiver."),
-      amountText: row.amount ? `${money(Number(row.amount))} ${row.asset}`.trim() : "",
+      amountText: row.amount ? `${["receive","claim","test-funds","return"].includes(row.kind)?"+":row.kind==="send"?"-":""}${formatReceiptAmount(row.amount)} ${row.asset}`.trim() : "",
       status: row.status || "done", at: row.createdAt, txHash: row.txHash || "",
       network: row.network || network, sendId: row.sendId || "",
     });
-    if (row.txHash) seenTx.add(row.txHash);
+    if (row.txHash) (isAccount?seenAccountTx:seenTx).add(row.txHash);
     if (row.sendId && !isAccount) seenSend.add(row.sendId);
   }
 
-  for (const op of loadedScope === scope ? chain : []) {
+  for (const op of walletHistoryOperations(loadedScope === scope ? chain : [],wallet)) {
     const hash = op.transaction_hash || "";
+    const refund=setupRefunds.get(hash);
+    if(refund && op.type==="payment" && op.to===wallet && op.asset_type==="native" && formatReceiptAmount(op.amount)===formatReceiptAmount(refund.activationRefund)){
+      items.push({id:`op-${op.id}`,kind:"return",title:"Setup refund",detail:"Unused XLM returned",amountText:`+${formatReceiptAmount(op.amount)} XLM`,status:"done",at:op.created_at,network,txHash:hash,sendId:refund.id});
+      continue;
+    }
     if (hash && seenTx.has(hash)) continue;
     const at = op.created_at;
     const base = { id: `op-${op.id}`, status: "done", at, txHash: hash, network };
     if (op.type === "path_payment_strict_send" || op.type === "path_payment_strict_receive") {
       items.push({ ...base, kind: "swap", title: "Swapped",
-        detail: `${money(Number(op.source_amount))} ${assetCode(op, "source_")} to ${money(Number(op.amount))} ${assetCode(op)}`,
-        amountText: `+${money(Number(op.amount))} ${assetCode(op)}` });
+        detail: `${formatReceiptAmount(op.source_amount)} ${assetCode(op, "source_")} to ${formatReceiptAmount(op.amount)} ${assetCode(op)}`,
+        amountText: `+${formatReceiptAmount(op.amount)} ${assetCode(op)}` });
     } else if (op.type === "payment") {
       if(op.from!==wallet&&op.to!==wallet)continue;
-      if(op.from===wallet&&op.to===wallet){items.push({...base,kind:"send",title:"Self transfer",detail:"Same wallet",sender:wallet,receiver:wallet,amountText:`${money(Number(op.amount))} ${assetCode(op)}`});if(hash)seenTx.add(hash);continue;}
+      if(op.from===wallet&&op.to===wallet){items.push({...base,kind:"send",title:"Self transfer",detail:"Same wallet",sender:wallet,receiver:wallet,amountText:`${formatReceiptAmount(op.amount)} ${assetCode(op)}`});continue;}
       const incoming = op.to === wallet;
       items.push({ ...base, kind: incoming ? "receive" : "send", title: incoming ? "Received" : "Sent",
         detail: short(incoming ? op.from : op.to), sender: op.from || "", receiver: op.to || "",
-        amountText: `${incoming ? "+" : "-"}${money(Number(op.amount))} ${assetCode(op)}` });
+        amountText: `${incoming ? "+" : "-"}${formatReceiptAmount(op.amount)} ${assetCode(op)}` });
     } else if (op.type === "create_claimable_balance") {
       const direction=claimableDirection(op,wallet);
       if(!direction)continue;
       const asset=op.asset==="native"?"XLM":String(op.asset||"").split(":")[0]||"Asset";
-      items.push({...base,kind:direction.kind,title:direction.title,detail:direction.kind==="receive"?"Claim required before funds enter your balance":"Funds reserved until claimed or returned",amountText:`${direction.sign}${money(Number(op.amount))} ${asset}`,status:"unknown",sender:op.source_account,receiver:direction.recipient});
+      items.push({...base,kind:direction.kind,title:direction.title,detail:direction.kind==="receive"?"Claim required before funds enter your balance":"Funds reserved until claimed or returned",amountText:`${direction.sign}${formatReceiptAmount(op.amount)} ${asset}`,status:"unknown",sender:op.source_account,receiver:direction.recipient});
     } else if (op.type === "claim_claimable_balance") {
       items.push({ ...base, kind: "claim", title: "Claimed", detail: "Claimable balance claimed into this wallet", amountText: "" });
     } else if (op.type === "change_trust") {
+      if(hash&&seenAccountTx.has(hash))continue;
       const removed = Number(op.limit) === 0;
       accountActivity.push({ ...base, kind: "ready",
         title: removed ? "Removed dollar setup" : "Made ready to receive dollars",
@@ -170,11 +183,10 @@ export function useActivity(sends:any[],enabled=true) {
       const incoming=op.account===wallet;
       items.push({ ...base, kind: incoming?"receive":"send", title: incoming?"Wallet funded":"Sent",
         detail: short(incoming?op.funder:op.account),sender:op.funder,receiver:op.account,
-        amountText: `${incoming?"+":"-"}${money(Number(op.starting_balance))} XLM` });
+        amountText: `${incoming?"+":"-"}${formatReceiptAmount(op.starting_balance)} XLM` });
     } else {
       continue;
     }
-    if (hash) seenTx.add(hash);
   }
 
   items.sort((a, b) => String(b.at).localeCompare(String(a.at)));
@@ -292,7 +304,7 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
               <span aria-hidden="true"><ActivityIcon kind={item.kind}/></span>
               <div>
                 <b>{item.title}</b>
-                <small>{item.detail ? `${item.detail} · ` : ""}{when(item.at)}{item.network === "mainnet" ? " · Live" : " · Test"}</small>
+                <small>{item.detail ? `${item.detail} · ` : ""}{when(item.at)}</small>
               </div>
               {item.amountText && <strong className="num">{item.amountText}</strong>}
             </button>
@@ -308,7 +320,7 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
               <td><div className="who">{send.contact.startsWith("G") && send.contact.length > 20 ? short(send.contact) : send.contact}</div>{send.note && <div className="sub">{send.note}</div>}</td>
               <td><span className={`badge b-${send.status}`}>{label[send.status] || send.status}</span></td>
               <td className="muted">{send.route === "direct" ? "Direct" : "Claim link"}</td>
-              <td className="r amt num">{money(Number(send.amount))} <span className="sub">{String(send.asset).replace(/ \(.*\)$/, "")}</span></td>
+              <td className="r amt num">{formatReceiptAmount(send.amount)} <span className="sub">{String(send.asset).replace(/ \(.*\)$/, "")}</span></td>
             </tr>
           ))}
           {rows.length === 0 && state === "ready" && <tr><td colSpan={5} className="empty">Nothing here yet.</td></tr>}
@@ -347,7 +359,7 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
           <aside ref={dialog as any} className="drawer" role="dialog" aria-modal="true" aria-label="Transaction details" tabIndex={-1}>
             <button className="close" onClick={closeDetails} aria-label="Close" disabled={Boolean(acting || returning)}><X size={20}/></button>
             <h2>Transfer details</h2>
-            <div className="drawer-amount num">{money(Number(sel.amount))} <small>{String(sel.asset).replace(/ \(.*\)$/, "")}</small></div>
+            <div className="drawer-amount num">{formatReceiptAmount(sel.amount)} <small>{String(sel.asset).replace(/ \(.*\)$/, "")}</small></div>
             <span className={`badge b-${sel.status}`}>{label[sel.status] || sel.status}</span>
             {acting || returning ? <FlowStatus stage="waiting" message={approvalMessage} exclusive /> : <>
             <dl className="kv">
@@ -359,7 +371,8 @@ export function SendsTable({ rows, activity, initialSelection, state = "ready", 
               {sel.contact.includes("@")&&<><dt>Email delivery</dt><dd>{sel.emailStatus==="sent"?"Sent":["failed","limit","not-configured"].includes(sel.emailStatus)?"Not delivered":"Not confirmed"}</dd></>}
               <dt>Send tx</dt><dd><span className="mono">{short(sel.createTx || "")}</span><button className="copy-btn" onClick={() => copy(sel.createTx)}>{copied === sel.createTx ? "Copied" : "Copy"}</button></dd>
               {sel.activationDeposit&&<><dt>Setup allowance</dt><dd>{sel.activationDeposit} XLM</dd></>}
-              {sel.activationRefund!==undefined&&<><dt>Returned to sender</dt><dd>{sel.activationRefund} XLM</dd></>}
+              {sel.activationUsed!==undefined&&<><dt>Wallet reserve used</dt><dd>{sel.activationUsed} XLM</dd></>}
+              {sel.activationRefund!==undefined&&<><dt>Refund to sender</dt><dd>{sel.activationRefund} XLM</dd></>}
               {sel.claimSettlementFee!==undefined&&<><dt>Claim network fee</dt><dd>{sel.claimSettlementFee} XLM</dd></>}
               {sel.claimTx && <><dt>{sel.status === "returned" ? "Return tx" : sel.status==="waiting" ? "Settlement tx (unconfirmed)" : "Claim tx"}</dt><dd><span className="mono">{short(sel.claimTx)}</span><button className="copy-btn" onClick={() => copy(sel.claimTx)}>{copied === sel.claimTx ? "Copied" : "Copy"}</button></dd></>}
             </dl>
