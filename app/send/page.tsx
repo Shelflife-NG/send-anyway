@@ -4,12 +4,13 @@ import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
 import { SiteNav, SiteFooter } from "../site";
 import { PageStatus } from "../page-status";
-import { WalletPicker, useWallet, useMode, currentMode, ModeTag, CIRCLE_USDC_ISSUER, short, money, signWithWallet, walletName } from "../wallet";
+import { WalletPicker, useWallet, useMode, currentMode, ModeTag, CIRCLE_USDC_ISSUER, short, signWithWallet, walletName } from "../wallet";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { FlowStatus, isFlowActive, type FlowStage } from "../feedback";
 import { plainSendError, assertRecordingReady, journalTransfer, recoverTransfer, loadPendingTransfer } from "../send-record";
 import { recordActivity } from "../activity-client";
 import { AssetIcon } from "../asset-icon";
+import { ActionDialog } from "../action-dialog";
 import { HelpTip } from "../help-tip";
 import { PaymentMemo } from "../payment-memo";
 import { RecipientPicker, rememberRecipient } from "../recipient-picker";
@@ -45,9 +46,9 @@ function SendInner() {
   const [memoType,setMemoType]=useState("none");const [memo,setMemo]=useState("");
   useEffect(()=>{setMemoType("none");setMemo("");},[contact,wallet,mode]);
   const [note, setNote] = useState("");
+  const [noteOpen,setNoteOpen]=useState(false);
   const [expiry, setExpiry] = useState("10080");
   const [check, setCheck] = useState<any>(null);
-  const [history, setHistory] = useState<any[]>([]);
   const [balances, setBalances] = useState<any>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -62,9 +63,6 @@ function SendInner() {
   useEffect(() => setReview(null), [draftKey]);
 
   async function refresh() {
-    const res = await fetch(wallet ? "/api/sends?sender=" + wallet + "&network=" + (live ? "mainnet" : "testnet")+"&limit=5" : "/api/sends?issuerOnly=1");
-    const data = await res.json();
-    setHistory((data.sends || []).filter((row: any) => row.network === (live ? "mainnet" : "testnet")).slice(0, 5));
     if (!wallet) { setBalances(null); return; }
     if (live) {
       try {
@@ -81,7 +79,7 @@ function SendInner() {
     const checkRes = await fetch("/api/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ destination: wallet, asset: "USDC" }) });
     if (checkRes.ok) setBalances(await checkRes.json());
   }
-  useEffect(() => { setBalances(null); setHistory([]); if(modeReady)refresh().catch(() => setError("Could not load wallet data.")); }, [wallet, live, modeReady]);
+  useEffect(() => { setBalances(null); if(modeReady)refresh().catch(() => setError("Could not load wallet data.")); }, [wallet, live, modeReady]);
   useEffect(() => {
     const receiver = params.get("receiver") || "";
     const nextAsset = params.get("asset");
@@ -229,7 +227,7 @@ function SendInner() {
           <ModeTag />
         </div>
 
-        <div className="app-grid">
+        <div className="app-grid focused-send-grid">
           <section className="swap-card">
             {!walletReady ? <PageStatus title="Opening your wallet" compact /> : sessionError && !wallet ? <PageStatus title="Wallet unavailable" compact onRetry={() => window.location.reload()} /> : !wallet ? (
               <>
@@ -253,7 +251,7 @@ function SendInner() {
                 <div className="form">
                   {busy && isFlowActive(stage) ? <FlowStatus stage={stage} message={stageMessage} exclusive /> : pendingRecord && pendingRecord.record.sender===wallet ? <div className="flow-pending-panel"><FlowStatus stage="pending" message="You can leave and return here. Checking never sends another payment."/><button type="button" className="btn-ghost" disabled={Boolean(busy)} onClick={retryRecord}>Check transfer status</button></div> : <>
                   {review ? <TransferReviewCard review={review} busy={Boolean(busy)} onEdit={() => setReview(null)} onConfirm={walletSend} /> : <>
-                  <label>Money</label>
+                  <label>Asset</label>
                   <div className="seg">
                     <button type="button" className={asset === "USDC" ? "on" : ""} disabled={Boolean(busy || review)} onClick={() => setAsset("USDC")}><AssetIcon asset="USDC" size={19}/>USDC</button>
                     <button type="button" className={asset === "XLM" ? "on" : ""} disabled={Boolean(busy || review)} onClick={() => setAsset("XLM")}><AssetIcon asset="XLM" size={19}/>XLM</button>
@@ -279,14 +277,9 @@ function SendInner() {
                     </>
                   )}
                   
-                    <label htmlFor="standalone-note">Note</label>
-                    <input id="standalone-note" maxLength={300} className="input" disabled={Boolean(busy || review)} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What is this payment for" />
-                    {contact.includes("@") && <><div className="field-heading"><label htmlFor="standalone-expiry">Claim window</label><HelpTip label="About the claim window">The recipient can claim a waiting transfer until this deadline. The sender can reclaim afterward.</HelpTip></div>
-                    <select id="standalone-expiry" className="input" disabled={Boolean(busy || review)} value={expiry} onChange={(e) => setExpiry(e.target.value)}>
-                      <option value="2880">48 hours</option>
-                      <option value="10080">7 days</option>
-                      <option value="43200">30 days</option>
-                    </select></>}
+                    <button className="btn-ghost compact-action" type="button" disabled={Boolean(busy||review)} onClick={()=>setNoteOpen(true)}>{note?"Edit note":"Add note (optional)"}</button><ActionDialog title="Payment note" open={noteOpen&&!busy&&!review} onClose={()=>setNoteOpen(false)}><label htmlFor="standalone-note">Note</label><input id="standalone-note" maxLength={300} className="input" value={note} onChange={e=>setNote(e.target.value)} placeholder="Payment note"/><button type="button" className="btn" onClick={()=>setNoteOpen(false)}>Done</button></ActionDialog>
+                    {contact.includes("@") && <><div className="field-heading"><label>Claim window</label><HelpTip label="About the claim window">The recipient can claim a waiting transfer until this deadline. The sender can reclaim afterward.</HelpTip></div>
+                    <div id="standalone-expiry" className="seg option-seg" role="group" aria-label="Claim window">{[["2880","48 hours"],["10080","7 days"],["43200","30 days"]].map(([id,name])=><button type="button" key={id} disabled={Boolean(busy||review)} className={expiry===id?"on":""} aria-pressed={expiry===id} onClick={()=>setExpiry(id)}>{name}</button>)}</div></>}
 
                   {check && <div className="note-box"><b>{check.route === "direct" ? "Ready." : "Not ready."}</b> {check.reason}</div>}
                   {error && <p className="err">{error}</p>}
@@ -299,42 +292,14 @@ function SendInner() {
                   </>}
                   <FlowStatus stage={stage} message={stageMessage} />
                   <FundingHelp live={live} low={stage==="failed"&&/XLM|network fee|reserve/i.test(stageMessage)}/>
+                  {!review&&!live&&<button type="button" className="btn-ghost compact-action" onClick={getTestFunds} disabled={busy!==""}>{busy==="funds"?"Adding test USDC…":"Get 100 test USDC"}</button>}
                   </>}
                                   </div>
               </>
             )}
           </section>
 
-          {!(review || pendingRecord || (busy && isFlowActive(stage))) && <aside className="app-side">
-            <section className="side-card">
-              <h3>{wallet ? "Your wallet" : "Wallet balance"}</h3>
-              {!walletReady ? <PageStatus title="Checking wallet" compact /> : !wallet ? (
-                <p className="muted">No wallet connected.</p>
-              ) : balances ? (
-                <>
-                  <div className="balance-row"><span>USDC</span><b className="num">{money(Number(balances.usdcBalance || 0))}</b></div>
-                  <div className="balance-row"><span>XLM</span><b className="num">{money(Number(balances.xlmBalance || 0))}</b></div>
-                  {!balances.accountExists && <p className="muted small">This wallet has no {live ? "" : "Testnet "}balance yet.</p>}
-                  {!live && (
-                    <button type="button" className="btn-ghost wide" onClick={getTestFunds} disabled={busy !== ""}>
-                      {busy === "funds" ? "Adding test USDC..." : "Get 100 test USDC"}
-                    </button>
-                  )}
-                                  </>
-              ) : <div className="skeleton balance-row-skeleton" role="status" aria-label="Loading balance" />}
-            </section>
-            <section className="side-card">
-              <h3>Recent</h3>
-              {history.length === 0 && <p className="muted">Nothing sent yet.</p>}
-              {history.map((send) => (
-                <div key={send.id} className="history-row">
-                  <div><b>{send.contact.startsWith("G") ? short(send.contact) : send.contact}</b><span>{send.route === "direct" ? "Direct" : "Claim link"}</span></div>
-                  <div className="history-amt"><b className="num">{money(Number(send.amount))} {send.asset}</b><span className={`badge b-${send.status}`}>{send.status}</span></div>
-                </div>
-              ))}
-              <Link href="/wallet/activity" className="btn-link">See all</Link>
-            </section>
-          </aside>}
+
         </div>
       </main>
       <SiteFooter />

@@ -345,7 +345,7 @@ export default function ClaimPage() {
             ) : send.status === "returned" ? (
               <div className="claim-done">
                 <h2>This money went back to the sender.</h2>
-                <p className="claim-done-text">Ask the sender to send it again.</p>
+                <p className="claim-done-text">Ask the sender for a new payment.</p>
                 <ReceiptActions id={send.id + (mainnet ? "?n=mainnet" : "")} compact />
               </div>
             ) : send.status === "cancelled" ? (
@@ -394,7 +394,7 @@ export default function ClaimPage() {
                   <div className="claim-panel">
                     {!created && !savedWallet && (
                       <>
-                        <p>Create a wallet on this device to receive {send.asset}.</p>
+                        
                         <label className="consent-row">
                           <input type="checkbox" checked={promo} onChange={(e) => setPromo(e.target.checked)} />
                           <span>Email me Anyway product updates and offers.</span>
@@ -421,7 +421,7 @@ export default function ClaimPage() {
                 {choice === "connect" && (
                   <div className="claim-panel">
                     {wallet
-                      ? <><p>Connected: <b className="mono">{short(wallet)}</b>. Money lands there.</p><button type="button" className="btn-ghost" onClick={() => setClaimWallet(null)}>Use a different wallet</button></>
+                      ? <><p>Connected: <b className="mono">{short(wallet)}</b>.</p><button type="button" className="btn-ghost" onClick={() => setClaimWallet(null)}>Use a different wallet</button></>
                       : <WalletPicker onConnect={(address, walletKind) => setClaimWallet({ address, kind: walletKind })} networkMode={mainnet ? "live" : "test"} compact />}
                   </div>
                 )}
