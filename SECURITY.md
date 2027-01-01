@@ -1,6 +1,6 @@
 # Anyway security notes
 
-**Current release gate:** see [SECURITY-RELEASE.md](SECURITY-RELEASE.md). Not independently audited or approved for substantial funds. Live email sends are gated; existing direct wallets are retained.
+**Current release:** see [README.md](README.md) and [SUBMISSION.md](SUBMISSION.md). Public Mainnet email transfers use the managed authority with production release gates; legacy Testnet authority and sponsor paths remain separate. No independent audit or approval for substantial funds. [SECURITY-RELEASE.md](SECURITY-RELEASE.md) records earlier gates.
 
 ## Anyway Wallet private key
 
@@ -17,13 +17,13 @@
 - Lost device plus lost backup: wallet cannot be recovered.
 - Wrong receiver email: recipient is immutable. Resend to original email only; funds can be returned after expiry.
 - Claim link is private. Anyone with it and the email code can claim.
-- Live money needs funded sponsor reserve, verified email domain, and dedicated claim vault key before launch.
+- Live email relies on the managed authority, verified email delivery, configured custody bindings and ledger settlement checks.
 
-## Sponsor and escrow
+## Activation and escrow
 
-- Sponsor reserve locks XLM so a new receiver can hold USDC. It is locked, not spent.
+- Managed email USDC sends reserve a sender-funded XLM allowance. Settlement uses only the necessary account/trustline reserve and network fee; unused XLM returns to the sender. Legacy Testnet sponsor paths are not the Mainnet mechanism.
 - Claim escrow key is encrypted server-side. Claim token is hashed at rest.
-- Infrastructure fee covers sponsor reserve capital cost and abuse limits. Free allowance is first 20 claimed sends per verified workspace.
+- The setup allowance is not an Anyway service fee. Pricing is proposed; paid billing is not enforced.
 
 ## Cash out roadmap
 
@@ -39,7 +39,7 @@ Cash out is inactive and marked Coming soon. Plan: Owllet Pay Nigeria and wider 
 - Webhooks to a developer URL are HMAC SHA-256 signed with that developer's secret over the exact raw body and retried. Anyway's internal receiver verifies the signature and rejects bad ones.
 - Developer Resend and webhook secrets are encrypted at rest and never returned to the browser. Developer sends use developer config; wallet sends use Anyway product config.
 - Basic rate limits cover check, record, claim, OTP, keys and config calls. The production implementation uses shared database-backed limits when configured; verify the deployed database and failure behavior.
-- Privacy Policy and Terms of Service are live at /privacy and /terms, linked from the footer, with tomiwa.tresh@gmail.com as the current contact. Still open before public launch, prioritised in WHATS-LEFT.md finalisation plan: legal review, fixed retention and self-service data deletion/export, independent security review/pen test, key rotation and production-access controls, phishing/abuse controls, Resend/SendPulse bounce and complaint webhooks, monitoring/error/provider alerts, support/incident process, billing enforcement, sponsor caps/low-balance/drain alerts and replenishment, backups/restore drill, domain/email authentication and accessibility pass.
+- Privacy Policy and Terms of Service are live at /privacy and /terms, linked from the footer, with tomiwa.tresh@gmail.com as the current contact. Remaining operational hardening, prioritised in WHATS-LEFT.md finalisation plan: legal review, fixed retention and self-service data deletion/export, independent security review/pen test, key rotation and production-access controls, phishing/abuse controls, Resend/SendPulse bounce and complaint webhooks, monitoring/error/provider alerts, support/incident process, billing enforcement if commercial plans launch, authority funding/settlement alerts, backups/restore drill, domain/email authentication and accessibility pass.
 
 ## Signing safety
 
@@ -83,8 +83,8 @@ Decision now: keep self-custody G-account, email link for recognition, passkey/P
 - **High: backup entropy.** `lib/encrypted-backup.ts` encrypts backups with PBKDF2 (600,000 iterations) and AES-GCM, but the six-digit PIN has only 1,000,000 possible values. A stolen backup ciphertext can be guessed offline; OTP and API rate limits do not apply. Version 2 backups and legacy restore are now implemented; actual-device restore and upgrading legacy backups remain launch gates. Never silently invalidate existing backups.
 - **High: browser-origin compromise.** A malicious same-origin script could access the IndexedDB wallet or invoke signing/decryption. A non-exportable device key and local PIN/passkey approval are not hardware-enforced transaction authorization. Current CSP restricts embedding and forms, not script sources. Deploy and test a nonce-based script CSP (report-only first), reduce third-party scripts, review all HTML sinks and dependencies, and independently audit the signer.
 - **High: funds reconciliation.** Verify escrow release/cancellation, direct sends, claims, fee sponsorship and record recovery under concurrent requests, ambiguous Horizon submission and DB failure. Confirm against real testnet balances and transactions; fixtures alone are not sufficient. A direct confirmed payment cannot be reversed.
-- **Operational:** enforce least-privilege Neon/Vercel access, rotate secrets, test restore and reconciliation, establish monitoring/alerting and dependency scanning. Test on real devices before enabling public mainnet usage.
+- **Operational:** enforce least-privilege Neon/Vercel access, rotate secrets, test restore and reconciliation, establish monitoring/alerting and dependency scanning. Continue real-device verification and monitor the public Mainnet rollout.
 
-Existing protections: local encrypted wallet, approval gate, signature verification, hashed API keys, masked records, claim-token hashing, owner sessions, and shared rate limits. These reduce specific risks but do not remove the launch blockers above.
+Existing protections: local encrypted wallet, approval gate, signature verification, hashed API keys, masked records, claim-token hashing, owner sessions, and shared rate limits. These reduce specific risks but do not remove the outstanding risks above.
 
 References: https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html and https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html.

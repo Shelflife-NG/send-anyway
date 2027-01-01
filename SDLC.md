@@ -26,14 +26,14 @@ Non-functional:
 - No secrets in repo. Practice keys generated locally, gitignored.
 - Mobile layout checked. Human copy, no AI slop.
 
-Built since MVP: mainnet Circle USDC sends, Resend claim email/reminder/OTP on the verified sendanyway.treshtech.dev domain with SendPulse fallback built for anyway.treshtech.dev (Brevo closed the account 24 Dec 2026; SendPulse setup pending), developer API keys with Neon storage, developer own Resend/webhook config, sponsored reserves, swap, Anyway Wallet, Anyway Send developer dashboard, signing timeout and wrong-account/network checks, WalletConnect approval deep links. Pricing: first 20 claimed sends free. Still out: licensed cash-out (Owllet Pay Nigeria/Africa roadmap, button Coming soon), SMS, Soroban passkey smart wallet.
+Built since MVP: mainnet Circle USDC sends, Resend claim email/reminder/OTP on the verified sendanyway.treshtech.dev domain with SendPulse fallback built for anyway.treshtech.dev (Brevo closed the account 24 Dec 2026; SendPulse fallback is configured in production), developer API keys with Neon storage, developer own Resend/webhook config, sponsored reserves, swap, Anyway Wallet, Anyway Send developer dashboard, signing timeout and wrong-account/network checks, WalletConnect approval deep links. Pricing is proposed, not enforced. Still out: licensed cash-out (Owllet Pay Nigeria/Africa roadmap, button Coming soon), SMS, Soroban passkey smart wallet.
 
 ## 3. Architecture
 
 Next.js app, API routes, official @stellar/stellar-sdk, Horizon testnet, Friendbot testnet funding.
 Store: Neon Postgres in production (sends, webhooks, receivers, api_keys, dev_config), local JSON fallback for development.
 Routing decision: check destination, ready means payment operation, not ready means createClaimableBalance with two claimants, receiver before expiry and sender after expiry.
-Claim: claim link fragment carries a token; escrow key is encrypted server-side. Receiver creates or connects a wallet, sponsored reserves make account plus trustline ready, escrow claims and pays the receiver wallet. Fresh escrow accounts are sponsored automatically at claim and cancel.
+Claim: claim link fragment carries a token; escrow key is encrypted server-side. Receiver creates or connects a wallet. Managed email settlement uses a sender-funded XLM setup allowance for USDC account and trustline reserve, returning unused XLM automatically. Unclaimed transfers are recoverable after expiry.
 Webhooks: HMAC SHA-256 signed payload, delivered to the developer webhook URL with their secret and retries, logged with attempts and target host.
 
 ## 4. Test plan
@@ -67,7 +67,7 @@ Added 24 Dec 2026 after Tomiwa flagged privacy and terms. Privacy (/privacy) and
 
 Gate rule: testnet/hackathon work can continue, but Anyway is not final for public live money until P0 is complete or Tomiwa accepts a named risk in writing.
 
-P0 covers: qualified legal/compliance review (operator/entity, custody/escrow, money transmission, sanctions/AML/KYC, consumer, developer liability); data map, fixed retention, deletion/export, unsubscribe and subprocessor list; security review/pen test, key rotation, MFA/least privilege, audit logs, phishing/abuse controls; chain-to-database reconciliation, expiry sweeper, webhook dead-letter, idempotency and live-send kill switch; sponsor caps, low-balance/drain alerts and replenishment; billing enforcement for first 20 claimed free, pay per use and monthly plans with invoices/tax/dunning/refunds; monitored support mailbox, help/FAQ, incident/status process and runbooks; uptime/error/provider/sponsor monitoring; Neon backup and restore drill, DNS/env-name inventory, rollback; registrar lock/auto-renew, SPF/DKIM/DMARC, bounce/complaint/suppression handling and quota alerts; WCAG 2.2 AA accessibility and device/browser matrix.
+P0 covers: qualified legal/compliance review (operator/entity, custody/escrow, money transmission, sanctions/AML/KYC, consumer, developer liability); data map, fixed retention, deletion/export, unsubscribe and subprocessor list; security review/pen test, key rotation, MFA/least privilege, audit logs, phishing/abuse controls; chain-to-database reconciliation, expiry sweeper, webhook dead-letter, idempotency and live-send kill switch; authority funding and settlement alerts; billing enforcement for first 20 claimed free, pay per use and monthly plans with invoices/tax/dunning/refunds; monitored support mailbox, help/FAQ, incident/status process and runbooks; uptime/error/provider/sponsor monitoring; Neon backup and restore drill, DNS/env-name inventory, rollback; registrar lock/auto-renew, SPF/DKIM/DMARC, bounce/complaint/suppression handling and quota alerts; WCAG 2.2 AA accessibility and device/browser matrix.
 
 P1 covers privacy-preserving analytics, developer trust pack (API versioning, changelog, disclosure policy, DPA/SLA), compliance operations, performance/localisation and brand/trademark/licence checks. P2 covers formal audit/certification, insurance, redundancy, advanced fraud, formal accessibility audit and annual legal/security review.
 

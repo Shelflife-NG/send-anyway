@@ -408,19 +408,30 @@ export async function releaseEscrow(send: Send, escrow: StellarSdk.Keypair, dest
 
 // Verify a recorded send really happened on Stellar as described, so nobody
 // can invent sends, claims or returns through the API.
-export async function verifyTxOnChain(send:any,hash:string,action:"claimed"|"returned",destination:string){
+export type ReceiptAccounting = { sendNetworkFee?: string; settlementNetworkFee?: string; settledAt?: string; activationDeposit?: string; activationUsed?: string; activationRefund?: string };
+
+export function confirmedNetworkFee(transaction: { fee_charged?: string | number }) {
+  const value = String(transaction.fee_charged ?? "");
+  return /^\d+$/.test(value) ? formatStroops(BigInt(value)) : undefined;
+}
+
+export async function verifyTxOnChain(send:any,hash:string,action:"claimed"|"returned",destination:string,accounting?: ReceiptAccounting){
  if(!/^[a-f0-9]{64}$/i.test(hash)||!send.balanceId)return false;
  try{
  const horizon=horizonFor(send.network);
  const tx:any=await horizon.transactions().transaction(hash).call();
  if(!tx.successful)return false;
+ const confirmed = () => {
+   if (accounting) { accounting.settlementNetworkFee=confirmedNetworkFee(tx); accounting.settledAt=tx.created_at; }
+   return true;
+ };
  const ops:any=await horizon.operations().forTransaction(hash).limit(50).call();
  const records=ops.records||[];
  const claimant=action==="returned"?send.sender:send.destination;
  if(!records.some((op:any)=>op.type==="claim_claimable_balance"&&op.balance_id===send.balanceId&&op.claimant===claimant))return false;
  if(send.activationDeposit){
    if(!send.activationBalanceId||!records.some((op:any)=>op.type==="claim_claimable_balance"&&op.balance_id===send.activationBalanceId&&op.claimant===claimant))return false;
-   if(action==="returned"){send.activationRefund=send.activationDeposit;send.activationUsed="0";return true;}
+   if(action==="returned"){send.activationRefund=send.activationDeposit;send.activationUsed="0";return confirmed();}
    if(send.asset!=="USDC"||records.length<4||records.length>6||tx.source_account!==claimant)return false;
    const claimed=(op:any,id:string)=>op?.type==="claim_claimable_balance"&&op.balance_id===id&&op.claimant===claimant;
    if(!claimed(records[0],send.balanceId)||!claimed(records[1],send.activationBalanceId))return false;
@@ -444,17 +455,18 @@ export async function verifyTxOnChain(send:any,hash:string,action:"claimed"|"ret
    }
    if(used<0n||used>deposit-allowance||used+refundUnits+fee!==deposit)return false;
    send.activationRefund=formatStroops(refundUnits);send.activationUsed=formatStroops(used);send.claimSettlementFee=formatStroops(fee);
-   return true;
+   return confirmed();
  }
- if(action==="returned")return true;
- if(destination===claimant)return !send.escrowSecretEnc;
- return records.some((op:any)=>
+ if(action==="returned")return confirmed();
+ if(destination===claimant)return !send.escrowSecretEnc && confirmed();
+ const paymentMatches=records.some((op:any)=>
    (op.type==="payment"&&op.from===claimant&&op.to===destination&&sameStellarAmount(op.amount,send.amount)&&(send.asset==="XLM"?op.asset_type==="native":op.asset_code===send.asset&&op.asset_issuer===send.issuer))||
    (op.type==="create_account"&&send.asset==="XLM"&&op.source_account===claimant&&op.funder===claimant&&op.account===destination&&sameStellarAmount(op.starting_balance,send.amount)));
+ return paymentMatches && confirmed();
  }catch{return false;}
 }
 
-export async function verifyReceiptStatus(send: Send) {
+export async function verifyReceiptStatus(send: Send, accounting?: ReceiptAccounting) {
   // A claimed email record stores its final recipient in destination. Restore
   // the original claimant only for verification, never expose the key.
   let original = {...send};
@@ -463,10 +475,17 @@ export async function verifyReceiptStatus(send: Send) {
       const {decryptSecret}=await import("./vault");
       original.destination=managedEscrowAddress(send.escrowSecretEnc)||StellarSdk.Keypair.fromSecret(decryptSecret(send.escrowSecretEnc)).publicKey();
     }
-    if(!await verifyCreateTx(original))return "unverified";
+    if(!await verifyCreateTx(original,accounting))return "unverified";
+    if(accounting && original.activationDeposit)accounting.activationDeposit=original.activationDeposit;
     if(send.status==="landed"&&send.route==="direct")return "landed";
-    if(send.status==="claimed"&&send.claimTx && await verifyTxOnChain(original,send.claimTx,"claimed",send.destination))return "claimed";
-    if(send.status==="returned"&&send.claimTx && await verifyTxOnChain(original,send.claimTx,"returned",send.sender||""))return "returned";
+    if(send.status==="claimed"&&send.claimTx && await verifyTxOnChain(original,send.claimTx,"claimed",send.destination,accounting)){
+      if(accounting){accounting.activationUsed=original.activationUsed;accounting.activationRefund=original.activationRefund;}
+      return "claimed";
+    }
+    if(send.status==="returned"&&send.claimTx && await verifyTxOnChain(original,send.claimTx,"returned",send.sender||"",accounting)){
+      if(accounting)accounting.activationRefund=original.activationRefund;
+      return "returned";
+    }
     if(send.status==="cancelled")return "cancelled"; // never proof of receipt
     if(send.status==="waiting"&&original.balanceId){
       // If a sender claims outside Anyway or a write failed, don't display a
@@ -490,7 +509,7 @@ function beforeMatches(predicate:any,expiresAt:string){
  const at=predicate?.abs_before?Date.parse(predicate.abs_before):Number(predicate?.abs_before_epoch)*1000;
  return Number.isFinite(at)&&Math.abs(at-Date.parse(expiresAt))<1000;
 }
-export async function verifyCreateTx(send: any) {
+export async function verifyCreateTx(send: any, accounting?: ReceiptAccounting) {
   if (!send?.createTx || !send?.sender) return false;
   const horizon = horizonFor(send.network);
   try {
@@ -528,6 +547,7 @@ export async function verifyCreateTx(send: any) {
       send.balanceId=id;
     }
     if(tx.created_at&&Number.isFinite(Date.parse(tx.created_at)))send.createdAt=new Date(tx.created_at).toISOString();
+    if(accounting)accounting.sendNetworkFee=confirmedNetworkFee(tx);
     return true;
   } catch {
     return false;

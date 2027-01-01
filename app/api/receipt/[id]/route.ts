@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { findSend, horizonFor, verifyReceiptStatus } from "@/lib/stellar";
+import { findSend, horizonFor, verifyReceiptStatus, confirmedNetworkFee, type ReceiptAccounting } from "@/lib/stellar";
 import { rateLimited,clientKey } from "@/lib/rate-limit";
 import { maskContact } from "@/lib/vault";
 import { classifyChainReceipt } from "@/lib/chain-receipt.mjs";
@@ -23,27 +23,29 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
     const operations:any=found?await horizon.operations().forTransaction(hash).limit(50).call().catch(()=>null):null;
     if (!found) return NextResponse.json({ error: "Receipt not found" }, { status: 404 });
     const model=classifyChainReceipt(found,operations);
-    return NextResponse.json({receipt:{...model,network,from:maskContact(model.from),to:maskContact(model.to),createdAt:found.created_at||"",checkedAt:new Date().toISOString(),txHash:hash,sendId:""}});
+    return NextResponse.json({receipt:{...model,network,from:maskContact(model.from),to:maskContact(model.to),createdAt:found.created_at||"",checkedAt:new Date().toISOString(),sendNetworkFee:confirmedNetworkFee(found),txHash:hash,sendId:""}});
 
   }
 
   const send = await findSend(id);
   if (!send) return NextResponse.json({ error: "Receipt not found" }, { status: 404 });
-  const status = await verifyReceiptStatus(send);
-  const title = status === "claimed" ? "Recipient claimed payment"
+  const accounting: ReceiptAccounting = {};
+  const status = await verifyReceiptStatus(send, accounting);
+  const title = status === "claimed" ? "Payment claimed"
     : status === "landed" ? "Payment delivered"
     : status === "returned" ? "Returned to sender"
-    : status === "cancelled" ? "Cancelled (not paid)"
-    : status === "expired" ? "Claim window expired (not paid)"
-    : status === "waiting" ? "Waiting for recipient (not paid)" : "Payment not verified";
-  const detail = status === "waiting" ? "Funds are reserved, not received. Do not release goods or services based on this receipt."
-    : status === "expired" ? "The claim period has ended. This is not a completed payment."
-    : status === "unverified" ? "The current payment status could not be verified on Stellar. Do not accept this as proof of payment."
-    : status === "returned" || status === "cancelled" ? "The recipient has not been paid by this transfer."
-    : "Transaction verified on Stellar. Confirm the network, asset and receiving wallet independently.";
+    : status === "cancelled" ? "Cancelled"
+    : status === "expired" ? "Claim window expired"
+    : status === "waiting" ? "Waiting for recipient" : "Payment not verified";
+  const detail = status === "waiting" ? "Funds are reserved until the recipient claims."
+    : status === "expired" ? "The sender can reclaim the unclaimed funds."
+    : status === "unverified" ? "Current payment status is unavailable. Check again shortly."
+    : status === "returned" ? "Funds have been returned to the sender."
+    : status === "cancelled" ? "The recipient was not paid."
+    : "";
   return NextResponse.json({
     receipt: {
-      kind: send.status === "claimed" ? "claim" : "send",
+      kind: status === "claimed" ? "claim" : "send",
       title,
       detail,
       amount: String(send.amount),
@@ -53,9 +55,10 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ id: string 
       from: maskContact(send.sender || ""),
       to: maskContact(send.contact || send.destination || ""),
       receivingWallet: status==="claimed" || status==="landed" ? send.destination : "",
+      ...accounting,
       checkedAt: new Date().toISOString(),
       createdAt: send.createdAt,
-      expiresAt: send.status === "waiting" ? send.expiresAt : "",
+      expiresAt: status === "waiting" || status === "expired" ? send.expiresAt : "",
       txHash: status==="claimed"||status==="returned"?send.claimTx||"":send.createTx||"",
       createTx: send.createTx || "",
       claimTx: send.claimTx || "",

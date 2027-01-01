@@ -11,6 +11,7 @@ import * as Stellar from "@stellar/stellar-sdk";
 import { randomBytes } from "node:crypto";
 
 const pay = new Anyway(process.env.ANYWAY_KEY!);
+// Test mode uses test assets; Live uses mainnet and Circle USDC.
 const network = "testnet";
 const passphrase = Stellar.Networks.TESTNET;
 const horizon = new Stellar.Horizon.Server(
@@ -21,7 +22,8 @@ const horizon = new Stellar.Horizon.Server(
 const check = await pay.check(receiver, "XLM", network, true);
 // Do not send if check.route is "blocked".
 
-// Email: reserve an independent escrow before building the deposit.
+// Email XLM example: reserve an independent escrow before deposit.
+// For USDC, use the exact activation quote and second XLM operation below the example.
 const draft = {
   id: randomBytes(12).toString("hex"), network, sender,
   contact: "ada@example.com", asset: "XLM", amount: "0.75",
@@ -101,7 +103,7 @@ export default function Docs() {
               Wallet-address payments are direct: the account must be active and USDC must have a trustline to the correct issuer. XLM can activate a new account with sufficient starting balance. Email payments use claim links. Integrations can explicitly retain the original claimable routing behavior.
             </p>
             <p>
-              When the sponsor is funded, it can cover account and trustline reserves. Reserves are locked XLM, separate from network fees. Receiver email is not a
+              Email USDC uses a sender-funded setup allowance on both networks. It covers any missing recipient reserve and claim fee; unused XLM returns to the original sender automatically. Setup reserves are locked in the recipient’s wallet, not paid to Anyway. Receiver email is not a
               public directory; the claim token travels in the private link fragment. The independent authority holds the escrow signing key, never your app or the sender.
             </p>
 
@@ -137,12 +139,12 @@ export default function Docs() {
 
             <p>Paginate with <code>?limit=25&amp;network=testnet</code>. Pass the returned <code>nextCursor</code> as <code>cursor</code> until it is null. The SDK also supports <code>listSendsPage</code>. Keep API keys server-side.</p>
             <h2 id="wallet">Anyway Wallet and claim onboarding</h2>
-            <p>Anyway Wallet is separate from Anyway Send: create one on the device (passkey gate where supported, key encrypted on device, backup key shown once), import a backup key, or connect Varial, xBull, LOBSTR or a mobile wallet. Balances, send, receive QR, history and sponsored USDC setup live there. API keys and webhooks live in Anyway Send.</p>
-            <p>Claim links land in the receiver&apos;s own wallet. The receiver confirms the email with a 6-digit code before claiming an email payment, then creates a wallet here, connects an existing wallet, or pastes an address. When sponsorship is available, it can cover account and trustline reserves. Live sponsoring requires a funded mainnet sponsor account.</p>
+            <p>Anyway Wallet is separate from Anyway Send: create one on the device (passkey gate where supported, key encrypted on device, backup key shown once), import a backup key, or connect Varial, xBull, LOBSTR or a mobile wallet. Balances, send, receive QR, history and USDC setup live there. API keys and webhooks live in Anyway Send.</p>
+            <p>Claim links land in the receiver&apos;s own wallet. The receiver confirms the email with a 6-digit code before claiming an email payment, then creates a wallet here, connects an existing wallet, or pastes an address. For email USDC, new wallets can be created and enabled during claim with the sender’s setup allowance. A pasted address must already be USDC-ready or be connected to approve setup. For XLM, a new account can be funded directly when the payment meets the minimum reserve.</p>
             <h2 id="mistakes">Resend and return unclaimed funds</h2>
-            <p>Email claim links can be resent to the original recipient only. The sender cannot change the recipient or cancel early. After expiry, unclaimed funds can be returned to the sender using their wallet. Live email transfers require the independent authority and release configuration; direct address payments remain available.</p>
+            <p>Email claim links can be resent to the original recipient only. The sender cannot change the recipient or cancel early. After expiry, unclaimed funds can be returned to the sender using their wallet. Live and Test email use separate independent authorities. The release flag and settlement checks remain enforced.</p>
             <div className="endpoint"><span className="method">POST</span><code>/api/claim</code><span>email code, verify, execute claim to receiver wallet</span></div>
-            <div className="endpoint"><span className="method">POST</span><code>/api/sponsor</code><span>sponsored account and trustline setup, fee bump</span></div>
+            <div className="endpoint"><span className="method">POST</span><code>/api/sponsor</code><span>legacy/Testnet setup and fee help (not required for managed email USDC)</span></div>
             <div className="endpoint"><span className="method">POST</span><code>/api/sends/:id</code><span>resend with sender signature; chain-verified return after expiry</span></div>
 
             <h2 id="webhooks">Webhooks</h2>

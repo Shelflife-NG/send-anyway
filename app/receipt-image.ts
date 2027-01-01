@@ -32,10 +32,10 @@ export async function downloadReceiptImage(receipt: any, url: string) {
   ctx.font = `500 19px ${font}`;
   const rowLines = model.rows.map(([label,value]) => ({ label, lines: wrap(value, usable) }));
   ctx.font = `400 16px ${font}`;
-  const warningLines = wrap(model.warning, usable);
+  const noteLines = wrap(model.note, usable);
   const urlLines = wrap(model.url, usable);
   const height = 210 + amountLines.length * 58 + rowLines.reduce((sum,row)=>sum+45+row.lines.length*27,0)
-    + (warningLines.length + urlLines.length) * 24 + 110;
+    + (noteLines.length + urlLines.length) * 24 + 110;
   canvas.height = Math.ceil(height * scale);
   ctx.scale(scale, scale);
   ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, width, height);
@@ -60,9 +60,9 @@ export async function downloadReceiptImage(receipt: any, url: string) {
     y+=20;
   }
   ctx.strokeStyle="#deded7";ctx.beginPath();ctx.moveTo(margin,y);ctx.lineTo(width-margin,y);ctx.stroke();y+=20;
-  for(const text of warningLines){line(text,margin,y+14,16,500,muted);y+=24;}
+  for(const text of noteLines){line(text,margin,y+14,16,500,muted);y+=24;}
   y+=12;
-  line("Verify current status",margin,y+14,16,700);y+=27;
+  if (model.url) { line("View receipt online",margin,y+14,16,700);y+=27; }
   for(const text of urlLines){line(text,margin,y+14,16,400,muted);y+=24;}
   const blob = await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error("Image export failed.")),"image/png"));
   const objectUrl = URL.createObjectURL(blob);
