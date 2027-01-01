@@ -60,6 +60,7 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
   const [currencyOpen,setCurrencyOpen]=useState(false);
   const activityOptions = [["all","All activity"],["waiting","Waiting"],["send","Sent"],["receive","Received"],["swap","Swaps"],["account","Wallet & security"]] as const;
   const [activitySearchOpen,setActivitySearchOpen]=useState(false);
+  useEffect(()=>{setFilterOpen(false);setCurrencyOpen(false);},[tab,wallet,mode]);
   useEffect(()=>{setActivityQuery("");setActivitySearchOpen(false);setActivityFilter("all");},[wallet,mode]);
   const [showBalance, setShowBalance] = useState(true);
   const needsBalance = ["home","send","swap","receive","receive-address","receive-setup"].includes(tab);

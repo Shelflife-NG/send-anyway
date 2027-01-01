@@ -1427,3 +1427,10 @@ html[data-theme="dark"] .wallet-nav-pending-dot{background:var(--brand);box-shad
 .dev-config-form>.btn,.keys-form-row>.btn{margin-top:8px}
 @media(min-width:768px){.keys-form-row>.btn{margin-top:0}}
 @media(max-width:550px){.wallet-home{gap:20px}.wallet-panel{gap:18px}.wallet-backup-prompt>.btn{width:100%}.action-row{min-height:60px;padding:12px 14px}}
+.focused-send-grid{grid-template-columns:minmax(0,620px);justify-content:center}
+.focused-send-grid .form{display:grid;gap:14px}
+.focused-send-grid .form label{margin:0}
+.focused-send-grid .form>.btn-ghost{justify-self:start}
+.hero-transfer-form .focused-hero-amount{display:block}
+.hero-transfer-form .option-seg button{display:flex;align-items:center;gap:6px}
+.qr-scan-trigger:focus-within{outline:2px solid var(--text);outline-offset:2px}

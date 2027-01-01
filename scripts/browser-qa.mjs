@@ -104,7 +104,7 @@ page.on("pageerror",e=>errors.push(e.message));
 page.setDefaultTimeout(7000);
 async function open(path) { const r=await page.goto(base+path,{waitUntil:"domcontentloaded"}); assert(r?.ok(),path); await page.waitForTimeout(350); }
 async function check(label,fn){try{await fn();console.log("PASS",label)}catch(e){failures.push(label+": "+e.message);console.log("FAIL",label,e.message, "\nPAGE:",(await page.locator("body").innerText().catch(()=>"")).slice(-1600))}}
-const routes=["/","/pricing","/docs","/blog","/blog/cash-out","/blog/network-fees","/blog/get-xlm","/blog/wallet-keys","/blog/back-up-wallet","/blog/wallet-security","/blog/email-payments","/blog/send-money","/blog/receive-money","/blog/swap-assets","/privacy","/terms","/wallet","/wallet/smart","/wallet/send","/wallet/receive","/wallet/receive-address","/wallet/receive-request","/wallet/receive-setup","/wallet/receive-incoming","/wallet/swap","/wallet/activity","/wallet/settings","/wallet/claim","/wallet?tab=more","/send","/claim/sample01#fixture-token","/claim/expired01#fixture-token","/receipt/sample01","/receipt/missing1","/developers","/developers/keys","/developers/transactions","/developers/receivers","/developers/webhooks","/developers/settings","/developers/api-test"];
+const routes=["/","/pricing","/docs","/blog","/blog/cash-out","/blog/network-fees","/blog/get-xlm","/blog/wallet-keys","/blog/back-up-wallet","/blog/wallet-security","/blog/email-payments","/blog/send-money","/blog/receive-money","/blog/swap-assets","/privacy","/terms","/wallet","/wallet/smart","/wallet/send","/wallet/receive","/wallet/receive-address","/wallet/receive-request","/wallet/receive-setup","/wallet/receive-incoming","/wallet/swap","/wallet/activity","/wallet/settings","/wallet/claim","/wallet?tab=more","/send","/claim/sample01#fixture-token","/claim/expired01#fixture-token","/receipt/sample01","/receipt/missing1","/developers","/developers/keys","/developers/transactions","/developers/receivers","/developers/webhooks","/developers/settings","/developers/api-test","/dashboard","/dashboard/balances","/dashboard/developers","/dashboard/receivers","/dashboard/settings","/dashboard/transactions","/dashboard/wallet","/dashboard/webhooks"];
 let examined=0;
 try {
   if (!process.env.QA_AUTH_ONLY) {
@@ -166,7 +166,7 @@ try {
           await page.setViewportSize({width,height:width<768?844:1000});
           const result=await page.evaluate(()=>({w:innerWidth,scroll:document.documentElement.scrollWidth,body:document.body.scrollWidth,offenders:[...document.querySelectorAll("body *")].filter(e=>e.getBoundingClientRect().right>innerWidth+3&&getComputedStyle(e).position!=="fixed"&&!e.closest(".table-scroll,pre,.tabs")).slice(0,3).map(e=>e.tagName+"."+String(e.className).slice(0,55))}));
           examined++;
-          if (process.env.QA_SCREENSHOT_DIR && [390,1440].includes(width) && true) {
+          if (process.env.QA_SCREENSHOT_DIR && [390,1440].includes(width)) {
             await page.waitForTimeout(220);
             await mkdir(process.env.QA_SCREENSHOT_DIR,{recursive:true});
             await page.screenshot({path:process.env.QA_SCREENSHOT_DIR+"/"+(path.replace(/[^a-z0-9]+/gi,"-")||"home")+"-"+theme+"-"+width+".png",fullPage:true});
@@ -545,6 +545,17 @@ try {
       await page.getByRole("button",{name:"Recipients",exact:true}).click();
       await page.getByRole("dialog",{name:"Recipients"}).waitFor();
       await page.keyboard.press("Escape");await page.getByRole("dialog",{name:"Recipients"}).waitFor({state:"detached"});
+      await open("/send");
+      assert.equal(await page.locator(".app-side").count(),0);
+      assert.equal(await page.locator("#standalone-note").count(),0);
+      await page.getByRole("button",{name:"Add note (optional)",exact:true}).click();
+      await page.getByLabel("Note",{exact:true}).fill("Fixture note");
+      await page.getByRole("button",{name:"Done",exact:true}).click();
+      assert(await page.getByRole("button",{name:"Edit note",exact:true}).isVisible());
+      await open("/wallet/smart");
+      assert.equal(await page.locator("#smart-recovery-file").count(),0);
+      await page.getByRole("button",{name:"Recover from backup",exact:true}).click();
+      await page.getByLabel("Recovery file",{exact:true}).waitFor();
       await open("/developers/settings");
       await page.getByRole("button",{name:"Webhooks",exact:true}).click();
       assert.equal(await page.locator("#email-from").count(),0);await page.locator("#webhook-url").waitFor();
