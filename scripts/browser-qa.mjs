@@ -157,6 +157,7 @@ try {
   for (const path of (process.env.QA_FLOWS_ONLY ? [] : routes)) {
     await check("layout "+path,async()=>{
       await open(path);
+      await page.waitForFunction(()=>document.body.innerText.trim().length>30&&!document.body.innerText.includes("Checking your saved session."),{},{timeout:15000});
       assert((await page.locator("body").innerText()).trim().length>30,"empty page");
       if(path.startsWith("/wallet")&&path!=="/wallet") assert(!await page.getByRole("heading",{name:"Sign in",exact:true}).isVisible(),"unexpected sign-in");
       const overflow=[];

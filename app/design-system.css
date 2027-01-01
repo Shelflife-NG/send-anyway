@@ -1434,3 +1434,11 @@ html[data-theme="dark"] .wallet-nav-pending-dot{background:var(--brand);box-shad
 .hero-transfer-form .focused-hero-amount{display:block}
 .hero-transfer-form .option-seg button{display:flex;align-items:center;gap:6px}
 .qr-scan-trigger:focus-within{outline:2px solid var(--text);outline-offset:2px}
+
+/* Keep the developer form controls sized to their content on narrow screens. */
+.keys-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+@media(max-width:640px){
+  .keys-form-row>.input{flex:0 0 auto;width:100%;height:52px}
+  .settings-card>.option-seg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%;gap:6px;border-radius:14px}
+  .settings-card>.option-seg button{padding:10px 6px;min-width:0;white-space:normal;line-height:1.25}
+}
