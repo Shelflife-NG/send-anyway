@@ -252,8 +252,9 @@ try {
     for(const width of [320,390,768,900,1024,1280]){
       await page.setViewportSize({width,height:844});
       await open("/wallet/activity");
-      assert.equal(await page.locator(".wallet-bottom-nav").isVisible(),width<768);
-      assert.equal(await page.locator(".wallet-side").isVisible(),width>=768);
+      await page.locator(width<768?".wallet-bottom-nav":".wallet-side").waitFor({state:"visible"});
+      assert.equal(await page.locator(".wallet-bottom-nav").isVisible(),width<768,"bottom navigation visibility: "+width);
+      assert.equal(await page.locator(".wallet-side").isVisible(),width>=768,"side navigation visibility: "+width);
       const filter=page.getByLabel("Filter activity",{exact:true});
       assert.match(await filter.innerText(),/All activity/);
       assert.equal(await page.getByLabel("Search loaded activity").count(),0);
@@ -322,7 +323,7 @@ try {
     await open("/wallet/send");await page.locator("#send-amount").fill("1");await page.locator("#send-recipient").fill(muxed);
     await page.getByRole("button",{name:"Review transfer"}).click();await page.getByText("Direct to wallet",{exact:true}).waitFor();assert(await page.getByText(muxed,{exact:true}).isVisible());
     await page.getByRole("button",{name:"Edit",exact:true}).click();await page.locator("#send-recipient").fill(dest);
-    await page.getByRole("button",{name:"Add memo (optional)",exact:true}).click();await page.getByRole("dialog",{name:"Transaction memo"}).getByRole("button",{name:"ID",exact:true}).click();await page.getByLabel("Transaction memo").fill("12345");await page.getByRole("button",{name:"Done",exact:true}).click();
+    await page.getByRole("button",{name:"Add memo (optional)",exact:true}).click();await page.getByRole("dialog",{name:"Transaction memo"}).getByRole("button",{name:"ID",exact:true}).click();await page.getByRole("textbox",{name:"Transaction memo",exact:true}).fill("12345");await page.getByRole("button",{name:"Done",exact:true}).click();
     await page.getByRole("button",{name:"Review transfer"}).click();await page.getByText("12345",{exact:true}).waitFor();
   });
   await check("unready address blocked before approval; no claim or broadcast",async()=>{
@@ -730,6 +731,13 @@ try {
       await ap.getByText("Complete your email backup in Settings > Security before sending or swapping.").waitFor();
       await ap.locator(".wallet-bottom-nav").getByRole("button",{name:"Home",exact:true}).click();
       await ap.getByRole("button",{name:"Set up backup"}).waitFor();
+      for(const width of [390,1440]){
+        await ap.setViewportSize({width,height:844});
+        const gaps=await ap.locator(".wallet-home").evaluate(home=>{const cards=[...home.children].filter(e=>e.classList.contains("wallet-balance-card")||e.classList.contains("wallet-backup-prompt"));return cards.slice(1).map((e,i)=>e.getBoundingClientRect().top-cards[i].getBoundingClientRect().bottom);});
+        assert(gaps.every(g=>g>=20),"backup card touches adjacent container: "+width);
+        if(process.env.QA_SCREENSHOT_DIR){await mkdir(process.env.QA_SCREENSHOT_DIR,{recursive:true});await ap.screenshot({path:process.env.QA_SCREENSHOT_DIR+"/wallet-backup-"+width+".png",fullPage:true});}
+      }
+      await ap.setViewportSize({width:390,height:844});
       await ap.getByRole("button",{name:"Set up backup"}).click();
       await ap.getByRole("dialog",{name:"Email backup"}).waitFor();
       await ap.getByText("Confirm your email",{exact:true}).waitFor();
