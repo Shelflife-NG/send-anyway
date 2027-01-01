@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { HelpTip } from "../../help-tip";
 import { useWallet, useMode } from "../../wallet";
 import { ensureOwnerToken, cachedOwnerToken, forgetOwnerSession } from "../../owner-session";
 import { useToast } from "../../toast";
@@ -71,7 +72,7 @@ export default function ApiKeysPage() {
           <>
             <div className="keys-head">
               <h2>Create a key</h2>
-              <details className="disclose"><summary>How keys work</summary><div className="disclose-body"><p>Send your key with the <span className="mono">x-api-key</span> header. Keys are shown once and stored hashed, so we cannot show them again.</p></div></details>
+              <HelpTip label="About API keys">Keys are shown once. Use the x-api-key header. <Link href="/docs">API docs</Link></HelpTip>
             </div>
             <div className="keys-form">
               <label htmlFor="key-name">Key name</label>

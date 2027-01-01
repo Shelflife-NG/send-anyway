@@ -10,6 +10,7 @@ import { FlowStatus, isFlowActive, type FlowStage } from "../feedback";
 import { plainSendError, assertRecordingReady, journalTransfer, recoverTransfer, loadPendingTransfer } from "../send-record";
 import { recordActivity } from "../activity-client";
 import { AssetIcon } from "../asset-icon";
+import { ActionDialog } from "../action-dialog";
 import { HelpTip } from "../help-tip";
 import { PaymentMemo } from "../payment-memo";
 import { RecipientPicker, rememberRecipient } from "../recipient-picker";
@@ -45,6 +46,7 @@ function SendInner() {
   const [memoType,setMemoType]=useState("none");const [memo,setMemo]=useState("");
   useEffect(()=>{setMemoType("none");setMemo("");},[contact,wallet,mode]);
   const [note, setNote] = useState("");
+  const [noteOpen,setNoteOpen]=useState(false);
   const [expiry, setExpiry] = useState("10080");
   const [check, setCheck] = useState<any>(null);
   const [history, setHistory] = useState<any[]>([]);
@@ -253,7 +255,7 @@ function SendInner() {
                 <div className="form">
                   {busy && isFlowActive(stage) ? <FlowStatus stage={stage} message={stageMessage} exclusive /> : pendingRecord && pendingRecord.record.sender===wallet ? <div className="flow-pending-panel"><FlowStatus stage="pending" message="You can leave and return here. Checking never sends another payment."/><button type="button" className="btn-ghost" disabled={Boolean(busy)} onClick={retryRecord}>Check transfer status</button></div> : <>
                   {review ? <TransferReviewCard review={review} busy={Boolean(busy)} onEdit={() => setReview(null)} onConfirm={walletSend} /> : <>
-                  <label>Money</label>
+                  <label>Asset</label>
                   <div className="seg">
                     <button type="button" className={asset === "USDC" ? "on" : ""} disabled={Boolean(busy || review)} onClick={() => setAsset("USDC")}><AssetIcon asset="USDC" size={19}/>USDC</button>
                     <button type="button" className={asset === "XLM" ? "on" : ""} disabled={Boolean(busy || review)} onClick={() => setAsset("XLM")}><AssetIcon asset="XLM" size={19}/>XLM</button>
@@ -279,14 +281,9 @@ function SendInner() {
                     </>
                   )}
                   
-                    <label htmlFor="standalone-note">Note</label>
-                    <input id="standalone-note" maxLength={300} className="input" disabled={Boolean(busy || review)} value={note} onChange={(e) => setNote(e.target.value)} placeholder="What is this payment for" />
-                    {contact.includes("@") && <><div className="field-heading"><label htmlFor="standalone-expiry">Claim window</label><HelpTip label="About the claim window">The recipient can claim a waiting transfer until this deadline. The sender can reclaim afterward.</HelpTip></div>
-                    <select id="standalone-expiry" className="input" disabled={Boolean(busy || review)} value={expiry} onChange={(e) => setExpiry(e.target.value)}>
-                      <option value="2880">48 hours</option>
-                      <option value="10080">7 days</option>
-                      <option value="43200">30 days</option>
-                    </select></>}
+                    <button className="btn-ghost compact-action" type="button" disabled={Boolean(busy||review)} onClick={()=>setNoteOpen(true)}>{note?"Edit note":"Add note (optional)"}</button><ActionDialog title="Payment note" open={noteOpen&&!busy&&!review} onClose={()=>setNoteOpen(false)}><label htmlFor="standalone-note">Note</label><input id="standalone-note" maxLength={300} className="input" value={note} onChange={e=>setNote(e.target.value)} placeholder="Payment note"/><button type="button" className="btn" onClick={()=>setNoteOpen(false)}>Done</button></ActionDialog>
+                    {contact.includes("@") && <><div className="field-heading"><label>Claim window</label><HelpTip label="About the claim window">The recipient can claim a waiting transfer until this deadline. The sender can reclaim afterward.</HelpTip></div>
+                    <div id="standalone-expiry" className="seg option-seg" role="group" aria-label="Claim window">{[["2880","48 hours"],["10080","7 days"],["43200","30 days"]].map(([id,name])=><button type="button" key={id} disabled={Boolean(busy||review)} className={expiry===id?"on":""} aria-pressed={expiry===id} onClick={()=>setExpiry(id)}>{name}</button>)}</div></>}
 
                   {check && <div className="note-box"><b>{check.route === "direct" ? "Ready." : "Not ready."}</b> {check.reason}</div>}
                   {error && <p className="err">{error}</p>}

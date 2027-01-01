@@ -19,6 +19,7 @@ export default function SettingsPage() {
   const [wcProjectId, setWcProjectId] = useState("");
   const [webhookSecret, setWebhookSecret] = useState("");
   const [busy, setBusy] = useState(false);
+  const [section,setSection]=useState("email");
 
   const [needsApproval, setNeedsApproval] = useState(false);
   async function refresh(approve = false) {
@@ -60,41 +61,36 @@ export default function SettingsPage() {
     setBusy(false);
   }
 
-  const savedNote = (has: boolean) => !config ? "Approve to check saved settings." : has ? "Saved. Leave blank to keep it, type a new one to replace it." : "Not saved yet.";
+  const savedNote = (has: boolean) => !config ? "Not checked" : has ? "Saved · leave blank to keep" : "Not saved";
 
   return (
     <>
       <header className="topbar"><h1>Settings</h1></header>
 
       <section className="card hook-card settings-card">
-        <h2 className="settings-title">Integration settings</h2>
-        {!wallet ? (
+        <div className="seg option-seg" role="group" aria-label="Settings section">{[["email","Email"],["webhooks","Webhooks"],["walletconnect","WalletConnect"],["general","General"]].map(([id,label])=><button key={id} type="button" disabled={busy} aria-pressed={section===id} className={section===id?"on":""} onClick={()=>setSection(id)}>{label}</button>)}</div>
+        {section==="general"?<div className="focused-form"><div className="settings-row"><div><b>Network</b><p>{mode==="live"?"Stellar mainnet":"Test mode"}</p></div><ModeToggle/></div><div className="settings-row"><div><b>Appearance</b></div><ThemeToggle /></div><div className="settings-row"><div><b>Wallet address</b><p>{wallet ? `${displayName} · ${short(wallet)}` : "None connected"}</p></div>{wallet ? <button type="button" className="btn-ghost" onClick={disconnect}>Disconnect</button> : <Link href="/wallet" className="btn">Open wallet</Link>}</div></div>:!wallet ? (
           <p className="muted">Connect your wallet first. <Link href="/wallet" className="btn-link">Open wallet</Link></p>
         ) : (
           <div className="dev-config-form">
             {needsApproval && <p className="muted">Approve in your wallet to load settings. <button type="button" className="btn-link" onClick={() => refresh(true)}>Approve and load settings</button></p>}
-            <h3 className="config-heading">Email delivery</h3><label htmlFor="email-from">Email from <span>Claim emails send from here.</span></label>
+            {section==="email"&&<><label htmlFor="email-from">Sender email</label>
             <input id="email-from" className="input" value={emailFrom} onChange={(e) => setEmailFrom(e.target.value)} placeholder="claims@yourapp.com" autoComplete="off" />
             <label htmlFor="resend-key">Resend API key <span>{savedNote(Boolean(config?.hasResendKey))}</span></label>
             <input id="resend-key" className="input" type="password" value={resendKey} onChange={(e) => setResendKey(e.target.value)} placeholder="re_…" autoComplete="off" />
-            <h3 className="config-heading">Webhooks</h3><label htmlFor="webhook-url">Webhook URL <span>Signed events go here.</span></label>
+            </>}{section==="webhooks"&&<><label htmlFor="webhook-url">Webhook URL</label>
             <input id="webhook-url" className="input" value={webhookUrl} onChange={(e) => setWebhookUrl(e.target.value)} placeholder="https://yourapp.com/webhooks/anyway" autoComplete="off" />
             
-              <h3 className="config-heading">WalletConnect</h3><label htmlFor="wc-project">WalletConnect project ID <span>{savedNote(Boolean(config?.hasWalletConnectProjectId))}</span></label>
-              <input id="wc-project" className="input" type="password" value={wcProjectId} onChange={(e) => setWcProjectId(e.target.value)} placeholder="Your Reown project ID" autoComplete="off" />
-              <label htmlFor="webhook-secret">Webhook secret <span>{savedNote(Boolean(config?.hasWebhookSecret))} Verifies event signatures.</span></label>
+              <label htmlFor="webhook-secret">Webhook secret <span>{savedNote(Boolean(config?.hasWebhookSecret))}</span></label>
               <input id="webhook-secret" className="input" type="password" value={webhookSecret} onChange={(e) => setWebhookSecret(e.target.value)} placeholder="A long random secret" autoComplete="off" />
             
-            <button type="button" className="btn" onClick={save} disabled={busy}>{busy ? "Waiting for approval…" : "Save settings"}</button>
+            </>}{section==="walletconnect"&&<><label htmlFor="wc-project">WalletConnect project ID <span>{savedNote(Boolean(config?.hasWalletConnectProjectId))}</span></label><input id="wc-project" className="input" type="password" value={wcProjectId} onChange={(e) => setWcProjectId(e.target.value)} placeholder="Your Reown project ID" autoComplete="off"/></>}
+            <button type="button" className="btn" onClick={save} disabled={busy||needsApproval||!config}>{busy ? "Waiting for approval…" : "Save settings"}</button>
           </div>
         )}
       </section>
 
-      <section className="card hook-card settings-card">
-        <div className="settings-row"><div><b>Network</b><p>{mode==="live"?"Stellar mainnet":"Testnet · no real value"}</p></div><ModeToggle/></div>
-        <div className="settings-row"><div><b>Appearance</b><p>Choose your preferred theme.</p></div><ThemeToggle /></div>
-        <div className="settings-row"><div><b>Wallet address</b><p>{wallet ? `${displayName} · ${short(wallet)}` : "None connected"}</p></div>{wallet ? <button type="button" className="btn-ghost" onClick={disconnect}>Disconnect</button> : <Link href="/wallet" className="btn">Open wallet</Link>}</div>
-      </section>
+
     </>
   );
 }

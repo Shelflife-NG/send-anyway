@@ -76,7 +76,7 @@ export const articles: Article[] = [
   {
     slug:"receive-money",category:"Payments",title:"How to receive USDC or XLM",description:"Get your wallet ready, share your address and check incoming funds.",
     sections:[
-      {heading:"Prepare your wallet",paragraphs:["Open Receive, copy your Stellar address and check the selected network. For direct address payments, a new Live wallet needs XLM for activation and a USDC trustline to receive dollars. If an email USDC payment includes a setup allowance, follow the claim link instead: wallet activation and USDC setup can happen automatically."]},
+      {heading:"Prepare your wallet",paragraphs:["Open Receive → Wallet address, copy your Stellar address and check the selected network. For direct address payments, a new Live wallet needs XLM for activation and a USDC trustline to receive dollars. If an email USDC payment includes a setup allowance, follow the claim link instead: wallet activation and USDC setup can happen automatically."]},
       {heading:"Share the correct address",paragraphs:["Send your public address or QR code to the payer. Confirm the asset and Stellar network. Never share the secret key, PIN or recovery code."]},
       {heading:"Verify your balance",paragraphs:["Check Activity and the on-chain transaction. A private claim link must be claimed before funds become spendable. If the payer says a transaction happened but there is no matching confirmed record, ask for the transaction reference rather than relying on a screenshot."]}
     ],related:["get-xlm","wallet-keys","email-payments"]

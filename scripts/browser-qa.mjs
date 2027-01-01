@@ -104,7 +104,7 @@ page.on("pageerror",e=>errors.push(e.message));
 page.setDefaultTimeout(7000);
 async function open(path) { const r=await page.goto(base+path,{waitUntil:"domcontentloaded"}); assert(r?.ok(),path); await page.waitForTimeout(350); }
 async function check(label,fn){try{await fn();console.log("PASS",label)}catch(e){failures.push(label+": "+e.message);console.log("FAIL",label,e.message, "\nPAGE:",(await page.locator("body").innerText().catch(()=>"")).slice(-1600))}}
-const routes=["/","/pricing","/docs","/blog","/blog/cash-out","/blog/network-fees","/blog/get-xlm","/blog/wallet-keys","/blog/back-up-wallet","/blog/wallet-security","/blog/email-payments","/blog/send-money","/blog/receive-money","/blog/swap-assets","/privacy","/terms","/wallet","/wallet/smart","/wallet/send","/wallet/receive","/wallet/swap","/wallet/activity","/wallet/settings","/wallet/claim","/wallet?tab=more","/send","/claim/sample01#fixture-token","/claim/expired01#fixture-token","/receipt/sample01","/receipt/missing1","/developers","/developers/keys","/developers/transactions","/developers/receivers","/developers/webhooks","/developers/settings","/developers/api-test"];
+const routes=["/","/pricing","/docs","/blog","/blog/cash-out","/blog/network-fees","/blog/get-xlm","/blog/wallet-keys","/blog/back-up-wallet","/blog/wallet-security","/blog/email-payments","/blog/send-money","/blog/receive-money","/blog/swap-assets","/privacy","/terms","/wallet","/wallet/smart","/wallet/send","/wallet/receive","/wallet/receive-address","/wallet/receive-request","/wallet/receive-setup","/wallet/receive-incoming","/wallet/swap","/wallet/activity","/wallet/settings","/wallet/claim","/wallet?tab=more","/send","/claim/sample01#fixture-token","/claim/expired01#fixture-token","/receipt/sample01","/receipt/missing1","/developers","/developers/keys","/developers/transactions","/developers/receivers","/developers/webhooks","/developers/settings","/developers/api-test"];
 let examined=0;
 try {
   if (!process.env.QA_AUTH_ONLY) {
@@ -166,7 +166,7 @@ try {
           await page.setViewportSize({width,height:width<768?844:1000});
           const result=await page.evaluate(()=>({w:innerWidth,scroll:document.documentElement.scrollWidth,body:document.body.scrollWidth,offenders:[...document.querySelectorAll("body *")].filter(e=>e.getBoundingClientRect().right>innerWidth+3&&getComputedStyle(e).position!=="fixed"&&!e.closest(".table-scroll,pre,.tabs")).slice(0,3).map(e=>e.tagName+"."+String(e.className).slice(0,55))}));
           examined++;
-          if (process.env.QA_SCREENSHOT_DIR && [390,1440].includes(width) && ["/","/wallet","/wallet?tab=send","/claim/sample01#fixture-token","/developers"].includes(path)) {
+          if (process.env.QA_SCREENSHOT_DIR && [390,1440].includes(width) && true) {
             await page.waitForTimeout(220);
             await mkdir(process.env.QA_SCREENSHOT_DIR,{recursive:true});
             await page.screenshot({path:process.env.QA_SCREENSHOT_DIR+"/"+(path.replace(/[^a-z0-9]+/gi,"-")||"home")+"-"+theme+"-"+width+".png",fullPage:true});
@@ -255,7 +255,7 @@ try {
       assert.equal(await page.locator(".wallet-bottom-nav").isVisible(),width<768);
       assert.equal(await page.locator(".wallet-side").isVisible(),width>=768);
       const filter=page.getByLabel("Filter activity",{exact:true});
-      assert.equal(await filter.inputValue(),"all");
+      assert.match(await filter.innerText(),/All activity/);
       assert.equal(await page.getByLabel("Search loaded activity").count(),0);
       await page.getByRole("button",{name:"Search activity",exact:true}).click();
       const search=page.getByLabel("Search loaded activity");
@@ -263,9 +263,9 @@ try {
       await page.getByText("No activity to show.",{exact:true}).waitFor();
       await page.getByRole("button",{name:"Close search",exact:true}).click();
       assert.equal(await search.count(),0);
-      await filter.selectOption("swap");
+      await filter.click();await page.getByRole("dialog",{name:"Filter activity"}).getByRole("button",{name:"Swaps",exact:true}).click();
       await page.getByText("No activity to show.",{exact:true}).waitFor();
-      await filter.selectOption("all");
+      await filter.click();await page.getByRole("dialog",{name:"Filter activity"}).getByRole("button",{name:"All activity",exact:true}).click();
       const row=page.locator(".activity-row").filter({hasText:"recipient@example.test"}).first();
       await row.waitFor();assert.equal(await row.locator("svg").count(),1);
       await row.click();
@@ -322,7 +322,7 @@ try {
     await open("/wallet/send");await page.locator("#send-amount").fill("1");await page.locator("#send-recipient").fill(muxed);
     await page.getByRole("button",{name:"Review transfer"}).click();await page.getByText("Direct to wallet",{exact:true}).waitFor();assert(await page.getByText(muxed,{exact:true}).isVisible());
     await page.getByRole("button",{name:"Edit",exact:true}).click();await page.locator("#send-recipient").fill(dest);
-    await page.getByText("Memo (optional)",{exact:true}).click();await page.getByLabel("Memo type").selectOption("id");await page.getByLabel("Transaction memo").fill("12345");
+    await page.getByRole("button",{name:"Add memo (optional)",exact:true}).click();await page.getByRole("dialog",{name:"Transaction memo"}).getByRole("button",{name:"ID",exact:true}).click();await page.getByLabel("Transaction memo").fill("12345");await page.getByRole("button",{name:"Done",exact:true}).click();
     await page.getByRole("button",{name:"Review transfer"}).click();await page.getByText("12345",{exact:true}).waitFor();
   });
   await check("unready address blocked before approval; no claim or broadcast",async()=>{
@@ -483,6 +483,7 @@ try {
     await open("/wallet"); await page.locator(".wallet-actions").getByRole("button",{name:"Claim",exact:true}).click();
     await page.getByRole("heading",{name:"Claim a payment"}).waitFor();
     await page.locator(".wallet-bottom-nav").getByRole("button",{name:"Receive",exact:true}).click();
+    await page.getByRole("button",{name:"Wallet address",exact:true}).click();
     await page.getByRole("button",{name:"Copy wallet address"}).waitFor();
     assert(await page.locator("img[alt*=QR]").count()||await page.locator(".qr").count()||await page.getByText(wallet,{exact:true}).count());
   });
@@ -497,10 +498,10 @@ try {
   await check("short-screen overlays stay above wallet and developer navigation",async()=>{
     await page.setViewportSize({width:390,height:450});
     await open("/wallet/send");
-    await page.getByRole("button",{name:"How to send",exact:true}).click();
-    const help=page.getByRole("dialog",{name:"How to send"});
+    await page.getByRole("button",{name:"Recipients",exact:true}).click();
+    const help=page.getByRole("dialog",{name:"Recipients"});
     await help.waitFor();
-    const next=help.getByRole("button",{name:"Next",exact:true});
+    const next=help.getByRole("button",{name:"Close",exact:true});
     await next.scrollIntoViewIfNeeded();
     assert(await next.evaluate(e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),"help action obscured");
     await page.keyboard.press("Escape");
@@ -516,6 +517,42 @@ try {
     await page.setViewportSize({width:390,height:844});
   });
   await check("homepage draft, direct route and no auto-send",async()=>{await open("/");await page.locator("#hero-amount").fill("12");await page.locator("#hero-recipient").fill("friend@example.test");await page.getByRole("button",{name:"Continue",exact:true}).click();await page.waitForURL("**/wallet/send");assert.equal(await page.locator("#send-amount").inputValue(),"12");assert.equal(await page.locator("#send-recipient").inputValue(),"friend@example.test");assert(await page.getByRole("button",{name:"Review transfer"}).isDisabled());});
+  await check("focused receive screens and action spacing",async()=>{
+    for(const width of [320,390,768,1440]){
+      await page.setViewportSize({width,height:844});
+      await open("/wallet/receive");
+      assert.equal(await page.locator("#request-amount").count(),0);
+      assert.equal(await page.getByRole("button",{name:"Copy wallet address"}).count(),0);
+      await page.getByRole("button",{name:"Request payment",exact:true}).click();
+      await page.waitForURL("**/wallet/receive-request");
+      const input=page.getByLabel("Amount",{exact:true}),share=page.getByRole("button",{name:"Share request",exact:true});
+      await input.waitFor();const a=await input.boundingBox(),b=await share.boundingBox();
+      assert(a&&b&&b.y-(a.y+a.height)>=12,"request button touches input: "+width);
+      assert(await share.isDisabled());
+      await input.fill("5");await page.getByRole("button",{name:"XLM",exact:true}).click();
+      await page.getByAltText("Payment request QR code").waitFor();assert(await share.isEnabled());
+      assert.equal(await page.getByRole("button",{name:"Copy wallet address"}).count(),0);
+      await page.getByRole("button",{name:"‹ Receive",exact:true}).click();
+      await page.getByRole("button",{name:"Wallet address",exact:true}).click();
+      await page.getByRole("button",{name:"Copy wallet address"}).waitFor();
+      assert.equal(await page.locator("#request-amount").count(),0);
+      await page.goBack();await page.getByRole("heading",{name:"Receive",exact:true}).waitFor();
+      await open("/wallet");
+      await page.getByRole("heading",{name:"Assets",exact:true}).waitFor();
+      const cards=await page.locator(".wallet-home").evaluate(e=>({display:getComputedStyle(e).display,gap:parseFloat(getComputedStyle(e).rowGap)}));
+      assert(cards.display==="grid"&&cards.gap>=20,"home cards lack spacing");
+      await open("/wallet/send");assert.equal(await page.locator(".wallet-panel details").count(),0);
+      await page.getByRole("button",{name:"Recipients",exact:true}).click();
+      await page.getByRole("dialog",{name:"Recipients"}).waitFor();
+      await page.keyboard.press("Escape");await page.getByRole("dialog",{name:"Recipients"}).waitFor({state:"detached"});
+      await open("/developers/settings");
+      await page.getByRole("button",{name:"Webhooks",exact:true}).click();
+      assert.equal(await page.locator("#email-from").count(),0);await page.locator("#webhook-url").waitFor();
+      await page.getByRole("button",{name:"WalletConnect",exact:true}).click();
+      assert.equal(await page.locator("#webhook-url").count(),0);await page.locator("#wc-project").waitFor();
+    }
+    await page.setViewportSize({width:390,height:844});
+  });
   await check("mobile popovers, settings, filters and receive geometry",async()=>{
     for(const width of [320,360,390,414,768,1024]){
       await page.setViewportSize({width,height:width<768?700:900});
@@ -558,7 +595,7 @@ try {
       }
       const parent=await link.locator("..").boundingBox(),linkBox=await link.boundingBox();
       assert(parent&&linkBox&&linkBox.x>=parent.x-1&&linkBox.x+linkBox.width<=parent.x+parent.width+1,"settings action clipped");
-      await open("/wallet/receive");await page.locator(".receive-detail").first().waitFor();
+      await open("/wallet/receive-address");await page.locator(".receive-detail").first().waitFor();
       await checkTip("About your wallet address");
       const gap=await page.locator(".receive-detail").first().evaluate(e=>{const a=e.children[0].getBoundingClientRect(),b=e.children[1].getBoundingClientRect();return b.left-a.right;});
       assert(gap>=4,"receive label/value gap");
@@ -570,16 +607,16 @@ try {
     await page.setViewportSize({width:390,height:844});
   });
   await check("wallet total combines XLM and USDC; currency preference persists",async()=>{
-    await open("/wallet/settings"); await page.getByLabel("Display currency").selectOption("USD");
+    await open("/wallet/settings"); await page.getByRole("button",{name:"Display currency",exact:true}).click();await page.getByRole("dialog",{name:"Display currency"}).getByRole("button",{name:/^USD ·/}).click();
     await open("/wallet"); await page.locator(".balance-number").filter({hasText:"$110.00"}).waitFor();
     assert(await page.locator(".wallet-asset-values").getByText("$10.00",{exact:true}).isVisible());
-    await open("/wallet/settings"); await page.getByLabel("Display currency").selectOption("NGN");
+    await open("/wallet/settings"); await page.getByRole("button",{name:"Display currency",exact:true}).click();await page.getByRole("dialog",{name:"Display currency"}).getByRole("button",{name:/^NGN ·/}).click();
     await open("/wallet"); await page.locator(".balance-number").filter({hasText:"₦165,000.00"}).waitFor();
     await page.getByRole("button",{name:"Hide balance"}).click();
     assert(!(await page.locator(".wallet-asset-values").allInnerTexts()).join(" ").includes("₦"));
     await page.getByRole("button",{name:"Show balance"}).click();
-    await open("/wallet/settings");assert.equal(await page.getByLabel("Display currency").inputValue(),"NGN");
-    await page.getByLabel("Display currency").selectOption("USD");
+    await open("/wallet/settings");assert.match(await page.getByRole("button",{name:"Display currency",exact:true}).innerText(),/^NGN ·/);
+    await page.getByRole("button",{name:"Display currency",exact:true}).click();await page.getByRole("dialog",{name:"Display currency"}).getByRole("button",{name:/^USD ·/}).click();
   });
   await check("balance privacy and direct activity pagination",async()=>{await open("/wallet");await page.getByRole("button",{name:"Hide balance"}).click();assert(await page.locator(".balance-number").innerText().then(t=>t.includes("••")));await page.getByRole("button",{name:"Show balance"}).click();await open("/wallet/activity");await page.getByRole("button",{name:"Load more",exact:true}).click();await page.getByText(/third@example.test/).first().waitFor();});
   await check("API tester",async()=>{await open("/developers/api-test");await page.getByLabel("Stellar address").fill(dest);await page.getByRole("button",{name:"Run request"}).click();await page.getByText("Response · HTTP 200").waitFor();});
