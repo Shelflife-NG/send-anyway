@@ -462,8 +462,9 @@ try {
   await check("transfer review aligns fee labels, values and help icons",async()=>{
     managedReview=true;
     try{
-      for(const width of [320,390,1440]){
+      for(const theme of ["light","dark"]) for(const width of [320,390,768,1440]){
         await page.setViewportSize({width,height:844});await open("/wallet/send");
+        await page.evaluate(t=>{localStorage.setItem("anyway-theme",t);document.documentElement.dataset.theme=t;window.dispatchEvent(new Event("anyway-theme"));},theme);
         await page.locator("#send-amount").fill("30");await page.locator("#send-recipient").fill("recipient@example.test");
         await page.locator("#send-confirm").fill("recipient@example.test");
         await page.getByRole("button",{name:"Review transfer"}).click();
@@ -476,7 +477,7 @@ try {
         }));
         assert.equal(geometry.length,2);
         for(const row of geometry){assert(row.valueLeft-row.labelRight>=8,"fee columns overlap at "+width);assert(Math.abs(row.labelMiddle-row.valueMiddle)<2,"fee values not aligned at "+width);assert(row.groupRight<=row.labelRight+1&&row.iconRight<=row.groupRight+1,"info icon clipped at "+width);if(width>=1024)assert(row.labelHeight<=row.iconHeight+2,"desktop label wraps at "+width);}
-        if(process.env.QA_SCREENSHOT_DIR){await mkdir(process.env.QA_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:process.env.QA_SCREENSHOT_DIR+"/transfer-review-"+width+".png",fullPage:true});}
+        if(process.env.QA_SCREENSHOT_DIR){await mkdir(process.env.QA_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:process.env.QA_SCREENSHOT_DIR+"/transfer-review-"+theme+"-"+width+".png",fullPage:true});}
       }
     }finally{managedReview=false;await page.setViewportSize({width:390,height:844});}
   });
@@ -496,6 +497,27 @@ try {
     await page.reload();
     await page.getByRole("heading",{name:"Waiting for recipient",exact:true}).waitFor();
     assert.equal(await page.getByRole("button",{name:"Share claim link",exact:true}).count(),0);
+  });
+  await check("claim choices and email verification at mobile, tablet and desktop in both themes",async()=>{
+    for(const theme of ["light","dark"]) for(const width of [320,390,768,1440]){
+      await page.setViewportSize({width,height:width<768?540:900});
+      await open("/wallet");await open("/claim/sample01#fixture-token");
+      await page.evaluate(t=>{localStorage.setItem("anyway-theme",t);document.documentElement.dataset.theme=t;window.dispatchEvent(new Event("anyway-theme"));},theme);
+      await page.getByRole("button",{name:"Email me a code"}).click();
+      const input=page.getByLabel("Email verification code");await input.fill("135790");
+      await input.focus();await page.keyboard.press("Tab");
+      assert.equal(await page.evaluate(()=>document.activeElement?.textContent?.trim()),"Confirm");
+      await page.keyboard.press("Enter");
+      const choices=page.locator(".claim-choices");await choices.waitFor();
+      for (const choice of await choices.locator("button").all()) {
+        const b=await choice.locator("b").boundingBox(),d=await choice.locator("span").boundingBox();
+        assert(b&&d&&d.y>=b.y+b.height+4,"claim title/description overlap: "+width);
+      }
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+      await choices.locator("button:not(:disabled)").first().focus();
+      assert(await choices.locator("button:not(:disabled)").first().evaluate(e=>e===document.activeElement));
+    }
+    await page.setViewportSize({width:390,height:844});await open("/wallet");
   });
   await check("claim email OTP, incorrect then valid, paste destination",async()=>{
     await open("/claim/sample01#fixture-token");
@@ -713,6 +735,12 @@ try {
       await ap.goto(base+"/wallet");
       await ap.getByRole("button",{name:"Other ways to sign in"}).click();await ap.getByRole("button",{name:"Connect a wallet"}).click();
       await ap.getByRole("heading",{name:"Connect your wallet"}).waitFor();
+      const options=ap.locator(".wallet-picker .wallet-card");
+      await ap.waitForFunction(()=>!document.querySelector(".wallet-card[aria-busy=true]"),{},{timeout:8000});
+      for(const option of await options.all()){
+        const unavailable=/Not detected|Unavailable|Live only/.test(await option.innerText());
+        if(unavailable)assert(await option.isDisabled());
+      }
       await ap.getByRole("button",{name:"Back to sign-in options"}).click();
       await ap.getByRole("button",{name:"Use backup key"}).click();
       await ap.getByRole("heading",{name:"Restore your wallet"}).waitFor();
@@ -727,6 +755,18 @@ try {
         assert.equal(await black.isVisible(),theme==="light");assert.equal(await white.isVisible(),theme==="dark");
       }
       await ap.getByRole("button",{name:"Create my wallet"}).click();
+      const sheet=ap.getByRole("dialog");await sheet.waitFor();
+      for(const theme of ["light","dark"]) for(const width of [320,390,768,1440]){
+        await ap.setViewportSize({width,height:width<768?450:900});
+        await ap.evaluate(t=>{localStorage.setItem("anyway-theme",t);document.documentElement.dataset.theme=t;},theme);
+        const r=await sheet.boundingBox();assert(r&&r.x>=0&&r.x+r.width<=width+1&&r.y>=0&&r.y+r.height<=(width<768?450:900)+1,"PIN dialog clipped: "+width);
+        const pin=ap.getByLabel("Wallet PIN",{exact:true});await pin.focus();await ap.keyboard.press("Shift+Tab");
+        assert.equal(await ap.evaluate(()=>document.activeElement?.textContent?.trim()),"Set PIN and approve");
+        await ap.keyboard.press("Tab");assert(await pin.evaluate(e=>e===document.activeElement));
+        await pin.fill("123");await ap.getByRole("button",{name:"Set PIN and approve"}).click();
+        await sheet.getByRole("alert").filter({hasText:"Use exactly 6 numbers."}).waitFor();
+        assert.equal(await pin.getAttribute("aria-invalid"),"true");await pin.fill("");
+      }
       await ap.setViewportSize({width:390,height:450});
       await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
       await ap.getByLabel("Wallet PIN again",{exact:true}).fill("135790");
