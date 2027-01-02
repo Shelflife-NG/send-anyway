@@ -142,17 +142,18 @@ try {
     for(const width of [320,390,1440]){
       await page.setViewportSize({width,height:844});await open("/wallet");
       const guides=page.getByRole("region",{name:"Wallet guides"});
-      const first=guides.getByRole("link",{name:"Turn crypto into cash — read guide"});
+      const first=guides.getByRole("link",{name:"Turn crypto into cash: read guide"});
       await first.waitFor();
       const balance=await page.locator(".wallet-balance-card").boundingBox(),strip=await guides.boundingBox();
       assert(balance&&strip&&strip.y>=balance.y+balance.height+16,"guide touches balance: "+width);
       assert.equal(await page.locator(".wallet-cashout").count(),0);
       assert.equal(await page.locator(".wallet-actions button").count(),4);
       await guides.getByRole("button",{name:"Get XLM for your wallet",exact:true}).click();
-      await guides.getByRole("link",{name:"Get XLM for your wallet — read guide"}).waitFor();
+      await guides.getByRole("button",{name:"Get XLM for your wallet",exact:true}).and(guides.locator('[aria-current="true"]')).waitFor();
       await guides.getByRole("button",{name:"Keep your wallet safe",exact:true}).click();
-      await guides.getByRole("link",{name:"Keep your wallet safe — read guide"}).waitFor();
+      await guides.getByRole("button",{name:"Keep your wallet safe",exact:true}).and(guides.locator('[aria-current="true"]')).waitFor();
       await guides.getByRole("button",{name:"Turn crypto into cash",exact:true}).click();
+      await guides.getByRole("button",{name:"Turn crypto into cash",exact:true}).and(guides.locator('[aria-current="true"]')).waitFor();
       await first.click();await page.waitForURL("**/blog/cash-out");
       await page.getByRole("heading",{name:"Option 1: Withdraw to your bank using an exchange"}).waitFor();
       assert.equal(await page.getByRole("link",{name:"Kraken",exact:true}).getAttribute("href"),"https://www.kraken.com/");
@@ -162,10 +163,17 @@ try {
     await page.emulateMedia({reducedMotion:"no-preference"});
     await page.setViewportSize({width:390,height:844});await page.mouse.move(0,0);await open("/wallet");
     const guide=page.getByRole("region",{name:"Wallet guides"});
-    await guide.getByRole("button",{name:"Pause guide rotation"}).waitFor();
-    await guide.getByRole("link",{name:"Get XLM for your wallet — read guide"}).waitFor({timeout:13000});
-    await guide.getByRole("button",{name:"Pause guide rotation"}).click();
-    await guide.getByRole("button",{name:"Resume guide rotation"}).waitFor();
+    const firstDot=guide.getByRole("button",{name:"Turn crypto into cash",exact:true});
+    const secondDot=guide.getByRole("button",{name:"Get XLM for your wallet",exact:true});
+    assert.equal(await guide.locator(".home-guide-pause").count(),0);
+    await secondDot.and(guide.locator('[aria-current="true"]')).waitFor({timeout:13000});
+    await guide.hover();
+    await page.waitForTimeout(9000);
+    assert.equal(await secondDot.getAttribute("aria-current"),"true","rotation should pause on hover");
+    await firstDot.click();
+    await firstDot.and(guide.locator('[aria-current="true"]')).waitFor();
+    await guide.locator(".home-guide-track").evaluate(el=>el.scrollLeft=el.scrollWidth-el.clientWidth);
+    await guide.getByRole("button",{name:"Keep your wallet safe",exact:true}).and(guide.locator('[aria-current="true"]')).waitFor();
   });
   await check("wallet loading, unavailable, empty and retry states",async()=>{
     const sends=base+"/api/sends**";
