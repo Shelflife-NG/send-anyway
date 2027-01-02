@@ -1477,3 +1477,35 @@ html[data-theme="dark"] .home-guide-safe{--guide-bg:#3d3428;--guide-ink:#f2e6cf;
 .learn-prose a{overflow-wrap:anywhere}
 
 @media(prefers-reduced-motion:no-preference){.home-guide-copy{animation:guide-enter .28s ease-out both}@keyframes guide-enter{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:translateX(0)}}}
+
+/* Focused density: balance and primary actions share the desktop summary. */
+@media(min-width:1100px){
+  .wallet-home .wallet-balance-card{display:grid;grid-template-columns:minmax(0,1fr) minmax(300px,380px);gap:8px 30px;align-items:center;padding:24px 32px}
+  .wallet-home .wallet-balance-card>.balance-heading,.wallet-home .wallet-balance-card>.testnet-tag,.wallet-home .wallet-balance-card>.balance-number,.wallet-home .wallet-balance-card>.balance-estimate,.wallet-home .wallet-balance-card>.btn-link{grid-column:1;justify-self:start;margin:0}
+  .wallet-home .wallet-balance-card>.wallet-actions{grid-column:2;grid-row:1/span 5;align-self:center;width:100%;max-width:none;margin:0}
+  .wallet-home .wallet-section{padding:20px 24px}
+}
+.wallet-home .wallet-asset-values{font-variant-numeric:tabular-nums}
+.wallet-home .wallet-asset{align-items:center}
+.claim-choices button{display:grid;grid-template-columns:minmax(0,1fr);align-content:center;align-items:start;justify-items:start;gap:6px;min-height:76px;padding:14px 16px}
+.claim-choices button b{line-height:1.35}
+.claim-choices button span{line-height:1.4;color:var(--text-muted)}
+.claim-choices button:disabled{cursor:not-allowed;opacity:.55}
+.wallet-picker .wallet-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:12px}
+.wallet-picker .wallet-card{grid-template-columns:40px minmax(0,1fr) auto;grid-template-rows:auto auto;gap:6px 12px;min-height:96px;padding:14px}
+.wallet-picker .wallet-card>.wallet-mark{grid-column:1;grid-row:1/span 2;width:40px;height:40px}
+.wallet-picker .wallet-card-copy{grid-column:2;grid-row:1;padding-right:0;gap:4px}
+.wallet-picker .wallet-card-copy b{white-space:normal;overflow-wrap:anywhere}
+.wallet-picker .wallet-status{position:static;grid-column:2;grid-row:2;justify-self:start;white-space:normal;line-height:1.3;padding:3px 8px}
+.wallet-picker .wallet-arrow{grid-column:3;grid-row:1/span 2}
+.wallet-picker .wallet-card:disabled{opacity:.66;cursor:not-allowed;transform:none;box-shadow:none}
+.wallet-picker .wallet-card:disabled .wallet-arrow{visibility:hidden}
+.wallet-picker .wallet-card:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.approval-sheet :is(.approval-pin,.approval-pin-again){width:100%;min-width:0;letter-spacing:.32em;font-size:24px}
+.approval-sheet .approval-error:empty{min-height:0}
+.approval-sheet .approval-error:not(:empty){overflow-wrap:anywhere}
+.approval-sheet input[aria-invalid=true]{border-color:currentColor}
+html[data-theme="dark"] .approval-sheet .approval-error{color:#fda29b}
+.approval-sheet :is(input,button,a):focus-visible{outline:2px solid var(--text);outline-offset:2px}
+@media(max-width:480px){.otp-panel .row{display:grid;grid-template-columns:minmax(0,1fr);grid-auto-flow:row;gap:12px}.otp-panel .row>.input{width:100%;min-height:48px}.otp-panel .row>.btn{width:100%}.approval-sheet{padding:16px;gap:10px;border-radius:20px}.approval-sheet .row{grid-auto-flow:row;grid-auto-columns:1fr}.approval-sheet .row>.btn,.approval-sheet .row>.btn-ghost{height:auto;min-height:48px}}
+@media(max-height:620px){.approval-scrim{place-items:start center;padding:10px}.approval-sheet{max-height:calc(100dvh - 20px);padding:16px;gap:10px}}
