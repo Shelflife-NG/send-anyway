@@ -13,7 +13,7 @@ const claim = { id:"sample01", sender:wallet, destination:dest, contact:"recipie
 const testRows = [claim,{...claim,id:"sample02",contact:"other@example.test",amount:"5",asset:"XLM",status:"landed",canCancel:false,route:"direct",createTx:"b".repeat(64)},{...claim,id:"live001",network:"mainnet",contact:"live-only@example.test",amount:"999"}];
 const errors=[], failures=[], requests=[], submissions=[], widths=[320,360,390,414,768,1024,1280,1440,1920];
 const journals=new Map();
-let databaseReady=true, recordingBlocked=false,broadcasts=0,recipientState="ready";
+let databaseReady=true, recordingBlocked=false,broadcasts=0,recipientState="ready",managedReview=false;
 let keyCreated=false, revoked=false, deny=false, omitEmail=false, otpSent=false, verified=false;
 const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,args:["--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--no-zygote"]});
 const context = await browser.newContext({viewport:{width:390,height:844}});
@@ -42,7 +42,7 @@ async function routeFixture(route) {
     if(path==="/api/health")return fulfill(route,{status:databaseReady?"ok":"migration-required"},databaseReady?200:503);
     if(path==="/api/address-claims")return fulfill(route,{claims:[]});
     if(path==="/api/transfer-intents"){
-      if(body.action==="escrow-prepare"){assert.equal(body.network,"testnet");return fulfill(route,{destination:dest,ticket:"opaque-test-ticket"});}
+      if(body.action==="escrow-prepare"){assert.equal(body.network,"testnet");return fulfill(route,managedReview?{destination:dest,ticket:"managed-v1:fixture",memoHash:"c".repeat(64),activationDeposit:"1.50007",claimFeeAllowance:"0.00007"}:{destination:dest,ticket:"opaque-test-ticket"});}
       if(body.action==="prepare"){if(body.payload.record.route==="claimable"){assert.equal(body.payload.escrowTicket,"opaque-test-ticket");assert(!body.payload.escrowSecret);}journals.set(body.payload.record.id,body.payload);return fulfill(route,{id:body.payload.record.id,hash});}
       if(recordingBlocked)return fulfill(route,{pending:true},202);
       const payload=journals.get(body.id);if(!payload)return fulfill(route,{error:"not found"},404);
@@ -458,6 +458,27 @@ try {
     await page.getByRole("button",{name:"Confirm and send"}).click();
     await page.waitForURL("**/wallet/complete/**");await page.getByRole("heading",{name:"Payment sent",exact:true}).waitFor();
     assert.equal(await page.getByRole("button",{name:"Review transfer"}).count(),0);
+  });
+  await check("transfer review aligns fee labels, values and help icons",async()=>{
+    managedReview=true;
+    try{
+      for(const width of [320,390,1440]){
+        await page.setViewportSize({width,height:844});await open("/wallet/send");
+        await page.locator("#send-amount").fill("30");await page.locator("#send-recipient").fill("recipient@example.test");
+        await page.locator("#send-confirm").fill("recipient@example.test");
+        await page.getByRole("button",{name:"Review transfer"}).click();
+        const review=page.getByRole("region",{name:"Review transfer"});await review.waitFor();
+        await review.getByText("1.50007 XLM",{exact:true}).waitFor();await review.getByText("2 XLM (not a fee)",{exact:true}).waitFor();
+        const geometry=await review.locator(".kv dt").filter({has:page.locator(".review-label-with-tip")}).evaluateAll(labels=>labels.map(label=>{
+          const value=label.nextElementSibling, group=label.querySelector(".review-label-with-tip"), icon=group.querySelector("button");
+          const l=label.getBoundingClientRect(),v=value.getBoundingClientRect(),g=group.getBoundingClientRect(),i=icon.getBoundingClientRect();
+          return {labelRight:l.right,valueLeft:v.left,labelMiddle:(l.top+l.bottom)/2,valueMiddle:(v.top+v.bottom)/2,groupRight:g.right,iconRight:i.right,labelHeight:l.height,iconHeight:i.height};
+        }));
+        assert.equal(geometry.length,2);
+        for(const row of geometry){assert(row.valueLeft-row.labelRight>=8,"fee columns overlap at "+width);assert(Math.abs(row.labelMiddle-row.valueMiddle)<2,"fee values not aligned at "+width);assert(row.groupRight<=row.labelRight+1&&row.iconRight<=row.groupRight+1,"info icon clipped at "+width);if(width>=1024)assert(row.labelHeight<=row.iconHeight+2,"desktop label wraps at "+width);}
+        if(process.env.QA_SCREENSHOT_DIR){await mkdir(process.env.QA_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:process.env.QA_SCREENSHOT_DIR+"/transfer-review-"+width+".png",fullPage:true});}
+      }
+    }finally{managedReview=false;await page.setViewportSize({width:390,height:844});}
   });
   await check("claimable send, email failure and share fallback",async()=>{
     await open("/wallet?tab=send"); omitEmail=true;
