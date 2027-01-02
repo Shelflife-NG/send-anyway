@@ -13,7 +13,7 @@ const claim = { id:"sample01", sender:wallet, destination:dest, contact:"recipie
 const testRows = [claim,{...claim,id:"sample02",contact:"other@example.test",amount:"5",asset:"XLM",status:"landed",canCancel:false,route:"direct",createTx:"b".repeat(64)},{...claim,id:"live001",network:"mainnet",contact:"live-only@example.test",amount:"999"}];
 const errors=[], failures=[], requests=[], submissions=[], widths=[320,360,390,414,768,1024,1280,1440,1920];
 const journals=new Map();
-let databaseReady=true, recordingBlocked=false,broadcasts=0,recipientState="ready";
+let databaseReady=true, recordingBlocked=false,broadcasts=0,recipientState="ready",managedReview=false;
 let keyCreated=false, revoked=false, deny=false, omitEmail=false, otpSent=false, verified=false;
 const browser = await chromium.launch({headless:true, executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,args:["--no-sandbox","--disable-dev-shm-usage","--disable-gpu","--no-zygote"]});
 const context = await browser.newContext({viewport:{width:390,height:844}});
@@ -42,7 +42,7 @@ async function routeFixture(route) {
     if(path==="/api/health")return fulfill(route,{status:databaseReady?"ok":"migration-required"},databaseReady?200:503);
     if(path==="/api/address-claims")return fulfill(route,{claims:[]});
     if(path==="/api/transfer-intents"){
-      if(body.action==="escrow-prepare"){assert.equal(body.network,"testnet");return fulfill(route,{destination:dest,ticket:"opaque-test-ticket"});}
+      if(body.action==="escrow-prepare"){assert.equal(body.network,"testnet");return fulfill(route,managedReview?{destination:dest,ticket:"managed-v1:fixture",memoHash:"c".repeat(64),activationDeposit:"1.50007",claimFeeAllowance:"0.00007"}:{destination:dest,ticket:"opaque-test-ticket"});}
       if(body.action==="prepare"){if(body.payload.record.route==="claimable"){assert.equal(body.payload.escrowTicket,"opaque-test-ticket");assert(!body.payload.escrowSecret);}journals.set(body.payload.record.id,body.payload);return fulfill(route,{id:body.payload.record.id,hash});}
       if(recordingBlocked)return fulfill(route,{pending:true},202);
       const payload=journals.get(body.id);if(!payload)return fulfill(route,{error:"not found"},404);
@@ -136,6 +136,58 @@ try {
     await page.getByRole("heading",{name:"Why do I need XLM to send or swap?"}).waitFor();
     await page.getByRole("link",{name:/Get a small amount of XLM on Stellar/}).click();
     await page.getByRole("heading",{name:"How to get XLM and fund your wallet"}).waitFor();
+  });
+  await check("home guides are discoverable, controllable and do not replace wallet actions",async()=>{
+    await page.emulateMedia({reducedMotion:"reduce"});
+    for(const width of [320,390,1440]){
+      await page.setViewportSize({width,height:844});await open("/wallet");
+      const guides=page.getByRole("region",{name:"Wallet guides"});
+      const first=guides.getByRole("link",{name:"Turn crypto into cash — read guide"});
+      await first.waitFor();
+      const balance=await page.locator(".wallet-balance-card").boundingBox(),strip=await guides.boundingBox();
+      assert(balance&&strip&&strip.y>=balance.y+balance.height+16,"guide touches balance: "+width);
+      assert.equal(await page.locator(".wallet-cashout").count(),0);
+      assert.equal(await page.locator(".wallet-actions button").count(),4);
+      await guides.getByRole("button",{name:"Get XLM for your wallet",exact:true}).click();
+      await guides.getByRole("link",{name:"Get XLM for your wallet — read guide"}).waitFor();
+      await guides.getByRole("button",{name:"Keep your wallet safe",exact:true}).click();
+      await guides.getByRole("link",{name:"Keep your wallet safe — read guide"}).waitFor();
+      await guides.getByRole("button",{name:"Turn crypto into cash",exact:true}).click();
+      await first.click();await page.waitForURL("**/blog/cash-out");
+      await page.getByRole("heading",{name:"Option 1: Withdraw to your bank using an exchange"}).waitFor();
+      assert.equal(await page.getByRole("link",{name:"Kraken",exact:true}).getAttribute("href"),"https://www.kraken.com/");
+      assert.equal(await page.getByRole("link",{name:"LOBSTR",exact:true}).getAttribute("href"),"https://lobstr.co/");
+      assert(await page.locator(".guide-steps li").count()>=10);
+    }
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    await page.setViewportSize({width:390,height:844});await page.mouse.move(0,0);await open("/wallet");
+    const guide=page.getByRole("region",{name:"Wallet guides"});
+    await guide.getByRole("button",{name:"Pause guide rotation"}).waitFor();
+    await guide.getByRole("link",{name:"Get XLM for your wallet — read guide"}).waitFor({timeout:13000});
+    await guide.getByRole("button",{name:"Pause guide rotation"}).click();
+    await guide.getByRole("button",{name:"Resume guide rotation"}).waitFor();
+  });
+  await check("wallet loading, unavailable, empty and retry states",async()=>{
+    const sends=base+"/api/sends**";
+    const horizonAccount="https://horizon-testnet.stellar.org/accounts/"+wallet;
+    const apiActivity=base+"/api/activity**";
+    let finishLoad;
+    const loading=new Promise(resolve=>{finishLoad=resolve;});
+    const accountHandler=async route=>{await loading;return fulfill(route,{error:"Unavailable"},503);};
+    const emptySends=route=>fulfill(route,{sends:[],issuer,nextCursor:null});
+    const failedActivity=route=>fulfill(route,{error:"Unavailable"},503);
+    await page.route(sends,emptySends);await page.route(horizonAccount,accountHandler);await page.route(apiActivity,failedActivity);
+    try{
+      await open("/wallet");
+      await page.getByLabel("Loading balance",{exact:true}).waitFor();finishLoad();
+      await page.locator(".balance-number").filter({hasText:"Unavailable"}).waitFor();
+      await page.getByText("Activity may be incomplete.").waitFor();
+      await page.unroute(horizonAccount,accountHandler);await page.unroute(apiActivity,failedActivity);
+      await page.getByRole("button",{name:"Retry balance"}).click();
+      await page.locator(".wallet-asset-values").first().getByText("100.00 USDC",{exact:true}).waitFor();
+      await page.getByRole("button",{name:"Retry",exact:true}).click();
+      await page.getByText("No activity yet.",{exact:true}).waitFor();
+    }finally{finishLoad();await page.unroute(sends,emptySends);await page.unroute(horizonAccount,accountHandler);await page.unroute(apiActivity,failedActivity);}
   });
   await check("dark home sections use transparent backgrounds",async()=>{
     await open("/wallet");await page.getByRole("heading",{name:"Assets",exact:true}).waitFor();
@@ -429,6 +481,28 @@ try {
     await page.waitForURL("**/wallet/complete/**");await page.getByRole("heading",{name:"Payment sent",exact:true}).waitFor();
     assert.equal(await page.getByRole("button",{name:"Review transfer"}).count(),0);
   });
+  await check("transfer review aligns fee labels, values and help icons",async()=>{
+    managedReview=true;
+    try{
+      for(const theme of ["light","dark"]) for(const width of [320,390,768,1440]){
+        await page.setViewportSize({width,height:844});await open("/wallet/send");
+        await page.evaluate(t=>{localStorage.setItem("anyway-theme",t);document.documentElement.dataset.theme=t;window.dispatchEvent(new Event("anyway-theme"));},theme);
+        await page.locator("#send-amount").fill("30");await page.locator("#send-recipient").fill("recipient@example.test");
+        await page.locator("#send-confirm").fill("recipient@example.test");
+        await page.getByRole("button",{name:"Review transfer"}).click();
+        const review=page.getByRole("region",{name:"Review transfer"});await review.waitFor();
+        await review.getByText("1.50007 XLM",{exact:true}).waitFor();await review.getByText("2 XLM (not a fee)",{exact:true}).waitFor();
+        const geometry=await review.locator(".kv dt").filter({has:page.locator(".review-label-with-tip")}).evaluateAll(labels=>labels.map(label=>{
+          const value=label.nextElementSibling, group=label.querySelector(".review-label-with-tip"), icon=group.querySelector("button");
+          const l=label.getBoundingClientRect(),v=value.getBoundingClientRect(),g=group.getBoundingClientRect(),i=icon.getBoundingClientRect();
+          return {labelRight:l.right,valueLeft:v.left,labelMiddle:(l.top+l.bottom)/2,valueMiddle:(v.top+v.bottom)/2,groupRight:g.right,iconRight:i.right,labelHeight:l.height,iconHeight:i.height};
+        }));
+        assert.equal(geometry.length,2);
+        for(const row of geometry){assert(row.valueLeft-row.labelRight>=8,"fee columns overlap at "+width);assert(Math.abs(row.labelMiddle-row.valueMiddle)<2,"fee values not aligned at "+width);assert(row.groupRight<=row.labelRight+1&&row.iconRight<=row.groupRight+1,"info icon clipped at "+width);if(width>=1024)assert(row.labelHeight<=row.iconHeight+2,"desktop label wraps at "+width);}
+        if(process.env.QA_SCREENSHOT_DIR){await mkdir(process.env.QA_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:process.env.QA_SCREENSHOT_DIR+"/transfer-review-"+theme+"-"+width+".png",fullPage:true});}
+      }
+    }finally{managedReview=false;await page.setViewportSize({width:390,height:844});}
+  });
   await check("claimable send, email failure and share fallback",async()=>{
     await open("/wallet?tab=send"); omitEmail=true;
     await page.locator("#send-amount").fill("30");
@@ -445,6 +519,27 @@ try {
     await page.reload();
     await page.getByRole("heading",{name:"Waiting for recipient",exact:true}).waitFor();
     assert.equal(await page.getByRole("button",{name:"Share claim link",exact:true}).count(),0);
+  });
+  await check("claim choices and email verification at mobile, tablet and desktop in both themes",async()=>{
+    for(const theme of ["light","dark"]) for(const width of [320,390,768,1440]){
+      await page.setViewportSize({width,height:width<768?540:900});
+      await open("/wallet");await open("/claim/sample01#fixture-token");
+      await page.evaluate(t=>{localStorage.setItem("anyway-theme",t);document.documentElement.dataset.theme=t;window.dispatchEvent(new Event("anyway-theme"));},theme);
+      await page.getByRole("button",{name:"Email me a code"}).click();
+      const input=page.getByLabel("Email verification code");await input.fill("135790");
+      await input.focus();await page.keyboard.press("Tab");
+      assert.equal(await page.evaluate(()=>document.activeElement?.textContent?.trim()),"Confirm");
+      await page.keyboard.press("Enter");
+      const choices=page.locator(".claim-choices");await choices.waitFor();
+      for (const choice of await choices.locator("button").all()) {
+        const b=await choice.locator("b").boundingBox(),d=await choice.locator("span").boundingBox();
+        assert(b&&d&&d.y>=b.y+b.height+4,"claim title/description overlap: "+width);
+      }
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+2));
+      await choices.locator("button:not(:disabled)").first().focus();
+      assert(await choices.locator("button:not(:disabled)").first().evaluate(e=>e===document.activeElement));
+    }
+    await page.setViewportSize({width:390,height:844});await open("/wallet");
   });
   await check("claim email OTP, incorrect then valid, paste destination",async()=>{
     await open("/claim/sample01#fixture-token");
@@ -662,6 +757,12 @@ try {
       await ap.goto(base+"/wallet");
       await ap.getByRole("button",{name:"Other ways to sign in"}).click();await ap.getByRole("button",{name:"Connect a wallet"}).click();
       await ap.getByRole("heading",{name:"Connect your wallet"}).waitFor();
+      const options=ap.locator(".wallet-picker .wallet-card");
+      await ap.waitForFunction(()=>!document.querySelector(".wallet-card[aria-busy=true]"),{},{timeout:8000});
+      for(const option of await options.all()){
+        const unavailable=/Not detected|Unavailable|Live only/.test(await option.innerText());
+        if(unavailable)assert(await option.isDisabled());
+      }
       await ap.getByRole("button",{name:"Back to sign-in options"}).click();
       await ap.getByRole("button",{name:"Use backup key"}).click();
       await ap.getByRole("heading",{name:"Restore your wallet"}).waitFor();
@@ -676,6 +777,20 @@ try {
         assert.equal(await black.isVisible(),theme==="light");assert.equal(await white.isVisible(),theme==="dark");
       }
       await ap.getByRole("button",{name:"Create my wallet"}).click();
+      const sheet=ap.getByRole("dialog");await sheet.waitFor();
+      for(const theme of ["light","dark"]) for(const width of [320,390,768,1440]){
+        await ap.setViewportSize({width,height:width<768?450:900});
+        await ap.evaluate(t=>{localStorage.setItem("anyway-theme",t);document.documentElement.dataset.theme=t;},theme);
+        const r=await sheet.boundingBox();assert(r&&r.x>=0&&r.x+r.width<=width+1&&r.y>=0&&r.y+r.height<=(width<768?450:900)+1,"PIN dialog clipped: "+width);
+        const pin=ap.getByLabel("Wallet PIN",{exact:true});await pin.focus();
+        const approve=await ap.getByRole("button",{name:"Set PIN and approve"}).boundingBox();assert(approve&&approve.y+approve.height<=r.y+r.height+1,"approval button clipped: "+width);
+        await ap.keyboard.press("Shift+Tab");
+        assert.equal(await ap.evaluate(()=>document.activeElement?.textContent?.trim()),"Set PIN and approve");
+        await ap.keyboard.press("Tab");assert(await pin.evaluate(e=>e===document.activeElement));
+        await pin.fill("123");await ap.getByRole("button",{name:"Set PIN and approve"}).click();
+        await sheet.getByRole("alert").filter({hasText:"Use exactly 6 numbers."}).waitFor();
+        assert.equal(await pin.getAttribute("aria-invalid"),"true");await pin.fill("");
+      }
       await ap.setViewportSize({width:390,height:450});
       await ap.getByLabel("Wallet PIN",{exact:true}).fill("135790");
       await ap.getByLabel("Wallet PIN again",{exact:true}).fill("135790");
@@ -735,6 +850,9 @@ try {
       await ap.getByText("Complete your email backup in Settings > Security before sending or swapping.").waitFor();
       await ap.locator(".wallet-bottom-nav").getByRole("button",{name:"Home",exact:true}).click();
       await ap.getByRole("button",{name:"Set up backup"}).waitFor();
+      await ap.getByRole("heading",{name:"Set up USDC",exact:true}).waitFor();
+      await ap.getByRole("region",{name:"Wallet guides"}).getByRole("button",{name:"Get XLM for your wallet",exact:true}).click();
+      assert(await ap.getByRole("heading",{name:"Set up USDC",exact:true}).isVisible(),"setup must stay visible while guides rotate");
       for(const width of [390,1440]){
         await ap.setViewportSize({width,height:844});
         const gaps=await ap.locator(".wallet-home").evaluate(home=>{const cards=[...home.children].filter(e=>e.classList.contains("wallet-balance-card")||e.classList.contains("wallet-backup-prompt"));return cards.slice(1).map((e,i)=>e.getBoundingClientRect().top-cards[i].getBoundingClientRect().bottom);});

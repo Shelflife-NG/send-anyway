@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { ResourceCarousel } from "./resource-carousel";
 import { useCurrencyValuation } from "./use-currency-valuation";
 import { formatFiat, currencyName, walletValuation } from "../../lib/wallet-valuation.mjs";
 import { useToast } from "../toast";
@@ -842,7 +843,8 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
               </div>
             </section>
 
-            {balances && !balances.trustline && <section className="wallet-backup-prompt wallet-receive-prompt"><AssetIcon asset="USDC" size={32}/><div><h2>Set up USDC</h2></div><button className="btn" disabled={busy} onClick={()=>go("receive-setup")}>Set up</button></section>}
+            <ResourceCarousel/>
+            {balances && !balances.trustline && <section className="wallet-backup-prompt wallet-receive-prompt"><AssetIcon asset="USDC" size={32}/><div><h2>Set up USDC</h2><p>Enable dollar payments to this wallet.</p></div><button className="btn" disabled={busy} onClick={()=>go("receive-setup")}>Set up</button></section>}
             {pendingRecord&&<section className="wallet-backup-prompt"><ClockCounterClockwise size={25}/><div><h2>Transfer pending confirmation</h2></div><button className="btn-ghost" onClick={()=>go("send")}>View transfer</button></section>}
             
             {kind==="browser"&&saved?.publicKey===wallet&&(backupStatus?.hasBackup!==true||backupStatus?.version!==2)&&<section className="wallet-backup-prompt"><ShieldCheck size={27} weight="duotone"/><div><h2>{backupStatus?.version===1?"Upgrade your wallet backup":"Back up your wallet"}</h2></div><button className="btn" disabled={busy} onClick={()=>{setSettingsSection("security");go("settings");openBackup();}}>Set up backup</button></section>}
@@ -850,7 +852,6 @@ export default function WalletApp({ initialTab = "home" }: { initialTab?: string
             <section className="wallet-section">
               <div className="wallet-section-head"><h2>Assets</h2></div>
               {(["USDC","XLM"] as const).map(code=><div className="wallet-asset" key={code}><AssetIcon asset={code} size={36}/><div><b>{code}</b><small>{code==="USDC"?"Dollar-linked stablecoin":"Stellar"}</small></div><div className="wallet-asset-values"><strong className="num">{!showBalance?"••••":balances?`${money(Number(code==="USDC"?balances.usdc:balances.xlm))} ${code}`:balanceError?"Unavailable":<span className="skeleton balance-row-skeleton" aria-label={`Loading ${code}`}/>}</strong>{showBalance&&currencyReady&&valuation[code==="USDC"?"usdc":"xlm"]!==null&&<small>{formatFiat(valuation[code==="USDC"?"usdc":"xlm"],currency)}</small>}</div></div>)}
-              {live&&<Link href="/blog/cash-out" className="wallet-cashout"><div><b>Cash out</b></div><CaretRight size={20}/></Link>}
             </section>
 
             <section className="wallet-section">
