@@ -866,8 +866,11 @@ html[data-theme="dark"] .amount-hint{color:var(--text-muted)}
 .review-amount{font-size:clamp(26px,6vw,40px);font-weight:750;margin:0;overflow-wrap:anywhere;line-height:1.2}
 .review-amount small{font-size:.5em;color:var(--text-muted)}
 .review-recipient{overflow-wrap:anywhere}
-.transfer-review .kv{margin:0;width:100%;min-width:0}
-.transfer-review .kv dd{overflow-wrap:anywhere}
+.transfer-review .kv{margin:0;width:100%;min-width:0;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);align-items:center;column-gap:20px;row-gap:12px}
+.transfer-review .kv dt{min-width:0;line-height:1.5;overflow-wrap:normal}
+.transfer-review .kv dd{min-width:0;overflow-wrap:anywhere;line-height:1.5}
+.transfer-review .review-label-with-tip{display:inline-flex;align-items:center;white-space:nowrap;vertical-align:middle;gap:2px}
+.transfer-review .review-label-with-tip .help-tip>button{min-width:36px;min-height:36px}
 .confirmation-inline{border:1px solid var(--line);border-radius:var(--radius-sm);padding:12px;display:grid;gap:10px}
 .confirmation-inline p{margin:0}
 .danger{color:#b42318!important}
@@ -932,7 +935,7 @@ html[data-theme="dark"] .wallet-balance-card h1 small{color:var(--text-muted)}
   .hero .hero-cta,.builders .hero-cta{grid-auto-flow:row;grid-template-columns:1fr}
   .product-receiver .badge{margin-left:0}
   .wallet-balance-card,.wallet-panel{padding:18px}
-  .transfer-review .kv{grid-template-columns:minmax(85px,1fr) minmax(0,1.4fr)}
+  .transfer-review .kv{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);column-gap:12px;row-gap:12px}
   .topbar{flex-wrap:wrap;gap:12px}
   .topbar h1{min-width:0}
   .endpoint{flex-wrap:wrap;gap:8px}
