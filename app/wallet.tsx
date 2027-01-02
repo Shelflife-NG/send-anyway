@@ -165,13 +165,19 @@ export function walletConnectError(error: any, walletName = "That wallet", mode:
   return message ? `${walletName} connection failed: ${message}` : `${walletName} connection failed. Try again, or choose another wallet.`;
 }
 
+async function connectionDeadline<T>(promise: Promise<T>, milliseconds: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try { return await Promise.race([promise, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(message)), milliseconds); })]); }
+  finally { if (timer) clearTimeout(timer); }
+}
+
 async function connectWalletConnect(mode: Mode, showUri: (uri: string) => void, walletName = "That wallet") {
-  const client = await walletConnectClient();
+  const client = await connectionDeadline(walletConnectClient(), 15000, "Wallet connection timed out.");
   const chain = mode === "live" ? "stellar:pubnet" : "stellar:testnet";
-  let uri = "";
+  let uri: string | undefined = "";
   let approval: () => Promise<any>;
   try {
-    ({ uri, approval } = await client.connect({
+    ({ uri, approval } = await connectionDeadline<{ uri?: string; approval: () => Promise<any> }>(client.connect({
       requiredNamespaces: {
         stellar: {
           chains: [chain],
@@ -186,7 +192,7 @@ async function connectWalletConnect(mode: Mode, showUri: (uri: string) => void, 
           events: ["chainChanged"],
         },
       },
-    }));
+    }), 15000, "Wallet connection timed out."));
   } catch (error) {
     throw new Error(walletConnectError(error, walletName, mode));
   }
@@ -194,10 +200,7 @@ async function connectWalletConnect(mode: Mode, showUri: (uri: string) => void, 
   showUri(uri);
   let session: any;
   try {
-    session = await Promise.race([
-      approval(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error("Wallet approval timed out")), 120000)),
-    ]);
+    session = await connectionDeadline(approval(), 120000, "Wallet approval timed out");
   } catch (error) {
     throw new Error(walletConnectError(error, walletName, mode));
   }
@@ -511,19 +514,20 @@ export function WalletPicker({
 
   useEffect(() => {
     let active = true;
-    async function detect() {
-      const found: Record<string, boolean> = { xbull: Boolean((window as any).xBullSDK) };
+    // Settle each probe independently. A stalled extension must not keep
+    // the whole picker in a checking state.
+    async function probe(kind: "varial" | "xbull" | "lobstr", check: () => Promise<boolean>) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const varial = await import("@stellar/varial-sdk");
-        found.varial = await varialInstalled(varial);
-      } catch { found.varial = false; }
-      try {
-        const lobstr = await import("@lobstrco/signer-extension-api");
-        found.lobstr = Boolean(await lobstr.isConnected());
-      } catch { found.lobstr = false; }
-      if (active) setDetected(found);
+        const found = await Promise.race([check(), new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), 5000); })]);
+        if (active) setDetected(current => ({ ...current, [kind]: found }));
+      } catch {
+        if (active) setDetected(current => ({ ...current, [kind]: false }));
+      } finally { if (timer) clearTimeout(timer); }
     }
-    detect();
+    void probe("xbull", async () => Boolean((window as any).xBullSDK));
+    void probe("varial", async () => varialInstalled(await import("@stellar/varial-sdk")));
+    void probe("lobstr", async () => Boolean(await (await import("@lobstrco/signer-extension-api")).isConnected()));
     return () => { active = false; };
   }, []);
 
@@ -540,7 +544,7 @@ export function WalletPicker({
     async function loadRegistry() {
       setRegistryState("loading");
       try {
-        const res = await fetch(`/api/wallets?mode=${mode}`);
+        const res = await fetch(`/api/wallets?mode=${mode}`, { signal: AbortSignal.timeout(10000) });
         if (!res.ok) throw new Error(`Wallet list ${res.status}`);
         const data = await res.json();
         const wallets: MobileWallet[] = (data.wallets || []).map((wallet: any) => ({
@@ -570,7 +574,8 @@ export function WalletPicker({
     setBusy(kind);
     setError("");
     try {
-      onConnect(await action(), kind);
+      const address = kind === "walletconnect" ? await action() : await connectionDeadline(action(), 45000, "Wallet connection timed out. Check your wallet and try again.");
+      onConnect(address, kind);
       setWcOpen(false);
     } catch (e: any) {
       setError(e?.message || "Connection failed.");
@@ -611,9 +616,15 @@ export function WalletPicker({
 
   function status(option: WalletOption) {
     if (busy === option.kind) return "Waiting";
-    if (option.kind === "walletconnect") return wcReady ? "Choose" : "Setup";
+    if (option.kind === "walletconnect") return wcReady ? "Available" : "Unavailable";
+    if (option.kind === "lobstr" && mode === "test") return "Live only";
     if (detected[option.kind] === null) return "Checking";
-    return detected[option.kind] ? "Detected" : "Install";
+    return detected[option.kind] ? "Available" : "Not detected";
+  }
+
+  function available(option: WalletOption) {
+    if (option.kind === "walletconnect") return wcReady;
+    return !(option.kind === "lobstr" && mode === "test") && detected[option.kind] === true;
   }
 
   function choose(option: WalletOption) {
@@ -678,12 +689,13 @@ export function WalletPicker({
             key={option.kind}
             type="button"
             className={`wallet-card${busy === option.kind ? " is-busy" : ""}`}
-            disabled={busy !== "" || (option.kind === "walletconnect" && !wcReady)}
+            disabled={busy !== "" || !available(option)}
+            aria-busy={busy === option.kind || status(option) === "Checking"}
             onClick={() => choose(option)}
           >
             <span className={`wallet-mark ${option.className}`} aria-hidden="true">{option.mark}</span>
             <span className="wallet-card-copy"><b>{option.name}</b><small>{option.detail}</small></span>
-            <span className={`wallet-status${detected[option.kind] || (option.kind === "walletconnect" && wcReady) ? " ready" : ""}`}>{status(option)}</span>
+            <span className={`wallet-status${available(option) ? " ready" : ""}`}>{status(option)}</span>
             <span className="wallet-arrow" aria-hidden="true">{busy === option.kind ? "…" : "›"}</span>
           </button>
         ))}
@@ -836,12 +848,12 @@ export function WalletPicker({
                 <p className="wc-mobile-copy">Approve the connection in {wcWallet.name}, then return to this page.</p>
                 <p className="wc-desktop-copy">Scan with {wcWallet.name} on your phone, or open the app if you are already on it.</p>
                 <div className="wc-qr-box">
-                  {qr ? <img src={qr} alt={`QR code to connect ${wcWallet.name}`} width={280} height={280} /> : <span className="wc-spinner" aria-label="Preparing connection" />}
+                  {error ? <span role="status" className="wc-note">Connection unavailable</span> : qr ? <img src={qr} alt={`QR code to connect ${wcWallet.name}`} width={280} height={280} /> : <span className="wc-spinner" aria-label="Preparing connection" />}
                 </div>
                 {error ? <p className="wallet-error" role="alert">{error}</p> : <p className="wc-waiting"><i />Waiting for {wcWallet.name} approval</p>}
                 <div className="wc-actions">
-                  <a className="btn" aria-disabled={!uri} href={uri ? (wcWallet.native || wcWallet.universal ? walletDeepLink(wcWallet.native || wcWallet.universal || "", uri) : uri) : undefined}>Open {wcWallet.name} app</a>
-                  <button type="button" className="btn-ghost" disabled={!uri} onClick={async () => { await navigator.clipboard?.writeText(uri); setCopied(true); }}>{copied ? "Copied" : "Copy link"}</button>
+                  <a className="btn" aria-disabled={!uri || Boolean(error)} href={uri && !error ? (wcWallet.native || wcWallet.universal ? walletDeepLink(wcWallet.native || wcWallet.universal || "", uri) : uri) : undefined}>Open {wcWallet.name} app</a>
+                  <button type="button" className="btn-ghost" disabled={!uri || Boolean(error)} onClick={async () => { await navigator.clipboard?.writeText(uri); setCopied(true); }}>{copied ? "Copied" : "Copy link"}</button>
                 </div>
                 <small>Keep this page open while you approve.</small>
               </>
