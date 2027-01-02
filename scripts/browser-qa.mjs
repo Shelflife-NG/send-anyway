@@ -137,6 +137,36 @@ try {
     await page.getByRole("link",{name:/Get a small amount of XLM on Stellar/}).click();
     await page.getByRole("heading",{name:"How to get XLM and fund your wallet"}).waitFor();
   });
+  await check("home guides are discoverable, controllable and do not replace wallet actions",async()=>{
+    await page.emulateMedia({reducedMotion:"reduce"});
+    for(const width of [320,390,1440]){
+      await page.setViewportSize({width,height:844});await open("/wallet");
+      const guides=page.getByRole("region",{name:"Wallet guides"});
+      const first=guides.getByRole("link",{name:"Turn crypto into cash — read guide"});
+      await first.waitFor();
+      const balance=await page.locator(".wallet-balance-card").boundingBox(),strip=await guides.boundingBox();
+      assert(balance&&strip&&strip.y>=balance.y+balance.height+16,"guide touches balance: "+width);
+      assert.equal(await page.locator(".wallet-cashout").count(),0);
+      assert.equal(await page.locator(".wallet-actions button").count(),4);
+      await guides.getByRole("button",{name:"Get XLM for your wallet",exact:true}).click();
+      await guides.getByRole("link",{name:"Get XLM for your wallet — read guide"}).waitFor();
+      await guides.getByRole("button",{name:"Keep your wallet safe",exact:true}).click();
+      await guides.getByRole("link",{name:"Keep your wallet safe — read guide"}).waitFor();
+      await guides.getByRole("button",{name:"Turn crypto into cash",exact:true}).click();
+      await first.click();await page.waitForURL("**/blog/cash-out");
+      await page.getByRole("heading",{name:"Option 1: Withdraw to your bank using an exchange"}).waitFor();
+      assert.equal(await page.getByRole("link",{name:"Kraken",exact:true}).getAttribute("href"),"https://www.kraken.com/");
+      assert.equal(await page.getByRole("link",{name:"LOBSTR",exact:true}).getAttribute("href"),"https://lobstr.co/");
+      assert(await page.locator(".guide-steps li").count()>=10);
+    }
+    await page.emulateMedia({reducedMotion:"no-preference"});
+    await page.setViewportSize({width:390,height:844});await page.mouse.move(0,0);await open("/wallet");
+    const guide=page.getByRole("region",{name:"Wallet guides"});
+    await guide.getByRole("button",{name:"Pause guide rotation"}).waitFor();
+    await guide.getByRole("link",{name:"Get XLM for your wallet — read guide"}).waitFor({timeout:13000});
+    await guide.getByRole("button",{name:"Pause guide rotation"}).click();
+    await guide.getByRole("button",{name:"Resume guide rotation"}).waitFor();
+  });
   await check("dark home sections use transparent backgrounds",async()=>{
     await open("/wallet");await page.getByRole("heading",{name:"Assets",exact:true}).waitFor();
     await page.evaluate(()=>{localStorage.setItem("anyway-theme","dark");document.documentElement.dataset.theme="dark";window.dispatchEvent(new Event("anyway-theme"));});
@@ -735,6 +765,9 @@ try {
       await ap.getByText("Complete your email backup in Settings > Security before sending or swapping.").waitFor();
       await ap.locator(".wallet-bottom-nav").getByRole("button",{name:"Home",exact:true}).click();
       await ap.getByRole("button",{name:"Set up backup"}).waitFor();
+      await ap.getByRole("heading",{name:"Set up USDC",exact:true}).waitFor();
+      await ap.getByRole("region",{name:"Wallet guides"}).getByRole("button",{name:"Get XLM for your wallet",exact:true}).click();
+      assert(await ap.getByRole("heading",{name:"Set up USDC",exact:true}).isVisible(),"setup must stay visible while guides rotate");
       for(const width of [390,1440]){
         await ap.setViewportSize({width,height:844});
         const gaps=await ap.locator(".wallet-home").evaluate(home=>{const cards=[...home.children].filter(e=>e.classList.contains("wallet-balance-card")||e.classList.contains("wallet-backup-prompt"));return cards.slice(1).map((e,i)=>e.getBoundingClientRect().top-cards[i].getBoundingClientRect().bottom);});
