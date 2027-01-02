@@ -167,6 +167,28 @@ try {
     await guide.getByRole("button",{name:"Pause guide rotation"}).click();
     await guide.getByRole("button",{name:"Resume guide rotation"}).waitFor();
   });
+  await check("wallet loading, unavailable, empty and retry states",async()=>{
+    const sends=base+"/api/sends**";
+    const horizonAccount="https://horizon-testnet.stellar.org/accounts/"+wallet;
+    const apiActivity=base+"/api/activity**";
+    let finishLoad;
+    const loading=new Promise(resolve=>{finishLoad=resolve;});
+    const accountHandler=async route=>{await loading;return fulfill(route,{error:"Unavailable"},503);};
+    const emptySends=route=>fulfill(route,{sends:[],issuer,nextCursor:null});
+    const failedActivity=route=>fulfill(route,{error:"Unavailable"},503);
+    await page.route(sends,emptySends);await page.route(horizonAccount,accountHandler);await page.route(apiActivity,failedActivity);
+    try{
+      await open("/wallet");
+      await page.getByLabel("Loading balance",{exact:true}).waitFor();finishLoad();
+      await page.locator(".balance-number").filter({hasText:"Unavailable"}).waitFor();
+      await page.getByText("Activity may be incomplete.").waitFor();
+      await page.unroute(horizonAccount,accountHandler);await page.unroute(apiActivity,failedActivity);
+      await page.getByRole("button",{name:"Retry balance"}).click();
+      await page.locator(".wallet-asset-values").first().getByText("100.00 USDC",{exact:true}).waitFor();
+      await page.getByRole("button",{name:"Retry",exact:true}).click();
+      await page.getByText("No activity yet.",{exact:true}).waitFor();
+    }finally{finishLoad();await page.unroute(sends,emptySends);await page.unroute(horizonAccount,accountHandler);await page.unroute(apiActivity,failedActivity);}
+  });
   await check("dark home sections use transparent backgrounds",async()=>{
     await open("/wallet");await page.getByRole("heading",{name:"Assets",exact:true}).waitFor();
     await page.evaluate(()=>{localStorage.setItem("anyway-theme","dark");document.documentElement.dataset.theme="dark";window.dispatchEvent(new Event("anyway-theme"));});
@@ -760,7 +782,9 @@ try {
         await ap.setViewportSize({width,height:width<768?450:900});
         await ap.evaluate(t=>{localStorage.setItem("anyway-theme",t);document.documentElement.dataset.theme=t;},theme);
         const r=await sheet.boundingBox();assert(r&&r.x>=0&&r.x+r.width<=width+1&&r.y>=0&&r.y+r.height<=(width<768?450:900)+1,"PIN dialog clipped: "+width);
-        const pin=ap.getByLabel("Wallet PIN",{exact:true});await pin.focus();await ap.keyboard.press("Shift+Tab");
+        const pin=ap.getByLabel("Wallet PIN",{exact:true});await pin.focus();
+        const approve=await ap.getByRole("button",{name:"Set PIN and approve"}).boundingBox();assert(approve&&approve.y+approve.height<=r.y+r.height+1,"approval button clipped: "+width);
+        await ap.keyboard.press("Shift+Tab");
         assert.equal(await ap.evaluate(()=>document.activeElement?.textContent?.trim()),"Set PIN and approve");
         await ap.keyboard.press("Tab");assert(await pin.evaluate(e=>e===document.activeElement));
         await pin.fill("123");await ap.getByRole("button",{name:"Set PIN and approve"}).click();
